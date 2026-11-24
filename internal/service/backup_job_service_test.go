@@ -13,11 +13,10 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-// fakeSchedule records the schedule changes and answers NextRun with next.
+// fakeSchedule records the schedule changes.
 type fakeSchedule struct {
 	mutex   sync.Mutex
 	changes []string
-	next    *time.Time
 }
 
 func (f *fakeSchedule) SyncJob(_ context.Context, namespace, name string) {
@@ -26,10 +25,6 @@ func (f *fakeSchedule) SyncJob(_ context.Context, namespace, name string) {
 
 func (f *fakeSchedule) RemoveJob(namespace, name string) {
 	f.record("remove " + namespace + "/" + name)
-}
-
-func (f *fakeSchedule) NextRun(_, _ string) *time.Time {
-	return f.next
 }
 
 func (f *fakeSchedule) record(change string) {
@@ -65,17 +60,12 @@ func newTestBackupJobService(t *testing.T, repositories *testRepositories, sched
 }
 
 func TestBackupJobServiceKeepsTheScheduleInStep(t *testing.T) {
-	next := time.Date(2026, 11, 25, 3, 40, 0, 0, time.UTC)
-	schedule := &fakeSchedule{next: &next}
+	schedule := &fakeSchedule{}
 	backupJobs := newTestBackupJobService(t, newTestRepositories(t), schedule, &fakeRunner{})
 	ctx := context.Background()
 
-	created, err := backupJobs.Create(ctx, testJobInput)
-	if err != nil {
+	if _, err := backupJobs.Create(ctx, testJobInput); err != nil {
 		t.Fatal(err)
-	}
-	if created.NextRun == nil || !created.NextRun.Equal(next) {
-		t.Errorf("NextRun = %v, want %v", created.NextRun, next)
 	}
 	suspend := true
 	if _, err := backupJobs.Update(ctx, "ops", "bucket", &model.UpdateBackupJobInput{Suspend: &suspend}); err != nil {
@@ -187,5 +177,45 @@ func TestBackupJobServiceRefusesAScheduleCronCannotParse(t *testing.T) {
 	}
 	if _, err := backupJobs.Update(ctx, "ops", "bucket", &model.UpdateBackupJobInput{Schedule: "@daily"}); err != nil {
 		t.Fatalf("Update with a descriptor schedule: %v", err)
+	}
+}
+
+// nextRun follows the stored schedule at once, before the scheduler registered the change, and every read
+// at one instant answers the same.
+func TestBackupJobServiceNextRunComesFromTheStoredSchedule(t *testing.T) {
+	now := time.Date(2026, 11, 25, 1, 0, 0, 0, time.Local)
+	repositories := newTestRepositories(t)
+	backupJobs, err := NewBackupJobService(&BackupJobServiceOptions{
+		BackupJobs: repositories.backupJobs, Runs: repositories.backupRuns, Schedule: &fakeSchedule{}, Runner: &fakeRunner{},
+		Now: func() time.Time { return now },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	created, err := backupJobs.Create(ctx, testJobInput) // 40 3 * * *
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := time.Date(2026, 11, 25, 3, 40, 0, 0, time.Local); created.NextRun == nil || !created.NextRun.Equal(want) {
+		t.Errorf("NextRun = %v, want %v", created.NextRun, want)
+	}
+	if _, err := backupJobs.Update(ctx, "ops", "bucket", &model.UpdateBackupJobInput{Schedule: "0 2 * * *"}); err != nil {
+		t.Fatal(err)
+	}
+	read, err := backupJobs.Get(ctx, "ops", "bucket")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := time.Date(2026, 11, 25, 2, 0, 0, 0, time.Local); read.NextRun == nil || !read.NextRun.Equal(want) {
+		t.Errorf("NextRun after the schedule change = %v, want %v", read.NextRun, want)
+	}
+	suspend := true
+	suspended, err := backupJobs.Update(ctx, "ops", "bucket", &model.UpdateBackupJobInput{Suspend: &suspend})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if suspended.NextRun != nil {
+		t.Errorf("NextRun of a suspended job = %v, want none", suspended.NextRun)
 	}
 }

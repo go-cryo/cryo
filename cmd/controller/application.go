@@ -59,6 +59,7 @@ type applicationOptions struct {
 	dynamicClient dynamic.Interface
 	restic        resticClient
 	ping          func(ctx context.Context) error // a cheap apiserver call, for readiness
+	now           func() time.Time                // the clock of the next runs; nil is time.Now
 }
 
 // application is the controller built in order: informers, repositories, services, authentication,
@@ -174,7 +175,7 @@ func (a *application) newBackupServices(options *applicationOptions, stores *pro
 	if err != nil {
 		return nil, fmt.Errorf("create schedule service: %w", err)
 	}
-	return newServices(stores, options.emitter, a.scheduler, backupRuns)
+	return newServices(options, stores, a.scheduler, backupRuns)
 }
 
 // start runs the background work until ctx ends: the informers, the schedule, the engine (change feed
@@ -364,7 +365,7 @@ func watchChanges(watches *kubernetes.Informers, services *serviceLayer, backupS
 	return watches.Watch(kubernetes.ResourceRepositories, kubernetes.Handlers{OnAdd: initialize, OnUpdate: initialize})
 }
 
-func newServices(stores *providers, emitter wideevent.Emitter, backupScheduler *service.ScheduleService, backupRuns *service.BackupRunService) (*serviceLayer, error) {
+func newServices(options *applicationOptions, stores *providers, backupScheduler *service.ScheduleService, backupRuns *service.BackupRunService) (*serviceLayer, error) {
 	hosts, err := service.NewHostService(&service.HostServiceOptions{Hosts: stores.host, Repositories: stores.repository})
 	if err != nil {
 		return nil, fmt.Errorf("create host service: %w", err)
@@ -372,7 +373,7 @@ func newServices(stores *providers, emitter wideevent.Emitter, backupScheduler *
 	resticRepositories, err := service.NewResticRepositoryService(&service.ResticRepositoryServiceOptions{
 		Repositories: stores.repository,
 		Restic:       stores.restic,
-		Emitter:      emitter,
+		Emitter:      options.emitter,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("create restic repository service: %w", err)
@@ -386,6 +387,7 @@ func newServices(stores *providers, emitter wideevent.Emitter, backupScheduler *
 		Runs:       stores.runStore,
 		Schedule:   backupScheduler,
 		Runner:     backupRuns,
+		Now:        options.now,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("create backup job service: %w", err)

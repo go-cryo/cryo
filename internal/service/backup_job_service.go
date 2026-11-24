@@ -12,10 +12,11 @@ import (
 
 // BackupJobServiceOptions configures a BackupJobService.
 type BackupJobServiceOptions struct {
-	BackupJobs backupJobStore // required
-	Runs       backupRunStore // required
-	Schedule   jobSchedule    // required
-	Runner     backupRunner   // required, executes triggered runs
+	BackupJobs backupJobStore   // required
+	Runs       backupRunStore   // required
+	Schedule   jobSchedule      // required
+	Runner     backupRunner     // required, executes triggered runs
+	Now        func() time.Time // the clock nextRun is computed from; default time.Now
 }
 
 // BackupJobService manages the backup jobs, keeps the schedule in step with their changes and triggers
@@ -25,6 +26,7 @@ type BackupJobService struct {
 	runs       backupRunStore
 	schedule   jobSchedule
 	runner     backupRunner
+	now        func() time.Time
 }
 
 // NewBackupJobService builds the service from options.
@@ -32,7 +34,11 @@ func NewBackupJobService(options *BackupJobServiceOptions) (*BackupJobService, e
 	if options == nil || options.BackupJobs == nil || options.Runs == nil || options.Schedule == nil || options.Runner == nil {
 		return nil, errors.New("backup job service: BackupJobs, Runs, Schedule and Runner are required")
 	}
-	return &BackupJobService{backupJobs: options.BackupJobs, runs: options.Runs, schedule: options.Schedule, runner: options.Runner}, nil
+	now := options.Now
+	if now == nil {
+		now = time.Now
+	}
+	return &BackupJobService{backupJobs: options.BackupJobs, runs: options.Runs, schedule: options.Schedule, runner: options.Runner, now: now}, nil
 }
 
 // List returns every backup job with its last run and its next scheduled run. The runs come from one
@@ -142,6 +148,20 @@ func (s *BackupJobService) Runs(ctx context.Context, namespace, name string) ([]
 	return s.runs.List(ctx, namespace, name)
 }
 
+// nextRun is when the job runs next after now, from its own schedule: a pure function of the stored job,
+// so every read of one job version answers the same, whether the scheduler registered the change yet or
+// not. A suspended job or a schedule cron cannot parse has none.
+func nextRun(job *model.BackupJob, now time.Time) *time.Time {
+	if job.Suspend {
+		return nil
+	}
+	schedule, err := cron.ParseStandard(job.Schedule)
+	if err != nil {
+		return nil
+	}
+	return new(schedule.Next(now))
+}
+
 // scheduleError is a *model.FieldError when the cron scheduler cannot parse schedule, nil otherwise.
 func scheduleError(schedule string) error {
 	if _, err := cron.ParseStandard(schedule); err != nil {
@@ -161,7 +181,7 @@ func (s *BackupJobService) withListedRuns(ctx context.Context, job *model.Backup
 
 // withRuns fills the job's last run, from its runs, and its next scheduled run.
 func (s *BackupJobService) withRuns(job *model.BackupJob, runs []*model.BackupRun) *model.BackupJob {
-	job.NextRun = s.schedule.NextRun(job.Namespace, job.Name)
+	job.NextRun = nextRun(job, s.now())
 	job.LastRun = lastRun(s.runs.GetActive(job.Namespace, job.Name), runs)
 	return job
 }
@@ -223,7 +243,6 @@ type backupRunStore interface {
 type jobSchedule interface {
 	SyncJob(ctx context.Context, namespace, name string)
 	RemoveJob(namespace, name string)
-	NextRun(namespace, name string) *time.Time
 }
 
 // backupRunner executes one run of a backup job.

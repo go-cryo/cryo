@@ -46,6 +46,9 @@ const (
 	seededHostName = "backups"
 )
 
+// fixedNow is the gate application's clock: nextRun depends on it.
+var fixedNow = time.Date(2026, 11, 25, 0, 30, 0, 0, time.Local)
+
 func TestMain(m *testing.M) {
 	gin.SetMode(gin.TestMode)
 	os.Exit(m.Run())
@@ -121,6 +124,7 @@ func newTestApplication(t *testing.T, passwordLogin bool) *testApplication {
 		dynamicClient: dynamicfake.NewSimpleDynamicClient(runtime.NewScheme()),
 		restic:        fakeRestic{},
 		ping:          func(context.Context) error { return nil },
+		now:           func() time.Time { return fixedNow }, // REST and the pushes compute nextRun at one instant
 	})
 	require.NoError(t, err)
 	ctx, cancel := context.WithCancel(context.Background())
