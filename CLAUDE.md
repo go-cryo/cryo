@@ -32,7 +32,7 @@ just generate                                     # Run go generate
 
 ### Docker
 ```bash
-docker build -f docker/controller.Dockerfile .    # Build controller image (multi-stage: Go 1.25.4 → Alpine 3.23.0)
+docker build -f docker/controller.Dockerfile .    # Build controller image (multi-stage: Go 1.26 → Alpine 3.23.3)
 docker build -f docker/pvc.Dockerfile .           # Build PVC backup image (Alpine with restic)
 ```
 

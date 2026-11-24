@@ -96,7 +96,7 @@ Success history comes from the backup Kubernetes Jobs, which expire after the jo
 
 ### Prerequisites
 
-- Go 1.25+
+- Go 1.26+
 - Node.js 18+
 - Docker
 - [just](https://github.com/casey/just) command runner
