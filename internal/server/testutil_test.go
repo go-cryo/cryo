@@ -21,12 +21,14 @@ func init() {
 
 // --- Mock Host Provider ---
 
+// mockHostProvider refuses to delete a host a repository of repos references, as the host service does.
 type mockHostProvider struct {
 	hosts map[string]*model.Host
+	repos *mockRepoProvider
 }
 
-func newMockHostProvider() *mockHostProvider {
-	return &mockHostProvider{hosts: make(map[string]*model.Host)}
+func newMockHostProvider(repos *mockRepoProvider) *mockHostProvider {
+	return &mockHostProvider{hosts: make(map[string]*model.Host), repos: repos}
 }
 
 func (m *mockHostProvider) List(_ context.Context) ([]*model.Host, error) {
@@ -78,6 +80,15 @@ func (m *mockHostProvider) Delete(_ context.Context, namespace, name string) err
 	key := namespace + "/" + name
 	if _, ok := m.hosts[key]; !ok {
 		return fmt.Errorf("not found: %s", key)
+	}
+	var references []string
+	for _, resticRepository := range m.repos.repos {
+		if resticRepository.HostRef == key {
+			references = append(references, resticRepository.Namespace+"/"+resticRepository.Name)
+		}
+	}
+	if len(references) > 0 {
+		return &model.ReferencedError{References: references}
 	}
 	delete(m.hosts, key)
 	return nil
@@ -276,8 +287,8 @@ type testServer struct {
 func setupTestServer(t *testing.T) *testServer {
 	t.Helper()
 
-	hp := newMockHostProvider()
 	rp := newMockRepoProvider()
+	hp := newMockHostProvider(rp)
 	bp := newMockBackupJobProvider()
 	sp := newMockSettingsProvider()
 
@@ -374,8 +385,8 @@ func seedBackupJob(ts *testServer, job *model.BackupJob) {
 func setupTestServerNoScheduler(t *testing.T) *testServer {
 	t.Helper()
 
-	hp := newMockHostProvider()
 	rp := newMockRepoProvider()
+	hp := newMockHostProvider(rp)
 	bp := newMockBackupJobProvider()
 	sp := newMockSettingsProvider()
 

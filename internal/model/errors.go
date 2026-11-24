@@ -1,6 +1,9 @@
 package model
 
-import "errors"
+import (
+	"errors"
+	"strings"
+)
 
 // Conditions callers branch on (ERR-005): the repository layer maps Kubernetes API errors to them once,
 // the controller maps them to status codes.
@@ -10,3 +13,17 @@ var (
 	ErrReferenced = errors.New("still referenced")
 	ErrInvalid    = errors.New("invalid")
 )
+
+// ReferencedError is ErrReferenced naming the objects (namespace/name) that still reference the one a
+// caller wanted to delete.
+type ReferencedError struct {
+	References []string
+}
+
+func (e *ReferencedError) Error() string {
+	return ErrReferenced.Error() + " by " + strings.Join(e.References, ", ")
+}
+
+func (e *ReferencedError) Unwrap() error {
+	return ErrReferenced
+}

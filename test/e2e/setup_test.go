@@ -19,6 +19,7 @@ import (
 	"github.com/go-cryo/cryo/internal/repository"
 	"github.com/go-cryo/cryo/internal/scheduler"
 	"github.com/go-cryo/cryo/internal/server"
+	"github.com/go-cryo/cryo/internal/service"
 	"github.com/govengers/telemetry/health"
 	wideevent "github.com/govengers/wide-event-logger"
 	"github.com/prometheus/client_golang/prometheus"
@@ -149,6 +150,11 @@ func TestMain(m *testing.M) {
 	sched = scheduler.NewScheduler(backupJobs, exec)
 	sched.Start()
 
+	hostService, err := service.NewHostService(&service.HostServiceOptions{Hosts: hosts, Repositories: resticRepositories})
+	if err != nil {
+		fatal(ctx, "Failed to create host service: %v\n", err)
+	}
+
 	// Create server with all components wired
 	probes, err := health.New(nil)
 	if err != nil {
@@ -163,7 +169,7 @@ func TestMain(m *testing.M) {
 		Emitter:            wideevent.EmitterFunc(func(*wideevent.Event) {}),
 		Health:             probes,
 		MetricsRegisterer:  prometheus.NewRegistry(),
-		HostProvider:       hosts,
+		HostProvider:       hostService,
 		RepositoryProvider: resticRepositories,
 		BackupJobProvider:  backupJobs,
 		Scheduler:          sched,

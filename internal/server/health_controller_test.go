@@ -24,7 +24,7 @@ func newGuardedServer(t *testing.T) (*Server, *eventRecorder, *prometheus.Regist
 		Emitter:           recorder,
 		Health:            newTestProbes(t),
 		MetricsRegisterer: registry,
-		HostProvider:      newMockHostProvider(),
+		HostProvider:      newMockHostProvider(newMockRepoProvider()),
 	})
 	if err != nil {
 		t.Fatalf("NewServer: %v", err)

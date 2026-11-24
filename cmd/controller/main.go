@@ -31,6 +31,7 @@ import (
 	"github.com/go-cryo/cryo/internal/repository"
 	"github.com/go-cryo/cryo/internal/scheduler"
 	"github.com/go-cryo/cryo/internal/server"
+	"github.com/go-cryo/cryo/internal/service"
 )
 
 var version = "development"
@@ -141,7 +142,11 @@ func run() error {
 	watches.Start(ctx)
 	backupScheduler.Start()
 
-	apiServer, err := newServer(configuration, signals, kubernetesClient, stores, backupScheduler)
+	services, err := newServices(stores)
+	if err != nil {
+		return err
+	}
+	apiServer, err := newServer(configuration, signals, kubernetesClient, stores, services, backupScheduler)
 	if err != nil {
 		return err
 	}
@@ -493,11 +498,25 @@ func ensureInitialized(ctx context.Context, stores *providers, namespace, name s
 	}
 }
 
+// serviceLayer is the business logic the controllers call.
+type serviceLayer struct {
+	hosts *service.HostService
+}
+
+func newServices(stores *providers) (*serviceLayer, error) {
+	hosts, err := service.NewHostService(&service.HostServiceOptions{Hosts: stores.host, Repositories: stores.repository})
+	if err != nil {
+		return nil, fmt.Errorf("create host service: %w", err)
+	}
+	return &serviceLayer{hosts: hosts}, nil
+}
+
 func newServer(
 	configuration *Configuration,
 	signals *observability,
 	kubernetesClient *kubernetes.Client,
 	stores *providers,
+	services *serviceLayer,
 	backupScheduler *scheduler.Scheduler,
 ) (*server.Server, error) {
 	apiServer, err := server.NewServer(&server.ServerOptions{
@@ -511,7 +530,7 @@ func newServer(
 		LogUIRequests:      slices.Contains(configuration.AccessLogs, "ui"),
 		ApiBaseUrl:         configuration.APIBaseURL,
 		HealthEndpoint:     configuration.HealthEndpoint,
-		HostProvider:       stores.host,
+		HostProvider:       services.hosts,
 		RepositoryProvider: stores.repository,
 		ResticService:      stores.restic,
 		BackupJobProvider:  stores.backupJob,

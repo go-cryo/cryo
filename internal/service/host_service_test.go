@@ -1,0 +1,97 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"testing"
+
+	"github.com/go-cryo/cryo/internal/model"
+	"github.com/go-cryo/cryo/internal/repository"
+	"k8s.io/client-go/kubernetes/fake"
+)
+
+// testRepositories are the repository layer on a fake clientset in namespace "ops".
+type testRepositories struct {
+	hosts              *repository.HostRepository
+	resticRepositories *repository.ResticRepositoryRepository
+}
+
+func newTestRepositories(t *testing.T) *testRepositories {
+	t.Helper()
+	clientSet := fake.NewClientset()
+	hosts, err := repository.NewHostRepository(&repository.HostRepositoryOptions{ClientSet: clientSet, Namespace: "ops"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resticRepositories, err := repository.NewResticRepositoryRepository(&repository.ResticRepositoryRepositoryOptions{
+		ClientSet: clientSet, Namespace: "ops", Hosts: hosts,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &testRepositories{hosts: hosts, resticRepositories: resticRepositories}
+}
+
+// createHostAndRepository stores host ops/storage and repository ops/nightly on it.
+func (r *testRepositories) createHostAndRepository(t *testing.T) {
+	t.Helper()
+	ctx := context.Background()
+	if _, err := r.hosts.Create(ctx, &model.CreateHostInput{Name: "storage", Namespace: "ops", BaseURL: "s3:http://storage:9000"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.resticRepositories.Create(ctx, &model.CreateResticRepositoryInput{
+		Name: "nightly", Namespace: "ops", HostRef: "ops/storage", Path: "/nightly", ResticPassword: "secret",
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func newTestHostService(t *testing.T, repositories *testRepositories) *HostService {
+	t.Helper()
+	hosts, err := NewHostService(&HostServiceOptions{Hosts: repositories.hosts, Repositories: repositories.resticRepositories})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return hosts
+}
+
+func TestHostServiceDeleteRefusesReferencedHost(t *testing.T) {
+	repositories := newTestRepositories(t)
+	repositories.createHostAndRepository(t)
+	hosts := newTestHostService(t, repositories)
+
+	err := hosts.Delete(context.Background(), "ops", "storage")
+	var referenced *model.ReferencedError
+	if !errors.As(err, &referenced) || !errors.Is(err, model.ErrReferenced) {
+		t.Fatalf("Delete = %v, want a ReferencedError", err)
+	}
+	if !slices.Equal(referenced.References, []string{"ops/nightly"}) {
+		t.Errorf("References = %v, want [ops/nightly]", referenced.References)
+	}
+	if _, err := hosts.Get(context.Background(), "ops", "storage"); err != nil {
+		t.Errorf("the referenced host is gone: %v", err)
+	}
+}
+
+func TestHostServiceDeleteRemovesUnreferencedHost(t *testing.T) {
+	repositories := newTestRepositories(t)
+	repositories.createHostAndRepository(t)
+	hosts := newTestHostService(t, repositories)
+	if err := repositories.resticRepositories.Delete(context.Background(), "ops", "nightly"); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := hosts.Delete(context.Background(), "ops", "storage"); err != nil {
+		t.Fatalf("Delete: %v", err)
+	}
+	if _, err := hosts.Get(context.Background(), "ops", "storage"); !errors.Is(err, model.ErrNotFound) {
+		t.Errorf("Get after Delete = %v, want ErrNotFound", err)
+	}
+}
+
+func TestNewHostServiceRequiresStores(t *testing.T) {
+	if _, err := NewHostService(&HostServiceOptions{}); err == nil {
+		t.Error("NewHostService without stores succeeded")
+	}
+}

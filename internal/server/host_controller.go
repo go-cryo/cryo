@@ -1,6 +1,7 @@
 package server
 
 import (
+	"errors"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -69,33 +70,17 @@ func (s *Server) deleteHostHandler() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		namespace := c.Param("namespace")
 		name := c.Param("name")
-		hostRef := namespace + "/" + name
 
-		if s.RepositoryProvider != nil {
-			repos, err := s.RepositoryProvider.List(c.Request.Context())
-			if err != nil {
-				log.Error().Err(err).Msg("failed to list repositories for host reference check")
-				c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to check host references"})
-				return
-			}
-
-			var referencing []string
-			for _, repo := range repos {
-				if repo.HostRef == hostRef {
-					referencing = append(referencing, repo.Namespace+"/"+repo.Name)
-				}
-			}
-
-			if len(referencing) > 0 {
-				c.JSON(http.StatusConflict, gin.H{
-					"error":        "host is still referenced by repositories",
-					"repositories": referencing,
-				})
-				return
-			}
+		err := s.HostProvider.Delete(c.Request.Context(), namespace, name)
+		var referenced *model.ReferencedError
+		if errors.As(err, &referenced) {
+			c.JSON(http.StatusConflict, gin.H{
+				"error":        "host is still referenced by repositories",
+				"repositories": referenced.References,
+			})
+			return
 		}
-
-		if err := s.HostProvider.Delete(c.Request.Context(), namespace, name); err != nil {
+		if err != nil {
 			log.Error().Err(err).Str("namespace", namespace).Str("name", name).Msg("failed to delete repository host")
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to delete repository host"})
 			return
