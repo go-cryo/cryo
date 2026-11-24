@@ -56,6 +56,15 @@ func TestWaitForJob(t *testing.T) {
 		}
 	})
 
+	t.Run("past its deadline", func(t *testing.T) {
+		job := jobWithCondition(batchv1.JobFailed, "Job was active longer than specified deadline")
+		job.Status.Conditions[0].Reason = batchv1.JobReasonDeadlineExceeded
+		err := newTestClient(t, fake.NewClientset(job)).waitForJob(context.Background(), "ops", "run", "")
+		if err == nil || !strings.Contains(err.Error(), "ran longer than its deadline of 24h0m0s") {
+			t.Fatalf("want the deadline named, got %v", err)
+		}
+	})
+
 	t.Run("deleted", func(t *testing.T) {
 		clientSet := fake.NewClientset()
 		if err := newTestClient(t, clientSet).waitForJob(context.Background(), "ops", "run", ""); err == nil {
@@ -120,6 +129,9 @@ func TestRunWorkerJobFailure(t *testing.T) {
 		}
 		if job.Spec.BackoffLimit == nil || *job.Spec.BackoffLimit != 1 {
 			t.Errorf("BackoffLimit = %v, want 1", job.Spec.BackoffLimit)
+		}
+		if deadline := job.Spec.ActiveDeadlineSeconds; deadline == nil || *deadline != 86400 {
+			t.Errorf("ActiveDeadlineSeconds = %v, want 24 h", deadline)
 		}
 	})
 

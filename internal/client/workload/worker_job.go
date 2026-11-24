@@ -23,6 +23,10 @@ import (
 // whole night. The retry reuses the run's staging or temp PVC.
 const workerBackoffLimit int32 = 1
 
+// workerDeadline bounds a worker Job, retries included, like the CronJob cryo replaced: a stuck worker
+// fails its run and alerts instead of holding the backup job forever.
+const workerDeadline = 24 * time.Hour
+
 // Log tail of the failed worker pod that goes into the run error and the alert
 // mail. TailLines bounds the read, containerd splits log lines at 16 KiB.
 const (
@@ -74,6 +78,7 @@ func (c *Client) RunWorkerJob(ctx context.Context, worker *WorkerJob) error {
 
 func newWorkerJob(worker *WorkerJob) *batchv1.Job {
 	backoffLimit := workerBackoffLimit
+	deadline := int64(workerDeadline.Seconds())
 	ttl := worker.TTLSeconds
 	return &batchv1.Job{
 		ObjectMeta: metav1.ObjectMeta{
@@ -86,6 +91,7 @@ func newWorkerJob(worker *WorkerJob) *batchv1.Job {
 		},
 		Spec: batchv1.JobSpec{
 			BackoffLimit:            &backoffLimit,
+			ActiveDeadlineSeconds:   &deadline,
 			TTLSecondsAfterFinished: &ttl,
 			Template: corev1.PodTemplateSpec{
 				Spec: corev1.PodSpec{
@@ -161,6 +167,9 @@ func jobFinished(job *batchv1.Job) (bool, error) {
 		case batchv1.JobComplete:
 			return true, nil
 		case batchv1.JobFailed:
+			if condition.Reason == batchv1.JobReasonDeadlineExceeded {
+				return true, fmt.Errorf("job %s/%s ran longer than its deadline of %s and was stopped", job.Namespace, job.Name, workerDeadline)
+			}
 			return true, fmt.Errorf("job %s/%s failed: %s", job.Namespace, job.Name, condition.Message)
 		}
 	}
