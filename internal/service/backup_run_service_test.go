@@ -321,6 +321,13 @@ func TestBackupRunServiceExecuteNamesTheStagingLimit(t *testing.T) {
 	if len(fixture.failedRuns) != 1 || !strings.Contains(fixture.failedRuns[0].Message, `EmptyDir volume "staging"`) {
 		t.Errorf("the failure mail hook got %v, want the kubelet's message", fixture.failedRuns)
 	}
+	worker, err := fixture.clientSet.BatchV1().Jobs("ops").Get(context.Background(), "cryo-s3-bucket-1", metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("the worker Job is gone: %v", err)
+	}
+	if got := worker.Annotations["go-cryo.github.com/run-error"]; !strings.HasPrefix(got, "staging volume exceeded sizeLimit 20Gi: ") {
+		t.Errorf("run error on the kept Job = %q", got)
+	}
 	if fields := fixture.events.only(t); fields["backup"].(map[string]any)["failure"] != "staging_limit_exceeded" {
 		t.Errorf("event %v, want backup.failure staging_limit_exceeded", fields)
 	}

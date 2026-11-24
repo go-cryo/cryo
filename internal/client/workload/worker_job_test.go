@@ -180,8 +180,12 @@ func TestRunWorkerJobFailsFastWhenTheStagingVolumeOverflows(t *testing.T) {
 	if !strings.Contains(err.Error(), "fake logs") {
 		t.Errorf("error %q lacks the log tail of the evicted pod", err)
 	}
-	if _, getErr := clientSet.BatchV1().Jobs("ops").Get(context.Background(), "run", metav1.GetOptions{}); getErr == nil {
-		t.Error("the Job is still there to start a retry pod")
+	job, getErr := clientSet.BatchV1().Jobs("ops").Get(context.Background(), "run", metav1.GetOptions{})
+	if getErr != nil {
+		t.Fatalf("the Job is gone, and with it the run history: %v", getErr)
+	}
+	if deadline := job.Spec.ActiveDeadlineSeconds; deadline == nil || *deadline != 1 {
+		t.Errorf("activeDeadlineSeconds = %v, want 1 so the Job controller fails it and starts no retry", deadline)
 	}
 }
 
@@ -212,8 +216,8 @@ func TestRunWorkerJobRetriesAfterOtherEvictions(t *testing.T) {
 				t.Fatalf("RunWorkerJob = %v, want the retry to complete the run", err)
 			}
 			for _, action := range clientSet.Actions() {
-				if action.GetVerb() == "delete" && action.GetResource().Resource == "jobs" {
-					t.Error("the Job was deleted, which stops its retry")
+				if action.GetVerb() == "patch" && action.GetResource().Resource == "jobs" {
+					t.Error("the Job was stopped, which ends its retry")
 				}
 			}
 		})

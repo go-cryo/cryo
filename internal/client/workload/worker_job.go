@@ -49,8 +49,8 @@ type WorkerJob struct {
 	VolumeMounts  []corev1.VolumeMount
 	Resources     corev1.ResourceRequirements // of the worker container, such as an ephemeral-storage request
 	// SizeLimitedVolume, if set, is an emptyDir with a sizeLimit. An eviction for exceeding it ends the
-	// run at once with ErrStagingLimitExceeded and deletes the Job: a retry would stage the same data
-	// and hit the same limit. Any other eviction keeps the retry.
+	// run at once with ErrStagingLimitExceeded and fails the Job: a retry would stage the same data and
+	// hit the same limit. Any other eviction keeps the retry.
 	SizeLimitedVolume string
 }
 
@@ -66,7 +66,7 @@ func (c *Client) RunWorkerJob(ctx context.Context, worker *WorkerJob) error {
 		err = c.withFailedPodLogs(ctx, worker.Namespace, worker.Name, err)
 	}
 	if errors.Is(err, ErrStagingLimitExceeded) {
-		c.deleteJob(ctx, worker.Namespace, worker.Name) // stops the retry pod, or keeps it from starting
+		c.failJob(ctx, worker.Namespace, worker.Name) // stops the retry pod, or keeps it from starting
 	}
 	c.deleteJobPods(ctx, worker.Namespace, worker.Name)
 	return err
@@ -258,12 +258,13 @@ func (c *Client) RecordJobFailure(ctx context.Context, namespace, name, message 
 	}
 }
 
-// deleteJob removes the Job and, in the background, its pods. It is best effort: a failure is recorded
-// on the wide event.
-func (c *Client) deleteJob(ctx context.Context, namespace, name string) {
-	propagation := metav1.DeletePropagationBackground
-	if err := c.clientSet.BatchV1().Jobs(namespace).Delete(ctx, name, metav1.DeleteOptions{PropagationPolicy: &propagation}); err != nil {
-		wideevent.FromContext(ctx).Err("workload.job_cleanup_error", err)
+// failJob ends a running Job as Failed by cutting its deadline to one second: the Job controller stops
+// its pods and the Job stays as run history until its TTL. It is best effort: a failure is recorded on
+// the wide event.
+func (c *Client) failJob(ctx context.Context, namespace, name string) {
+	patch := []byte(`{"spec":{"activeDeadlineSeconds":1}}`)
+	if _, err := c.clientSet.BatchV1().Jobs(namespace).Patch(ctx, name, types.MergePatchType, patch, metav1.PatchOptions{}); err != nil {
+		wideevent.FromContext(ctx).Err("workload.job_stop_error", err)
 	}
 }
 
