@@ -166,7 +166,7 @@ func (s *Server) listBackupRunsHandler() gin.HandlerFunc {
 			return
 		}
 
-		runs, err := s.RunStore.ListRuns(c.Request.Context(), namespace, name)
+		runs, err := s.RunStore.List(c.Request.Context(), namespace, name)
 		if err != nil {
 			log.Error().Err(err).Str("namespace", namespace).Str("name", name).Msg("failed to list backup runs")
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to list backup runs"})

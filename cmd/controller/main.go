@@ -90,7 +90,7 @@ type providers struct {
 	repository *repository.ResticRepositoryRepository
 	backupJob  *repository.BackupJobRepository
 	settings   settings.Provider
-	runStore   *executor.RunStore
+	runStore   *repository.BackupRunRepository
 	restic     *restic.Service
 }
 
@@ -357,12 +357,16 @@ func newProviders(kubernetesClient *kubernetes.Client, namespace string) (*provi
 	if err != nil {
 		return nil, fmt.Errorf("create backup job repository: %w", err)
 	}
+	backupRuns, err := repository.NewBackupRunRepository(&repository.BackupRunRepositoryOptions{ClientSet: kubernetesClient.ClientSet})
+	if err != nil {
+		return nil, fmt.Errorf("create backup run repository: %w", err)
+	}
 	return &providers{
 		host:       hosts,
 		repository: resticRepositories,
 		backupJob:  backupJobs,
 		settings:   settings.NewKubernetesProvider(kubernetesClient.ClientSet, namespace),
-		runStore:   executor.NewRunStore(kubernetesClient.ClientSet),
+		runStore:   backupRuns,
 		restic:     restic.NewService(),
 	}, nil
 }

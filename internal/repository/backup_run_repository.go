@@ -1,0 +1,107 @@
+package repository
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync"
+
+	"github.com/go-cryo/cryo/internal/model"
+	batchv1 "k8s.io/api/batch/v1"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes"
+)
+
+// backupJobNamespaceLabel sits next to backupJobOwner on every worker Job, so a run is found by its
+// job's namespace and name.
+const backupJobNamespaceLabel = "go-cryo.github.com/backup-job-namespace"
+
+// BackupRunRepositoryOptions configures a BackupRunRepository.
+type BackupRunRepositoryOptions struct {
+	ClientSet kubernetes.Interface // required
+}
+
+// BackupRunRepository reads backup runs from the worker Jobs their executions created, and keeps the
+// run each backup job is executing right now in memory.
+type BackupRunRepository struct {
+	clientSet kubernetes.Interface
+	mutex     sync.RWMutex
+	active    map[string]*model.BackupRun // namespace/job name -> the run in progress
+}
+
+// NewBackupRunRepository builds the repository from options.
+func NewBackupRunRepository(options *BackupRunRepositoryOptions) (*BackupRunRepository, error) {
+	if options == nil || options.ClientSet == nil {
+		return nil, errors.New("backup run repository: ClientSet is required")
+	}
+	return &BackupRunRepository{clientSet: options.ClientSet, active: make(map[string]*model.BackupRun)}, nil
+}
+
+// SetActive records run as the run its job is executing.
+func (r *BackupRunRepository) SetActive(run *model.BackupRun) {
+	r.mutex.Lock()
+	defer r.mutex.Unlock()
+	r.active[run.Namespace+"/"+run.JobName] = run
+}
+
+// ClearActive forgets the run in progress of a job.
+func (r *BackupRunRepository) ClearActive(namespace, jobName string) {
+	r.mutex.Lock()
+	defer r.mutex.Unlock()
+	delete(r.active, namespace+"/"+jobName)
+}
+
+// GetActive returns the run in progress of a job, or nil.
+func (r *BackupRunRepository) GetActive(namespace, jobName string) *model.BackupRun {
+	r.mutex.RLock()
+	defer r.mutex.RUnlock()
+	return r.active[namespace+"/"+jobName]
+}
+
+// List returns the runs of a backup job whose worker Jobs still exist (the job TTL bounds the history).
+func (r *BackupRunRepository) List(ctx context.Context, namespace, jobName string) ([]*model.BackupRun, error) {
+	selector := fmt.Sprintf("%s=%s,%s=%s", backupJobOwner, jobName, backupJobNamespaceLabel, namespace)
+	jobs, err := r.clientSet.BatchV1().Jobs(namespace).List(ctx, metav1.ListOptions{LabelSelector: selector})
+	if err != nil {
+		return nil, fmt.Errorf("listing jobs for backup job %s/%s: %w", namespace, jobName, mapError(err))
+	}
+	runs := make([]*model.BackupRun, 0, len(jobs.Items))
+	for index := range jobs.Items {
+		runs = append(runs, toBackupRun(&jobs.Items[index]))
+	}
+	return runs, nil
+}
+
+// toBackupRun reads the run's state from the Job's conditions; a Job without a final condition is
+// running.
+func toBackupRun(job *batchv1.Job) *model.BackupRun {
+	run := &model.BackupRun{
+		JobName:   job.Labels[backupJobOwner],
+		Namespace: job.Namespace,
+		Name:      job.Name,
+		Status:    model.BackupRunStatusRunning,
+	}
+	if job.Status.StartTime != nil {
+		startTime := job.Status.StartTime.Time
+		run.StartTime = &startTime
+	}
+	for _, condition := range job.Status.Conditions {
+		if condition.Status != corev1.ConditionTrue {
+			continue
+		}
+		switch condition.Type {
+		case batchv1.JobComplete:
+			run.Status = model.BackupRunStatusSucceeded
+		case batchv1.JobFailed:
+			run.Status = model.BackupRunStatusFailed
+			run.Message = condition.Message
+		default:
+			continue
+		}
+		endTime := condition.LastTransitionTime.Time
+		run.EndTime = &endTime
+		return run
+	}
+	return run
+}

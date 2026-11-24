@@ -28,7 +28,7 @@ type ExecutorOptions struct {
 type Executor struct {
 	clientSet        kubernetes.Interface
 	repoProvider     resticRepositoryReader
-	runStore         *RunStore
+	runStore         activeRuns
 	orchestrator     *PVCOrchestrator
 	options          *ExecutorOptions
 	settingsProvider settings.Provider
@@ -37,7 +37,7 @@ type Executor struct {
 	OnRunFailed func(job *model.BackupJob, run *model.BackupRun)
 }
 
-func NewExecutor(clientSet kubernetes.Interface, repoProvider resticRepositoryReader, runStore *RunStore, orchestrator *PVCOrchestrator, options *ExecutorOptions, settingsProvider settings.Provider) *Executor {
+func NewExecutor(clientSet kubernetes.Interface, repoProvider resticRepositoryReader, runStore activeRuns, orchestrator *PVCOrchestrator, options *ExecutorOptions, settingsProvider settings.Provider) *Executor {
 	return &Executor{
 		clientSet:        clientSet,
 		repoProvider:     repoProvider,
@@ -633,4 +633,10 @@ func retentionEnvVars(retention *model.RetentionPolicy) []corev1.EnvVar {
 // resticRepositoryReader resolves a job's repositoryRef.
 type resticRepositoryReader interface {
 	Get(ctx context.Context, namespace, name string) (*model.ResticRepository, error)
+}
+
+// activeRuns tracks the run each backup job is executing.
+type activeRuns interface {
+	SetActive(run *model.BackupRun)
+	ClearActive(namespace, jobName string)
 }

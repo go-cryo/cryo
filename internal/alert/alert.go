@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/go-cryo/cryo/internal/executor"
 	"github.com/go-cryo/cryo/internal/model"
 	"github.com/robfig/cron/v3"
 	"github.com/rs/zerolog/log"
@@ -20,6 +19,11 @@ type BackupJobLister interface {
 	List(ctx context.Context) ([]*model.BackupJob, error)
 }
 
+// BackupRunLister lists the runs of a job, to find its last success.
+type BackupRunLister interface {
+	List(ctx context.Context, namespace, jobName string) ([]*model.BackupRun, error)
+}
+
 // Alerter mails on failed backup runs and on scheduled jobs whose last
 // successful run is older than their latest due time plus a grace period.
 // The overdue check catches what failure alerts cannot: runs that never
@@ -28,12 +32,12 @@ type Alerter struct {
 	mailer       *Mailer
 	prefix       string
 	jobs         BackupJobLister
-	runs         *executor.RunStore
+	runs         BackupRunLister
 	overdueAfter time.Duration
 	notified     map[string]time.Time // job key -> due time already alerted; checkOverdue only
 }
 
-func NewAlerter(mailer *Mailer, prefix string, jobs BackupJobLister, runs *executor.RunStore, overdueAfter time.Duration) *Alerter {
+func NewAlerter(mailer *Mailer, prefix string, jobs BackupJobLister, runs BackupRunLister, overdueAfter time.Duration) *Alerter {
 	return &Alerter{
 		mailer:       mailer,
 		prefix:       prefix,
@@ -99,7 +103,7 @@ func (a *Alerter) checkOverdue(ctx context.Context, now time.Time) {
 		if err != nil {
 			continue
 		}
-		runs, err := a.runs.ListRuns(ctx, job.Namespace, job.Name)
+		runs, err := a.runs.List(ctx, job.Namespace, job.Name)
 		if err != nil {
 			log.Warn().Err(err).Str("job", key).Msg("overdue check: listing runs failed")
 			continue

@@ -11,7 +11,6 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/go-cryo/cryo/internal/auth"
 	"github.com/go-cryo/cryo/internal/event"
-	"github.com/go-cryo/cryo/internal/executor"
 	"github.com/go-cryo/cryo/internal/restic"
 	"github.com/go-cryo/cryo/internal/scheduler"
 	"github.com/go-cryo/cryo/internal/settings"
@@ -40,7 +39,7 @@ type ServerOptions struct {
 	ResticService      *restic.Service
 	BackupJobProvider  BackupJobStore
 	Scheduler          *scheduler.Scheduler
-	RunStore           *executor.RunStore
+	RunStore           BackupRunStore
 	SettingsProvider   settings.Provider
 	BasicAuthHandler   *auth.BasicAuthHandler
 	OidcHandler        *auth.OIDCHandler
@@ -55,7 +54,7 @@ type Server struct {
 	ResticService      *restic.Service
 	BackupJobProvider  BackupJobStore
 	Scheduler          *scheduler.Scheduler
-	RunStore           *executor.RunStore
+	RunStore           BackupRunStore
 	SettingsProvider   settings.Provider
 	BasicAuthHandler   *auth.BasicAuthHandler
 	OidcHandler        *auth.OIDCHandler

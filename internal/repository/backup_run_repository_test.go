@@ -1,4 +1,4 @@
-package executor
+package repository
 
 import (
 	"testing"
@@ -11,8 +11,8 @@ import (
 	"k8s.io/client-go/kubernetes/fake"
 )
 
-func TestRunStore_SetAndGetActive(t *testing.T) {
-	store := NewRunStore(fake.NewSimpleClientset())
+func TestBackupRunRepositorySetAndGetActive(t *testing.T) {
+	backupRuns := newTestBackupRuns(t)
 
 	run := &model.BackupRun{
 		JobName:   "my-backup",
@@ -21,8 +21,8 @@ func TestRunStore_SetAndGetActive(t *testing.T) {
 		Status:    model.BackupRunStatusRunning,
 	}
 
-	store.SetActive(run)
-	got := store.GetActive("default", "my-backup")
+	backupRuns.SetActive(run)
+	got := backupRuns.GetActive("default", "my-backup")
 	if got == nil {
 		t.Fatal("expected active run, got nil")
 	}
@@ -34,17 +34,17 @@ func TestRunStore_SetAndGetActive(t *testing.T) {
 	}
 }
 
-func TestRunStore_GetActiveNotFound(t *testing.T) {
-	store := NewRunStore(fake.NewSimpleClientset())
+func TestBackupRunRepositoryGetActiveNotFound(t *testing.T) {
+	backupRuns := newTestBackupRuns(t)
 
-	got := store.GetActive("default", "nonexistent")
+	got := backupRuns.GetActive("default", "nonexistent")
 	if got != nil {
 		t.Errorf("expected nil for nonexistent active run, got %v", got)
 	}
 }
 
-func TestRunStore_ClearActive(t *testing.T) {
-	store := NewRunStore(fake.NewSimpleClientset())
+func TestBackupRunRepositoryClearActive(t *testing.T) {
+	backupRuns := newTestBackupRuns(t)
 
 	run := &model.BackupRun{
 		JobName:   "my-backup",
@@ -53,42 +53,42 @@ func TestRunStore_ClearActive(t *testing.T) {
 		Status:    model.BackupRunStatusRunning,
 	}
 
-	store.SetActive(run)
-	store.ClearActive("default", "my-backup")
+	backupRuns.SetActive(run)
+	backupRuns.ClearActive("default", "my-backup")
 
-	got := store.GetActive("default", "my-backup")
+	got := backupRuns.GetActive("default", "my-backup")
 	if got != nil {
 		t.Errorf("expected nil after ClearActive, got %v", got)
 	}
 }
 
-func TestRunStore_ClearActiveNonexistent(t *testing.T) {
-	store := NewRunStore(fake.NewSimpleClientset())
+func TestBackupRunRepositoryClearActiveNonexistent(t *testing.T) {
+	backupRuns := newTestBackupRuns(t)
 
 	// Should not panic
-	store.ClearActive("default", "nonexistent")
+	backupRuns.ClearActive("default", "nonexistent")
 }
 
-func TestRunStore_OverwriteActive(t *testing.T) {
-	store := NewRunStore(fake.NewSimpleClientset())
+func TestBackupRunRepositoryOverwriteActive(t *testing.T) {
+	backupRuns := newTestBackupRuns(t)
 
-	run1 := &model.BackupRun{
+	firstRun := &model.BackupRun{
 		JobName:   "my-backup",
 		Namespace: "default",
 		Name:      "my-backup-11111",
 		Status:    model.BackupRunStatusRunning,
 	}
-	run2 := &model.BackupRun{
+	secondRun := &model.BackupRun{
 		JobName:   "my-backup",
 		Namespace: "default",
 		Name:      "my-backup-22222",
 		Status:    model.BackupRunStatusRunning,
 	}
 
-	store.SetActive(run1)
-	store.SetActive(run2)
+	backupRuns.SetActive(firstRun)
+	backupRuns.SetActive(secondRun)
 
-	got := store.GetActive("default", "my-backup")
+	got := backupRuns.GetActive("default", "my-backup")
 	if got == nil {
 		t.Fatal("expected active run, got nil")
 	}
@@ -97,7 +97,7 @@ func TestRunStore_OverwriteActive(t *testing.T) {
 	}
 }
 
-func TestJobToBackupRun_Succeeded(t *testing.T) {
+func TestToBackupRunSucceeded(t *testing.T) {
 	now := time.Now()
 	startTime := metav1.NewTime(now.Add(-5 * time.Minute))
 	endTime := metav1.NewTime(now)
@@ -122,7 +122,7 @@ func TestJobToBackupRun_Succeeded(t *testing.T) {
 		},
 	}
 
-	run := jobToBackupRun(job)
+	run := toBackupRun(job)
 	if run.Status != model.BackupRunStatusSucceeded {
 		t.Errorf("Status = %q, want %q", run.Status, model.BackupRunStatusSucceeded)
 	}
@@ -143,7 +143,7 @@ func TestJobToBackupRun_Succeeded(t *testing.T) {
 	}
 }
 
-func TestJobToBackupRun_Failed(t *testing.T) {
+func TestToBackupRunFailed(t *testing.T) {
 	now := time.Now()
 	startTime := metav1.NewTime(now.Add(-5 * time.Minute))
 	endTime := metav1.NewTime(now)
@@ -169,7 +169,7 @@ func TestJobToBackupRun_Failed(t *testing.T) {
 		},
 	}
 
-	run := jobToBackupRun(job)
+	run := toBackupRun(job)
 	if run.Status != model.BackupRunStatusFailed {
 		t.Errorf("Status = %q, want %q", run.Status, model.BackupRunStatusFailed)
 	}
@@ -181,7 +181,7 @@ func TestJobToBackupRun_Failed(t *testing.T) {
 	}
 }
 
-func TestJobToBackupRun_Running(t *testing.T) {
+func TestToBackupRunRunning(t *testing.T) {
 	now := time.Now()
 	startTime := metav1.NewTime(now.Add(-1 * time.Minute))
 
@@ -198,7 +198,7 @@ func TestJobToBackupRun_Running(t *testing.T) {
 		},
 	}
 
-	run := jobToBackupRun(job)
+	run := toBackupRun(job)
 	if run.Status != model.BackupRunStatusRunning {
 		t.Errorf("Status = %q, want %q", run.Status, model.BackupRunStatusRunning)
 	}
@@ -210,7 +210,7 @@ func TestJobToBackupRun_Running(t *testing.T) {
 	}
 }
 
-func TestJobToBackupRun_NoStartTime(t *testing.T) {
+func TestToBackupRunNoStartTime(t *testing.T) {
 	job := &batchv1.Job{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "backup-job-12345",
@@ -222,11 +222,20 @@ func TestJobToBackupRun_NoStartTime(t *testing.T) {
 		Status: batchv1.JobStatus{},
 	}
 
-	run := jobToBackupRun(job)
+	run := toBackupRun(job)
 	if run.Status != model.BackupRunStatusRunning {
 		t.Errorf("Status = %q, want %q", run.Status, model.BackupRunStatusRunning)
 	}
 	if run.StartTime != nil {
 		t.Errorf("StartTime should be nil, got %v", run.StartTime)
 	}
+}
+
+func newTestBackupRuns(t *testing.T) *BackupRunRepository {
+	t.Helper()
+	backupRuns, err := NewBackupRunRepository(&BackupRunRepositoryOptions{ClientSet: fake.NewClientset()})
+	if err != nil {
+		t.Fatalf("NewBackupRunRepository: %v", err)
+	}
+	return backupRuns
 }

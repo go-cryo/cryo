@@ -43,7 +43,7 @@ var (
 	resticRepositories *repository.ResticRepositoryRepository
 	backupJobs         *repository.BackupJobRepository
 	settProvider       settings.Provider
-	runStore           *executor.RunStore
+	backupRuns         *repository.BackupRunRepository
 	sched              *scheduler.Scheduler
 	serverURL          string
 	testHTTPServer     *httptest.Server
@@ -121,9 +121,12 @@ func TestMain(m *testing.M) {
 	pvcImage := envOrDefault("CRYO_PVC_IMAGE", "localhost:5001/cryo-pvc:test")
 
 	// Create executor components
-	runStore = executor.NewRunStore(cs)
+	backupRuns, err = repository.NewBackupRunRepository(&repository.BackupRunRepositoryOptions{ClientSet: cs})
+	if err != nil {
+		fatal(ctx, "Failed to create backup run repository: %v\n", err)
+	}
 	pvcOrch := executor.NewPVCOrchestrator(cs, dynClient, resticRepositories, pvcImage, settProvider)
-	exec := executor.NewExecutor(cs, resticRepositories, runStore, pvcOrch, &executor.ExecutorOptions{
+	exec := executor.NewExecutor(cs, resticRepositories, backupRuns, pvcOrch, &executor.ExecutorOptions{
 		PSQLBackupImage: psqlImage,
 		S3BackupImage:   s3Image,
 		PVCBackupImage:  pvcImage,
@@ -151,7 +154,7 @@ func TestMain(m *testing.M) {
 		RepositoryProvider: resticRepositories,
 		BackupJobProvider:  backupJobs,
 		Scheduler:          sched,
-		RunStore:           runStore,
+		RunStore:           backupRuns,
 		SettingsProvider:   settProvider,
 	})
 	if err != nil {

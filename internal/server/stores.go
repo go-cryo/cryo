@@ -35,3 +35,9 @@ type BackupJobStore interface {
 	Update(ctx context.Context, namespace, name string, input *model.UpdateBackupJobInput) (*model.BackupJob, error)
 	Delete(ctx context.Context, namespace, name string) error
 }
+
+// BackupRunStore reads the runs of the backup jobs.
+type BackupRunStore interface {
+	GetActive(namespace, jobName string) *model.BackupRun
+	List(ctx context.Context, namespace, jobName string) ([]*model.BackupRun, error)
+}
