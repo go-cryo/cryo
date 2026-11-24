@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -30,6 +31,10 @@ const (
 // workerContainerName is the container of the worker pod whose logs a failure carries.
 const workerContainerName = "backup"
 
+// ErrStagingLimitExceeded is a worker pod the kubelet evicted because its WorkerJob.SizeLimitedVolume
+// grew past the volume's sizeLimit.
+var ErrStagingLimitExceeded = errors.New("pod evicted")
+
 // WorkerJob is the backup worker Job of one run.
 type WorkerJob struct {
 	Namespace     string
@@ -41,6 +46,10 @@ type WorkerJob struct {
 	Volumes       []corev1.Volume
 	VolumeMounts  []corev1.VolumeMount
 	Resources     corev1.ResourceRequirements // of the worker container, such as an ephemeral-storage request
+	// SizeLimitedVolume, if set, is an emptyDir with a sizeLimit. An eviction for exceeding it ends the
+	// run at once with ErrStagingLimitExceeded and deletes the Job: a retry would stage the same data
+	// and hit the same limit. Any other eviction keeps the retry.
+	SizeLimitedVolume string
 }
 
 // RunWorkerJob runs the worker Job to completion and deletes its pods. On
@@ -50,9 +59,12 @@ func (c *Client) RunWorkerJob(ctx context.Context, worker *WorkerJob) error {
 	if _, err := c.clientSet.BatchV1().Jobs(worker.Namespace).Create(ctx, newWorkerJob(worker), metav1.CreateOptions{}); err != nil {
 		return fmt.Errorf("creating kubernetes job %s/%s: %w", worker.Namespace, worker.Name, err)
 	}
-	err := c.waitForJob(ctx, worker.Namespace, worker.Name)
+	err := c.waitForJob(ctx, worker.Namespace, worker.Name, worker.SizeLimitedVolume)
 	if err != nil {
 		err = c.withFailedPodLogs(ctx, worker.Namespace, worker.Name, err)
+	}
+	if errors.Is(err, ErrStagingLimitExceeded) {
+		c.deleteJob(ctx, worker.Namespace, worker.Name) // stops the retry pod, or keeps it from starting
 	}
 	c.deleteJobPods(ctx, worker.Namespace, worker.Name)
 	return err
@@ -94,8 +106,9 @@ func newWorkerJob(worker *WorkerJob) *batchv1.Job {
 // waitForJob polls the Job instead of watching it: the apiserver closes every
 // watch after its request timeout (30-60 min), which marked each long-running
 // backup failed while it was still running. Poll errors are retried and counted
-// on the wide event.
-func (c *Client) waitForJob(ctx context.Context, namespace, name string) error {
+// on the wide event. With sizeLimitedVolume set, a pod evicted for exceeding it
+// ends the wait with ErrStagingLimitExceeded.
+func (c *Client) waitForJob(ctx context.Context, namespace, name, sizeLimitedVolume string) error {
 	ticker := time.NewTicker(c.jobPollInterval)
 	defer ticker.Stop()
 	pollErrors, firstPollError := 0, error(nil)
@@ -116,7 +129,14 @@ func (c *Client) waitForJob(ctx context.Context, namespace, name string) error {
 				firstPollError = err
 			}
 		default:
-			if done, err := jobFinished(job); done {
+			done, err := jobFinished(job)
+			if done && err == nil {
+				return nil
+			}
+			if evicted := c.sizeLimitEviction(ctx, namespace, name, sizeLimitedVolume); evicted != nil {
+				return evicted
+			}
+			if done {
 				return err
 			}
 		}
@@ -143,6 +163,34 @@ func jobFinished(job *batchv1.Job) (bool, error) {
 		}
 	}
 	return false, nil
+}
+
+// sizeLimitEviction returns ErrStagingLimitExceeded with the kubelet's message when a failed pod of the
+// Job was evicted for exceeding the sizeLimit of volume. The message is free text; it is matched
+// loosely, and a message that does not match counts as any other eviction. A failed pod list counts
+// as no eviction: the next poll looks again.
+func (c *Client) sizeLimitEviction(ctx context.Context, namespace, jobName, volume string) error {
+	if volume == "" {
+		return nil
+	}
+	pods, err := c.clientSet.CoreV1().Pods(namespace).List(ctx, metav1.ListOptions{LabelSelector: "job-name=" + jobName})
+	if err != nil {
+		return nil //nolint:nilerr // the Job's own conditions still end the wait; the next poll looks again
+	}
+	for index := range pods.Items {
+		status := &pods.Items[index].Status
+		if status.Phase == corev1.PodFailed && status.Reason == "Evicted" && evictedForSizeLimit(status.Message, volume) {
+			return fmt.Errorf("%w: %s", ErrStagingLimitExceeded, strings.TrimSpace(status.Message))
+		}
+	}
+	return nil
+}
+
+// evictedForSizeLimit reports whether the kubelet's eviction message names the emptyDir volume, as in
+// `Usage of EmptyDir volume "staging" exceeds the limit "1Gi".`
+func evictedForSizeLimit(message, volume string) bool {
+	lower := strings.ToLower(message)
+	return strings.Contains(lower, "emptydir") && strings.Contains(lower, strconv.Quote(strings.ToLower(volume)))
 }
 
 // withFailedPodLogs appends the log tail of the Job's newest failed pod to err.
@@ -191,6 +239,15 @@ func tailBytes(text string, limit int) string {
 		start += offset
 	}
 	return text[start:]
+}
+
+// deleteJob removes the Job and, in the background, its pods. It is best effort: a failure is recorded
+// on the wide event.
+func (c *Client) deleteJob(ctx context.Context, namespace, name string) {
+	propagation := metav1.DeletePropagationBackground
+	if err := c.clientSet.BatchV1().Jobs(namespace).Delete(ctx, name, metav1.DeleteOptions{PropagationPolicy: &propagation}); err != nil {
+		wideevent.FromContext(ctx).Err("workload.job_cleanup_error", err)
+	}
 }
 
 // deleteJobPods removes the finished worker pods; the Job itself stays as run history until its TTL.

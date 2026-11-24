@@ -43,14 +43,14 @@ func newTestClient(t *testing.T, clientSet *fake.Clientset) *Client {
 func TestWaitForJob(t *testing.T) {
 	t.Run("complete", func(t *testing.T) {
 		clientSet := fake.NewClientset(jobWithCondition(batchv1.JobComplete, ""))
-		if err := newTestClient(t, clientSet).waitForJob(context.Background(), "ops", "run"); err != nil {
+		if err := newTestClient(t, clientSet).waitForJob(context.Background(), "ops", "run", ""); err != nil {
 			t.Fatalf("want nil, got %v", err)
 		}
 	})
 
 	t.Run("failed", func(t *testing.T) {
 		clientSet := fake.NewClientset(jobWithCondition(batchv1.JobFailed, "BackoffLimitExceeded"))
-		err := newTestClient(t, clientSet).waitForJob(context.Background(), "ops", "run")
+		err := newTestClient(t, clientSet).waitForJob(context.Background(), "ops", "run", "")
 		if err == nil || !strings.Contains(err.Error(), "BackoffLimitExceeded") {
 			t.Fatalf("want failure message, got %v", err)
 		}
@@ -58,7 +58,7 @@ func TestWaitForJob(t *testing.T) {
 
 	t.Run("deleted", func(t *testing.T) {
 		clientSet := fake.NewClientset()
-		if err := newTestClient(t, clientSet).waitForJob(context.Background(), "ops", "run"); err == nil {
+		if err := newTestClient(t, clientSet).waitForJob(context.Background(), "ops", "run", ""); err == nil {
 			t.Fatal("want error for a vanished job")
 		}
 	})
@@ -73,7 +73,7 @@ func TestWaitForJob(t *testing.T) {
 			}
 			return false, nil, nil
 		})
-		if err := newTestClient(t, clientSet).waitForJob(context.Background(), "ops", "run"); err != nil {
+		if err := newTestClient(t, clientSet).waitForJob(context.Background(), "ops", "run", ""); err != nil {
 			t.Fatalf("want nil after transient errors, got %v", err)
 		}
 	})
@@ -150,5 +150,72 @@ func TestTailBytes(t *testing.T) {
 		if got := tailBytes(test.input, test.limit); got != test.want {
 			t.Errorf("tailBytes(%q, %d) = %q, want %q", test.input, test.limit, got, test.want)
 		}
+	}
+}
+
+// evictedPod is a failed worker pod of Job "run" the kubelet evicted with message.
+func evictedPod(name, message string) *corev1.Pod {
+	pod := failedPod(name, time.Now())
+	pod.Status.Reason = "Evicted"
+	pod.Status.Message = message
+	return pod
+}
+
+// The kubelet's messages, as its eviction manager writes them.
+const (
+	stagingEvictionMessage = `Usage of EmptyDir volume "staging" exceeds the limit "1Gi". `
+	drainEvictionMessage   = "The node was low on resource: ephemeral-storage. Threshold quantity: 1Gi, available: 512Mi. "
+)
+
+func TestRunWorkerJobFailsFastWhenTheStagingVolumeOverflows(t *testing.T) {
+	clientSet := fake.NewClientset(evictedPod("run-first", stagingEvictionMessage))
+
+	err := newTestClient(t, clientSet).RunWorkerJob(context.Background(), &WorkerJob{
+		Namespace: "ops", Name: "run", BackupJobName: "nightly", Image: "img", SizeLimitedVolume: "staging",
+	})
+
+	if !errors.Is(err, ErrStagingLimitExceeded) || !strings.Contains(err.Error(), `EmptyDir volume "staging" exceeds the limit "1Gi"`) {
+		t.Fatalf("RunWorkerJob = %v, want ErrStagingLimitExceeded with the kubelet's message", err)
+	}
+	if !strings.Contains(err.Error(), "fake logs") {
+		t.Errorf("error %q lacks the log tail of the evicted pod", err)
+	}
+	if _, getErr := clientSet.BatchV1().Jobs("ops").Get(context.Background(), "run", metav1.GetOptions{}); getErr == nil {
+		t.Error("the Job is still there to start a retry pod")
+	}
+}
+
+func TestRunWorkerJobRetriesAfterOtherEvictions(t *testing.T) {
+	for name, pod := range map[string]*corev1.Pod{
+		"node pressure":         evictedPod("run-first", drainEvictionMessage),
+		"other volume":          evictedPod("run-first", `Usage of EmptyDir volume "cache" exceeds the limit "1Gi". `),
+		"staging without limit": evictedPod("run-first", stagingEvictionMessage),
+	} {
+		t.Run(name, func(t *testing.T) {
+			clientSet := fake.NewClientset(pod)
+			polls := 0
+			clientSet.PrependReactor("get", "jobs", func(k8stesting.Action) (bool, runtime.Object, error) {
+				if polls++; polls < 3 {
+					return false, nil, nil // still running: the Job controller started the retry pod
+				}
+				return true, jobWithCondition(batchv1.JobComplete, ""), nil
+			})
+			volume := "staging"
+			if name == "staging without limit" {
+				volume = "" // a PVC-staged run has no size-limited volume
+			}
+
+			err := newTestClient(t, clientSet).RunWorkerJob(context.Background(), &WorkerJob{
+				Namespace: "ops", Name: "run", BackupJobName: "nightly", Image: "img", SizeLimitedVolume: volume,
+			})
+			if err != nil {
+				t.Fatalf("RunWorkerJob = %v, want the retry to complete the run", err)
+			}
+			for _, action := range clientSet.Actions() {
+				if action.GetVerb() == "delete" && action.GetResource().Resource == "jobs" {
+					t.Error("the Job was deleted, which stops its retry")
+				}
+			}
+		})
 	}
 }

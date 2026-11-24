@@ -126,6 +126,9 @@ func TestStagedWorkerJob(t *testing.T) {
 	if request.String() != "20Gi" || len(worker.Resources.Limits) != 0 {
 		t.Errorf("emptyDir resources %+v, want an ephemeral-storage request of 20Gi and no limit", worker.Resources)
 	}
+	if worker.SizeLimitedVolume != "staging" {
+		t.Errorf("SizeLimitedVolume = %q, want the staging volume watched for its sizeLimit", worker.SizeLimitedVolume)
+	}
 	if worker.VolumeMounts[0].MountPath != "/staging" {
 		t.Errorf("mount %+v", worker.VolumeMounts[0])
 	}
@@ -175,7 +178,8 @@ func TestRunName(t *testing.T) {
 	}
 }
 
-// runFixture is a BackupRunService on fake clients whose worker Jobs finish as soon as they are created.
+// runFixture is a BackupRunService on fake clients whose worker Jobs finish with finalCondition as soon
+// as they are created; without one they keep running.
 type runFixture struct {
 	service      *BackupRunService
 	clientSet    *fake.Clientset
@@ -196,7 +200,9 @@ func newRunFixture(t *testing.T, finalCondition batchv1.JobConditionType) *runFi
 	repositories.clientSet.PrependReactor("create", "jobs", func(action k8stesting.Action) (bool, runtime.Object, error) {
 		job := action.(k8stesting.CreateAction).GetObject().(*batchv1.Job)
 		fixture.activeDuring = runs.GetActive("ops", job.Labels["go-cryo.github.com/backup-job"])
-		job.Status.Conditions = []batchv1.JobCondition{{Type: finalCondition, Status: corev1.ConditionTrue, Message: "BackoffLimitExceeded"}}
+		if finalCondition != "" {
+			job.Status.Conditions = []batchv1.JobCondition{{Type: finalCondition, Status: corev1.ConditionTrue, Message: "BackoffLimitExceeded"}}
+		}
 		return false, nil, nil
 	})
 	workloads, err := workload.New(&workload.Options{
@@ -292,6 +298,31 @@ func TestBackupRunServiceExecuteWithEmptyDirCreatesNoClaim(t *testing.T) {
 	}
 	if fields := fixture.events.only(t); fields["backup"].(map[string]any)["staging_volume"] != "emptyDir" {
 		t.Errorf("event %v, want backup.staging_volume emptyDir", fields)
+	}
+}
+
+func TestBackupRunServiceExecuteNamesTheStagingLimit(t *testing.T) {
+	fixture := newRunFixture(t, "") // the worker Job runs until the kubelet evicts its pod
+	evicted := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: "cryo-s3-bucket-1-x", Namespace: "ops", Labels: map[string]string{"job-name": "cryo-s3-bucket-1"}},
+		Status:     corev1.PodStatus{Phase: corev1.PodFailed, Reason: "Evicted", Message: `Usage of EmptyDir volume "staging" exceeds the limit "20Gi". `},
+	}
+	if err := fixture.clientSet.Tracker().Add(evicted); err != nil {
+		t.Fatal(err)
+	}
+	job := *testS3Job
+	job.S3 = &model.S3Config{Endpoint: "http://s3:9000", Bucket: "data", StagingVolume: model.StagingVolumeEmptyDir, StagingSize: "20Gi"}
+
+	run, err := fixture.service.Execute(context.Background(), &job, "cryo-s3-bucket-1")
+
+	if !errors.Is(err, workload.ErrStagingLimitExceeded) || !strings.HasPrefix(run.Message, "staging volume exceeded sizeLimit 20Gi: ") {
+		t.Fatalf("Execute = %q, %v; want the staging limit named with its size", run.Message, err)
+	}
+	if len(fixture.failedRuns) != 1 || !strings.Contains(fixture.failedRuns[0].Message, `EmptyDir volume "staging"`) {
+		t.Errorf("the failure mail hook got %v, want the kubelet's message", fixture.failedRuns)
+	}
+	if fields := fixture.events.only(t); fields["backup"].(map[string]any)["failure"] != "staging_limit_exceeded" {
+		t.Errorf("event %v, want backup.failure staging_limit_exceeded", fields)
 	}
 }
 

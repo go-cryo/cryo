@@ -151,7 +151,12 @@ func (s *BackupRunService) runStaged(ctx context.Context, job *model.BackupJob, 
 	settings := s.currentSettings(ctx)
 	event := wideevent.FromContext(ctx).String("backup.staging_volume", string(staged.volume)).String("backup.staging_size", staged.size.String())
 	if staged.volume == model.StagingVolumeEmptyDir {
-		return s.workloads.RunWorkerJob(ctx, stagedWorkerJob(job, runName, staged, "", settings))
+		err := s.workloads.RunWorkerJob(ctx, stagedWorkerJob(job, runName, staged, "", settings))
+		if errors.Is(err, workload.ErrStagingLimitExceeded) {
+			event.String("backup.failure", "staging_limit_exceeded")
+			return fmt.Errorf("staging volume exceeded sizeLimit %s: %w", staged.size.String(), err)
+		}
+		return err
 	}
 
 	claim := stagingClaim(job, runName, staged, settings)
@@ -294,10 +299,12 @@ func stagingClaim(job *model.BackupJob, runName string, staged *stagedRun, setti
 func stagedWorkerJob(job *model.BackupJob, runName string, staged *stagedRun, claimName string, settings *model.Settings) *workload.WorkerJob {
 	source := corev1.VolumeSource{PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: claimName}}
 	var resources corev1.ResourceRequirements
+	sizeLimitedVolume := ""
 	if staged.volume == model.StagingVolumeEmptyDir {
 		sizeLimit := staged.size
 		source = corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{SizeLimit: &sizeLimit}}
 		resources.Requests = corev1.ResourceList{corev1.ResourceEphemeralStorage: staged.size}
+		sizeLimitedVolume = stagingVolumeName
 	}
 	return &workload.WorkerJob{
 		Namespace:     job.Namespace,
@@ -309,6 +316,8 @@ func stagedWorkerJob(job *model.BackupJob, runName string, staged *stagedRun, cl
 		Volumes:       []corev1.Volume{{Name: stagingVolumeName, VolumeSource: source}},
 		VolumeMounts:  []corev1.VolumeMount{{Name: stagingVolumeName, MountPath: "/staging"}},
 		Resources:     resources,
+		// An overflowing emptyDir fails the run at once: its retry would stage the same data.
+		SizeLimitedVolume: sizeLimitedVolume,
 	}
 }
 
