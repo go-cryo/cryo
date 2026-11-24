@@ -319,10 +319,10 @@ type testServer struct {
 func setupTestServer(t *testing.T) *testServer {
 	t.Helper()
 
-	rp := newMockRepoProvider()
-	hp := newMockHostProvider(rp)
-	bp := newMockBackupJobProvider()
-	sp := newMockSettingsProvider()
+	repoProvider := newMockRepoProvider()
+	hostProvider := newMockHostProvider(repoProvider)
+	backupProvider := newMockBackupJobProvider()
+	settingsProvider := newMockSettingsProvider()
 
 	srv, err := NewServer(&ServerOptions{
 		ServiceVersion:     "test",
@@ -333,10 +333,10 @@ func setupTestServer(t *testing.T) *testServer {
 		Health:             newTestProbes(t),
 		MetricsRegisterer:  prometheus.NewRegistry(),
 		HealthEndpoint:     "/health",
-		HostProvider:       hp,
-		RepositoryProvider: rp,
-		BackupJobProvider:  bp,
-		SettingsProvider:   sp,
+		HostProvider:       hostProvider,
+		RepositoryProvider: repoProvider,
+		BackupJobProvider:  backupProvider,
+		SettingsProvider:   settingsProvider,
 	})
 	if err != nil {
 		t.Fatalf("failed to create server: %v", err)
@@ -355,10 +355,10 @@ func setupTestServer(t *testing.T) *testServer {
 
 	return &testServer{
 		router:           srv.Engine,
-		hostProvider:     hp,
-		repoProvider:     rp,
-		backupProvider:   bp,
-		settingsProvider: sp,
+		hostProvider:     hostProvider,
+		repoProvider:     repoProvider,
+		backupProvider:   backupProvider,
+		settingsProvider: settingsProvider,
 	}
 }
 

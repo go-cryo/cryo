@@ -199,11 +199,11 @@ func TestDeleteRepository_Success(t *testing.T) {
 }
 
 func TestResticRoutes(t *testing.T) {
-	ts := setupTestServer(t)
-	seedRepo(ts, "default", "my-repo", "default/minio", "/backups")
+	api := setupTestServer(t)
+	seedRepo(api, "default", "my-repo", "default/minio", "/backups")
 
 	for _, path := range []string{"/check", "/snapshots", "/snapshots/abc/browse?path=/etc"} {
-		assertStatus(t, ts.do("GET", "/api/v1/repositories/default/my-repo"+path), http.StatusOK)
-		assertStatus(t, ts.do("GET", "/api/v1/repositories/default/gone"+path), http.StatusNotFound)
+		assertStatus(t, api.do("GET", "/api/v1/repositories/default/my-repo"+path), http.StatusOK)
+		assertStatus(t, api.do("GET", "/api/v1/repositories/default/gone"+path), http.StatusNotFound)
 	}
 }

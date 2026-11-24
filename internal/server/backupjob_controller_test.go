@@ -199,30 +199,30 @@ func TestDeleteBackupJob_Success(t *testing.T) {
 }
 
 func TestTriggerBackupJob(t *testing.T) {
-	ts := setupTestServer(t)
-	seedBackupJob(ts, &model.BackupJob{Namespace: "default", Name: "db-backup", Type: model.BackupJobTypePostgres, Schedule: "0 2 * * *", RepositoryRef: "default/repo1"})
+	api := setupTestServer(t)
+	seedBackupJob(api, &model.BackupJob{Namespace: "default", Name: "db-backup", Type: model.BackupJobTypePostgres, Schedule: "0 2 * * *", RepositoryRef: "default/repo1"})
 
-	w := ts.doJSON("POST", "/api/v1/backupjobs/default/db-backup/trigger", nil)
-	assertStatus(t, w, http.StatusAccepted)
+	response := api.doJSON("POST", "/api/v1/backupjobs/default/db-backup/trigger", nil)
+	assertStatus(t, response, http.StatusAccepted)
 
 	var run model.BackupRun
-	decodeJSON(t, w, &run)
+	decodeJSON(t, response, &run)
 	if run.Name != "cryo-psql-db-backup-1" || run.Status != model.BackupRunStatusRunning {
 		t.Fatalf("trigger answered %+v, want the started run", run)
 	}
 
-	assertStatus(t, ts.doJSON("POST", "/api/v1/backupjobs/default/gone/trigger", nil), http.StatusNotFound)
+	assertStatus(t, api.doJSON("POST", "/api/v1/backupjobs/default/gone/trigger", nil), http.StatusNotFound)
 }
 
 func TestListBackupRuns(t *testing.T) {
-	ts := setupTestServer(t)
-	seedBackupJob(ts, &model.BackupJob{Namespace: "default", Name: "db-backup", Type: model.BackupJobTypePostgres, Schedule: "0 2 * * *", RepositoryRef: "default/repo1"})
+	api := setupTestServer(t)
+	seedBackupJob(api, &model.BackupJob{Namespace: "default", Name: "db-backup", Type: model.BackupJobTypePostgres, Schedule: "0 2 * * *", RepositoryRef: "default/repo1"})
 
-	w := ts.do("GET", "/api/v1/backupjobs/default/db-backup/runs")
-	assertStatus(t, w, http.StatusOK)
+	response := api.do("GET", "/api/v1/backupjobs/default/db-backup/runs")
+	assertStatus(t, response, http.StatusOK)
 
 	var runs []*model.BackupRun
-	decodeJSON(t, w, &runs)
+	decodeJSON(t, response, &runs)
 	if len(runs) != 1 {
 		t.Fatalf("expected 1 run, got %d", len(runs))
 	}

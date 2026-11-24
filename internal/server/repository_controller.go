@@ -151,11 +151,11 @@ func (s *Server) browseSnapshotHandler() gin.HandlerFunc {
 }
 
 // resticError answers 404 for an unknown repository and 500 with message for a failed restic command.
-func resticError(c *gin.Context, err error, message string) {
+func resticError(ginContext *gin.Context, err error, message string) {
 	if errors.Is(err, model.ErrNotFound) {
-		c.JSON(http.StatusNotFound, gin.H{"error": "repository not found"})
+		ginContext.JSON(http.StatusNotFound, gin.H{"error": "repository not found"})
 		return
 	}
-	log.Error().Err(err).Str("namespace", c.Param("namespace")).Str("name", c.Param("name")).Msg(message)
-	c.JSON(http.StatusInternalServerError, gin.H{"error": message})
+	log.Error().Err(err).Str("namespace", ginContext.Param("namespace")).Str("name", ginContext.Param("name")).Msg(message)
+	ginContext.JSON(http.StatusInternalServerError, gin.H{"error": message})
 }
