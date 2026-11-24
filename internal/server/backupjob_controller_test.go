@@ -204,6 +204,14 @@ func TestTriggerBackupJob(t *testing.T) {
 
 	w := ts.doJSON("POST", "/api/v1/backupjobs/default/db-backup/trigger", nil)
 	assertStatus(t, w, http.StatusAccepted)
+
+	var run model.BackupRun
+	decodeJSON(t, w, &run)
+	if run.Name != "cryo-psql-db-backup-1" || run.Status != model.BackupRunStatusRunning {
+		t.Fatalf("trigger answered %+v, want the started run", run)
+	}
+
+	assertStatus(t, ts.doJSON("POST", "/api/v1/backupjobs/default/gone/trigger", nil), http.StatusNotFound)
 }
 
 func TestListBackupRuns(t *testing.T) {

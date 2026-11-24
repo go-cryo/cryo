@@ -1,6 +1,7 @@
 package server
 
 import (
+	"errors"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -113,13 +114,19 @@ func (s *Server) triggerBackupJobHandler() gin.HandlerFunc {
 		namespace := c.Param("namespace")
 		name := c.Param("name")
 
-		if _, err := s.BackupJobProvider.Trigger(c.Request.Context(), namespace, name); err != nil {
+		run, err := s.BackupJobProvider.Trigger(c.Request.Context(), namespace, name)
+		if errors.Is(err, model.ErrNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "backup job not found"})
+			return
+		}
+		if err != nil {
 			log.Error().Err(err).Str("namespace", namespace).Str("name", name).Msg("failed to trigger backup job")
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to trigger backup job"})
 			return
 		}
 
-		c.Status(http.StatusAccepted)
+		// The started run, so the caller can follow it in the runs list by its name.
+		c.JSON(http.StatusAccepted, run)
 	}
 }
 
