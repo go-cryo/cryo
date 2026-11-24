@@ -9,7 +9,6 @@ import (
 
 	"github.com/go-cryo/cryo/internal/event"
 	"github.com/go-cryo/cryo/internal/model"
-	"github.com/go-cryo/cryo/internal/settings"
 	"github.com/rs/zerolog/log"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -31,13 +30,13 @@ type Executor struct {
 	runStore         activeRuns
 	orchestrator     *PVCOrchestrator
 	options          *ExecutorOptions
-	settingsProvider settings.Provider
+	settingsProvider settingsReader
 
 	// OnRunFailed, if set, is called after every failed run (scheduled or manual).
 	OnRunFailed func(job *model.BackupJob, run *model.BackupRun)
 }
 
-func NewExecutor(clientSet kubernetes.Interface, repoProvider resticRepositoryReader, runStore activeRuns, orchestrator *PVCOrchestrator, options *ExecutorOptions, settingsProvider settings.Provider) *Executor {
+func NewExecutor(clientSet kubernetes.Interface, repoProvider resticRepositoryReader, runStore activeRuns, orchestrator *PVCOrchestrator, options *ExecutorOptions, settingsProvider settingsReader) *Executor {
 	return &Executor{
 		clientSet:        clientSet,
 		repoProvider:     repoProvider,
@@ -353,7 +352,7 @@ const (
 // runWorkerJob runs the backup worker Job of every backup type to completion
 // and deletes its pods. On failure the log tail of the newest failed pod is
 // wrapped into the error first: deleting the pods takes the real error with it.
-func runWorkerJob(ctx context.Context, clientSet kubernetes.Interface, settingsProvider settings.Provider, namespace, jobName, backupJobName, image string, envVars []corev1.EnvVar, volumes []corev1.Volume, volumeMounts []corev1.VolumeMount) error {
+func runWorkerJob(ctx context.Context, clientSet kubernetes.Interface, settingsProvider settingsReader, namespace, jobName, backupJobName, image string, envVars []corev1.EnvVar, volumes []corev1.Volume, volumeMounts []corev1.VolumeMount) error {
 	backoffLimit := workerBackoffLimit
 	ttl := int32(604800) // 7 days default
 	if settingsProvider != nil {
@@ -639,4 +638,9 @@ type resticRepositoryReader interface {
 type activeRuns interface {
 	SetActive(run *model.BackupRun)
 	ClearActive(namespace, jobName string)
+}
+
+// settingsReader supplies the staging and job TTL defaults.
+type settingsReader interface {
+	Get(ctx context.Context) (*model.Settings, error)
 }

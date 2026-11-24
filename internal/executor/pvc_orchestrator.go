@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/go-cryo/cryo/internal/model"
-	"github.com/go-cryo/cryo/internal/settings"
 	"github.com/rs/zerolog/log"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -29,10 +28,10 @@ type PVCOrchestrator struct {
 	dynamicClient    dynamic.Interface
 	repoProvider     resticRepositoryReader
 	pvcBackupImage   string
-	settingsProvider settings.Provider
+	settingsProvider settingsReader
 }
 
-func NewPVCOrchestrator(clientSet kubernetes.Interface, dynamicClient dynamic.Interface, repoProvider resticRepositoryReader, pvcBackupImage string, settingsProvider settings.Provider) *PVCOrchestrator {
+func NewPVCOrchestrator(clientSet kubernetes.Interface, dynamicClient dynamic.Interface, repoProvider resticRepositoryReader, pvcBackupImage string, settingsProvider settingsReader) *PVCOrchestrator {
 	return &PVCOrchestrator{
 		clientSet:        clientSet,
 		dynamicClient:    dynamicClient,

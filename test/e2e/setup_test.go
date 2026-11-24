@@ -18,7 +18,6 @@ import (
 	"github.com/go-cryo/cryo/internal/repository"
 	"github.com/go-cryo/cryo/internal/scheduler"
 	"github.com/go-cryo/cryo/internal/server"
-	"github.com/go-cryo/cryo/internal/settings"
 	"github.com/govengers/telemetry/health"
 	wideevent "github.com/govengers/wide-event-logger"
 	"github.com/prometheus/client_golang/prometheus"
@@ -42,7 +41,7 @@ var (
 	hosts              *repository.HostRepository
 	resticRepositories *repository.ResticRepositoryRepository
 	backupJobs         *repository.BackupJobRepository
-	settProvider       settings.Provider
+	settingsRepository *repository.SettingsRepository
 	backupRuns         *repository.BackupRunRepository
 	sched              *scheduler.Scheduler
 	serverURL          string
@@ -113,7 +112,10 @@ func TestMain(m *testing.M) {
 	if err != nil {
 		fatal(ctx, "Failed to create backup job repository: %v\n", err)
 	}
-	settProvider = settings.NewKubernetesProvider(cs, testNamespace)
+	settingsRepository, err = repository.NewSettingsRepository(&repository.SettingsRepositoryOptions{ClientSet: cs, Namespace: testNamespace})
+	if err != nil {
+		fatal(ctx, "Failed to create settings repository: %v\n", err)
+	}
 
 	// Get backup images from env (set by CI or developer)
 	psqlImage := envOrDefault("CRYO_PSQL_IMAGE", "localhost:5001/cryo-psql:test")
@@ -125,12 +127,12 @@ func TestMain(m *testing.M) {
 	if err != nil {
 		fatal(ctx, "Failed to create backup run repository: %v\n", err)
 	}
-	pvcOrch := executor.NewPVCOrchestrator(cs, dynClient, resticRepositories, pvcImage, settProvider)
+	pvcOrch := executor.NewPVCOrchestrator(cs, dynClient, resticRepositories, pvcImage, settingsRepository)
 	exec := executor.NewExecutor(cs, resticRepositories, backupRuns, pvcOrch, &executor.ExecutorOptions{
 		PSQLBackupImage: psqlImage,
 		S3BackupImage:   s3Image,
 		PVCBackupImage:  pvcImage,
-	}, settProvider)
+	}, settingsRepository)
 
 	// Create scheduler
 	sched = scheduler.NewScheduler(backupJobs, exec)
@@ -155,7 +157,7 @@ func TestMain(m *testing.M) {
 		BackupJobProvider:  backupJobs,
 		Scheduler:          sched,
 		RunStore:           backupRuns,
-		SettingsProvider:   settProvider,
+		SettingsProvider:   settingsRepository,
 	})
 	if err != nil {
 		fatal(ctx, "Failed to create server: %v\n", err)

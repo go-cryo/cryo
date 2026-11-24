@@ -31,7 +31,6 @@ import (
 	"github.com/go-cryo/cryo/internal/restic"
 	"github.com/go-cryo/cryo/internal/scheduler"
 	"github.com/go-cryo/cryo/internal/server"
-	"github.com/go-cryo/cryo/internal/settings"
 )
 
 var version = "development"
@@ -89,7 +88,7 @@ type providers struct {
 	host       *repository.HostRepository
 	repository *repository.ResticRepositoryRepository
 	backupJob  *repository.BackupJobRepository
-	settings   settings.Provider
+	settings   *repository.SettingsRepository
 	runStore   *repository.BackupRunRepository
 	restic     *restic.Service
 }
@@ -361,11 +360,15 @@ func newProviders(kubernetesClient *kubernetes.Client, namespace string) (*provi
 	if err != nil {
 		return nil, fmt.Errorf("create backup run repository: %w", err)
 	}
+	settingsRepository, err := repository.NewSettingsRepository(&repository.SettingsRepositoryOptions{ClientSet: kubernetesClient.ClientSet, Namespace: namespace})
+	if err != nil {
+		return nil, fmt.Errorf("create settings repository: %w", err)
+	}
 	return &providers{
 		host:       hosts,
 		repository: resticRepositories,
 		backupJob:  backupJobs,
-		settings:   settings.NewKubernetesProvider(kubernetesClient.ClientSet, namespace),
+		settings:   settingsRepository,
 		runStore:   backupRuns,
 		restic:     restic.NewService(),
 	}, nil

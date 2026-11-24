@@ -41,3 +41,9 @@ type BackupRunStore interface {
 	GetActive(namespace, jobName string) *model.BackupRun
 	List(ctx context.Context, namespace, jobName string) ([]*model.BackupRun, error)
 }
+
+// SettingsStore keeps the settings.
+type SettingsStore interface {
+	Get(ctx context.Context) (*model.Settings, error)
+	Update(ctx context.Context, input *model.UpdateSettingsInput) (*model.Settings, error)
+}

@@ -13,7 +13,6 @@ import (
 	"github.com/go-cryo/cryo/internal/event"
 	"github.com/go-cryo/cryo/internal/restic"
 	"github.com/go-cryo/cryo/internal/scheduler"
-	"github.com/go-cryo/cryo/internal/settings"
 	"github.com/go-cryo/cryo/internal/web"
 	telemetrygin "github.com/govengers/telemetry/ginadapter"
 	"github.com/govengers/telemetry/health"
@@ -40,7 +39,7 @@ type ServerOptions struct {
 	BackupJobProvider  BackupJobStore
 	Scheduler          *scheduler.Scheduler
 	RunStore           BackupRunStore
-	SettingsProvider   settings.Provider
+	SettingsProvider   SettingsStore
 	BasicAuthHandler   *auth.BasicAuthHandler
 	OidcHandler        *auth.OIDCHandler
 }
@@ -55,7 +54,7 @@ type Server struct {
 	BackupJobProvider  BackupJobStore
 	Scheduler          *scheduler.Scheduler
 	RunStore           BackupRunStore
-	SettingsProvider   settings.Provider
+	SettingsProvider   SettingsStore
 	BasicAuthHandler   *auth.BasicAuthHandler
 	OidcHandler        *auth.OIDCHandler
 }
