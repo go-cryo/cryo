@@ -1,58 +1,89 @@
+set shell := ["bash", "-euo", "pipefail", "-c"]
 
-# pushes all changes to the main branch
-push +COMMIT_MESSAGE:
-  go mod tidy
-  git add .
-  git commit -m "{{COMMIT_MESSAGE}}"
-  git pull origin main
-  git push origin main
+# Tools are pinned in go.mod (TCH-002): go get -tool gotest.tools/gotestsum@v1.13.0 golang.org/x/vuln/cmd/govulncheck@v1.9.0
+# Container runtime: docker when installed, podman otherwise (hack/container-runtime.sh).
 
-tag +TAG_NAME:
-  git tag {{TAG_NAME}}
-  git push origin {{TAG_NAME}}
+gotestsum := "go tool gotestsum"
+coverage_excluded := "/cmd/|/test/"
+# Generated files, committed; generate-check fails when they differ from what generate writes (TCH-003)
+generated := "ui/src/api openapi.yaml"
+
+default:
+    @just --list
 
 # start the Go API with live reload
 air:
-  air -c .air.toml
+    air -c .air.toml
 
+tag +TAG_NAME:
+    git tag {{ TAG_NAME }}
+    git push origin {{ TAG_NAME }}
+
+# Run the code generators
 generate:
-  go generate ./...
+    go generate ./...
+
+# Fail when a generated file is not what generate writes, changed or new (TCH-003)
+generate-check: generate
+    git diff --exit-code -- {{ generated }}
+    test -z "$(git status --porcelain -- {{ generated }})"
+
+# Vet and lint with the govengers baseline (.golangci.yml); pass packages or flags, e.g. `just lint ./internal/model/...`
+lint *args:
+    go vet ./...
+    go vet -tags e2e ./test/e2e/...
+    golangci-lint run {{ args }}
+
+# Scan for known vulnerabilities in reachable code (TCH-008)
+vulncheck:
+    go tool govulncheck ./...
 
 # create the local KIND test cluster (registry + CSI + backup images)
 cluster-up:
-  ./hack/cluster-up.sh
+    ./hack/cluster-up.sh
 
 # delete the local KIND test cluster and registry
 cluster-down:
-  ./hack/cluster-down.sh
+    ./hack/cluster-down.sh
 
 # aliases kept for backwards compatibility
 start: cluster-up
 stop: cluster-down
 
-# unit tests (no cluster required)
-test:
-  go test -v -race -count=1 ./...
+# Unit tests (no cluster), race detector on, coverage reported; the Go test cache replays unchanged packages (TST-014)
+test *flags:
+    mkdir -p sandbox
+    {{ gotestsum }} --format testname --jsonfile sandbox/unit.json -- -race -coverprofile=sandbox/unit.raw.cover {{ flags }} ./...
+    grep -v -E '{{ coverage_excluded }}' sandbox/unit.raw.cover > sandbox/unit.cover
+    go tool cover -func=sandbox/unit.cover | awk '/^total:/ { print "coverage " $3 }'
 
 # Go end-to-end tests against the local cluster + RustFS with auth (needs `just cluster-up`)
 test-e2e:
-  go test -v -tags=e2e -count=1 -timeout=15m ./test/e2e/...
+    go test -v -tags=e2e -count=1 -timeout=15m ./test/e2e/...
 
 # Playwright UI end-to-end tests (deploys the controller in-cluster, needs `just cluster-up`)
 test-ui:
-  #!/usr/bin/env bash
-  set -euo pipefail
-  ./hack/playwright-up.sh
-  cd ui
-  set -a; source .e2e-env; set +a
-  bun run test:e2e
+    #!/usr/bin/env bash
+    set -euo pipefail
+    ./hack/playwright-up.sh
+    cd ui
+    set -a; source .e2e-env; set +a
+    bun run test:e2e
 
 # tear down the Playwright stack (port-forward + cryo-ui namespace)
 test-ui-down:
-  ./hack/playwright-down.sh
+    ./hack/playwright-down.sh
 
-# the full local loop: unit + Go e2e + Playwright UI
-test-all:
-  go test -v -race -count=1 ./...
-  go test -v -tags=e2e -count=1 -timeout=15m ./test/e2e/...
-  just test-ui
+# The full local loop: every unit test uncached and shuffled (TST-014, TST-005), then Go e2e and Playwright
+test-all: (test "-count=1" "-shuffle=on") test-e2e test-ui
+
+# Install the UI dependencies from the lockfile
+ui-install:
+    cd ui && bun install --frozen-lockfile
+
+# Build the UI
+ui-check: ui-install
+    cd ui && bun run build
+
+# Everything CI runs without a cluster; lint covers the code changed since main until the old packages are rewritten
+check: (lint "--new-from-rev=main") generate-check test vulncheck ui-check

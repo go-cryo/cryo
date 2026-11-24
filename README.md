@@ -98,7 +98,7 @@ Success history comes from the backup Kubernetes Jobs, which expire after the jo
 
 - Go 1.26+
 - Node.js 18+
-- Docker
+- Docker or Podman (on macOS see `hack/container-runtime.sh` for the podman socket workaround)
 - [just](https://github.com/casey/just) command runner
 - [KIND](https://kind.sigs.k8s.io/) for local Kubernetes
 
@@ -122,7 +122,9 @@ The UI is available at `http://localhost:8080` (the Go server proxies to the Qua
 ```bash
 just test          # Unit tests with race detection
 just test-e2e      # E2E tests against KIND cluster
-just test-all      # Both
+just test-ui       # Playwright UI tests against the in-cluster controller
+just test-all      # All three, unit tests uncached
+just check         # Lint, generate-check, unit tests, vulncheck, UI build (no cluster)
 ```
 
 ### Building
