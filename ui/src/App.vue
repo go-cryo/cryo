@@ -1,7 +1,3 @@
 <template>
-  <router-view />
+  <main>Cryo</main>
 </template>
-
-<script setup lang="ts">
-//
-</script>
