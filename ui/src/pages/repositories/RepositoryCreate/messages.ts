@@ -4,7 +4,7 @@ export const messages = {
     repositories: {
       create: {
         title: 'Add repository',
-        back: 'Repositories',
+        back: 'Back to repositories',
         card: 'Repository',
         submit: 'Add repository',
         created: 'Repository {name} added; the controller initializes it',

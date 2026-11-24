@@ -4,7 +4,7 @@ export const messages = {
     repositories: {
       snapshot: {
         title: 'Snapshot {id}',
-        back: 'Repository',
+        back: 'Back to the repository',
         breadcrumb: 'Path in the snapshot',
         root: 'Root',
         up: 'Up one folder',

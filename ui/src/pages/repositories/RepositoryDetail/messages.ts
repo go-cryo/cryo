@@ -4,7 +4,7 @@ export const messages = {
     repositories: {
       detail: {
         title: 'Repository',
-        back: 'Repositories',
+        back: 'Back to repositories',
         edit: 'Edit',
         delete: 'Delete',
         notFound: 'This repository does not exist',

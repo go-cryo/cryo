@@ -5,9 +5,9 @@ export const messages = {
       edit: {
         title: 'Edit {name}',
         fallbackTitle: 'Edit repository',
-        back: 'Repository',
+        back: 'Back to the repository',
         card: 'Repository',
-        saved: 'Repository {name} saved',
+        saved: 'Changes to {name} saved',
         notFound: 'This repository does not exist',
         notFoundHint: 'It was deleted, or the address is wrong.',
         toList: 'Repositories',
