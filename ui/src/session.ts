@@ -6,9 +6,23 @@ import { createLivePair } from './api/runtime'
 import { createSession, type RedirectProvider, type SessionIdentity } from './ui/session'
 
 /** The OIDC provider (govengers/auth oidc, Name "oidc", PathPrefix /auth/oidc). Listed always, so
- *  an OIDC identity logs out at its provider. */
+ *  an OIDC identity logs out at its provider; the login page offers it only when `/auth/info` says so. */
 export const oidc: RedirectProvider = { name: 'oidc', label: 'single sign-on', prefix: '/auth/oidc' }
 export const providers: RedirectProvider[] = [oidc]
+
+/** GET /auth/info: which logins the server mounts, and whether OIDC discovery has succeeded yet. */
+export interface AuthInfo {
+  passwordEnabled: boolean
+  oidcEnabled: boolean
+  oidcAvailable: boolean
+  oidcLoginUrl?: string | undefined
+}
+
+export async function readAuthInfo(): Promise<AuthInfo> {
+  const response = await fetch('/auth/info', { credentials: 'same-origin' })
+  if (!response.ok) throw new Error(`GET /auth/info answered ${response.status}`)
+  return await response.json() as AuthInfo
+}
 
 /** Both logins off: the server acts as a fixed operator identity, there is nothing to sign out of. */
 export const isAnonymous = (identity: SessionIdentity | null): boolean => identity?.provider === 'anonymous'

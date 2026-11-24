@@ -1,4 +1,4 @@
-// The shell's strings (nav, footer), mounted next to the ui.* keys. Page strings
+// The shell's strings (nav, footer, auth notices), mounted next to the ui.* keys. Page strings
 // live in each page folder's messages.ts. Cryo speaks English only.
 export const messages = {
   en: {
@@ -13,6 +13,9 @@ export const messages = {
       },
       version: 'Version {version}',
       signedInAs: 'Signed in as {name}',
+      oidcLabel: 'single sign-on',
+      oidcUnavailable: 'Single sign-on is unavailable right now. Try again in a few minutes.',
+      authInfoFailed: 'Could not read the sign-in options. Reload the page to try again.',
     },
   },
 }

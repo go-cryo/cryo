@@ -3,12 +3,10 @@
 export const messages = {
   en: {
     auth: {
-      app: 'Acme',
-      imprint: 'Imprint',
+      app: 'Cryo',
       version: 'Version {version}',
       login: {
         heading: 'Sign in to {app}',
-        forgot: 'Forgot password?',
       },
       loggedOut: {
         heading: 'Signed out',
@@ -31,12 +29,10 @@ export const messages = {
   },
   de: {
     auth: {
-      app: 'Acme',
-      imprint: 'Impressum',
+      app: 'Cryo',
       version: 'Version {version}',
       login: {
         heading: 'Bei {app} anmelden',
-        forgot: 'Passwort vergessen?',
       },
       loggedOut: {
         heading: 'Abgemeldet',

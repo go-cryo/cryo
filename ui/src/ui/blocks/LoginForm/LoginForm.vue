@@ -36,8 +36,8 @@ const props = withDefaults(defineProps<{
   login: (credentials: LoginCredentials) => Promise<LoginAnswer | void>
   title?: string | undefined
   providers?: readonly LoginProvider[] | undefined
-  /** `sso`: the providers first, the password form behind a link. */
-  layout?: 'password' | 'sso' | undefined
+  /** `sso`: the providers first, the password form behind a link; `providers`: no password form at all (cryo: the server mounts no password login). */
+  layout?: 'password' | 'sso' | 'providers' | undefined
 }>(), { providers: () => [], layout: 'password' })
 
 defineSlots<{
@@ -60,7 +60,7 @@ const password = ref('')
 const code = ref('')
 const backupCode = ref(false)
 const step = ref<'credentials' | 'code'>('credentials')
-const passwordShown = ref(props.layout === 'password' || props.providers.length === 0)
+const passwordShown = ref(props.layout === 'password' || (props.providers.length === 0 && props.layout !== 'providers'))
 const loading = ref(false)
 const error = ref<string>()
 const codeInput = ref<InstanceType<typeof Input>>()
@@ -112,13 +112,13 @@ async function switchCode(): Promise<void> {
           v-for="provider in providers"
           :key="provider.name"
           block
-          :variant="layout === 'sso' ? 'primary' : 'secondary'"
+          :variant="layout === 'password' ? 'secondary' : 'primary'"
           :href="provider.href"
           data-action="loginSso"
           :data-provider="provider.name"
         >{{ t('ui.signInWith', { provider: provider.label }) }}</Button>
         <p v-if="passwordShown" class="ui-login-form__or">{{ t('ui.orSignInWith') }}</p>
-        <Button v-else variant="ghost" block @click="passwordShown = true">{{ t('ui.usePassword') }}</Button>
+        <Button v-else-if="layout !== 'providers'" variant="ghost" block @click="passwordShown = true">{{ t('ui.usePassword') }}</Button>
       </div>
       <form v-if="passwordShown || step === 'code'" class="ui-login-form__form" @submit.prevent="submit">
         <template v-if="step === 'credentials'">

@@ -171,7 +171,7 @@ export const messages = {
       results: 'Results',
       searchFailed: 'Search failed',
       // session, LoginForm, DevLogin, ImpersonationBanner, ApiKeyManager (D56-D60)
-      identifier: 'User name or email',
+      identifier: 'User name',
       signInWith: 'Continue with {provider}',
       usePassword: 'Sign in with a password',
       orSignInWith: 'or',
@@ -179,7 +179,7 @@ export const messages = {
       backupCodeHint: 'One of the backup codes you saved when you set up two-factor.',
       useBackupCode: 'Use a backup code',
       useAuthenticator: 'Use the authenticator app',
-      wrongCredentials: 'User name, email or password is wrong.',
+      wrongCredentials: 'User name or password is wrong.',
       wrongCode: 'That code is not valid. Try the newest one.',
       loginExpired: 'The sign-in took too long. Start again.',
       totpSetupRequired: 'Set up two-factor authentication before you sign in.',

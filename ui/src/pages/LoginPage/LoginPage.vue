@@ -26,8 +26,8 @@ const props = withDefaults(defineProps<{
   login: (credentials: LoginCredentials) => Promise<LoginAnswer | void>
   /** The redirect logins (OIDC, GitHub), hrefs from session.loginHref. */
   providers?: readonly LoginProvider[] | undefined
-  /** `sso`: the providers first, the password form behind a link. */
-  layout?: 'password' | 'sso' | undefined
+  /** `sso`: the providers first, the password form behind a link; `providers`: no password form (cryo local change). */
+  layout?: 'password' | 'sso' | 'providers' | undefined
   /** Changes the password: throws an ApiError with fields (shown at the Fields) or an Error. None: no such screen, `changePassword` shows the sign-in. */
   change?: ((passwords: { currentPassword: string; newPassword: string }) => Promise<void>) | undefined
   /** Where "Sign in again" goes. */
@@ -89,11 +89,7 @@ async function submitChange(): Promise<void> {
       <!-- The h1 for assistive technology; the card's title says the same on screen. -->
       <PageHeader :title="heading" class="ui-visually-hidden" />
       <div class="login-page__column">
-        <LoginForm v-if="shown === 'login'" :login="login" :providers="providers" :layout="layout">
-          <template #footer>
-            <a href="/auth/forgot">{{ t('auth.login.forgot') }}</a>
-          </template>
-        </LoginForm>
+        <LoginForm v-if="shown === 'login'" :login="login" :providers="providers" :layout="layout" />
         <slot v-if="shown === 'login'" name="after" />
 
         <Card v-else-if="shown === 'loggedOut'" :title="t('auth.loggedOut.title')" as="section">
@@ -122,9 +118,8 @@ async function submitChange(): Promise<void> {
           </Card>
         </form>
 
-        <footer class="login-page__footer">
-          <a href="/imprint">{{ t('auth.imprint') }}</a>
-          <Badge v-if="version" size="sm">{{ t('auth.version', { version }) }}</Badge>
+        <footer v-if="version" class="login-page__footer">
+          <Badge size="sm">{{ t('auth.version', { version }) }}</Badge>
         </footer>
       </div>
     </Page>
@@ -136,5 +131,5 @@ async function submitChange(): Promise<void> {
 <style scoped>
 .login-page__column { display: grid; grid-template-columns: minmax(0, 26rem); justify-content: center; gap: var(--ui-space-4); }
 .login-page__stack { display: grid; gap: var(--ui-space-4); }
-.login-page__footer { display: grid; grid-auto-flow: column; justify-content: space-between; align-items: center; gap: var(--ui-space-4); }
+.login-page__footer { display: grid; justify-content: center; }
 </style>
