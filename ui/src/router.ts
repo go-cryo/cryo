@@ -68,56 +68,74 @@ export const routes: RouteRecordRaw[] = [
     meta: { page: 'home.dashboard', title: 'Home', intent: 'See the state of every backup job at a glance' },
   },
   {
-    path: '/hosts', name: 'hosts', component: () => import('./pages/hosts/HostList/HostList.vue'),
-    meta: { page: 'hosts.list', title: 'Hosts', intent: 'Find a repository host (S3, SFTP, REST, local)' },
+    // One record per area, so the nav link of the area's list stays current on all its pages.
+    path: '/hosts',
+    children: [
+      {
+        path: '', name: 'hosts', component: () => import('./pages/hosts/HostList/HostList.vue'),
+        meta: { page: 'hosts.list', title: 'Hosts', intent: 'Find a repository host (S3, SFTP, REST, local)' },
+      },
+      {
+        path: 'add', name: 'host-add', component: () => import('./pages/hosts/HostCreate/HostCreate.vue'),
+        meta: { page: 'hosts.create', title: 'Add host', intent: 'Add a repository host' },
+      },
+      {
+        path: ':namespace/:name/edit', name: 'host-edit', component: () => import('./pages/hosts/HostEdit/HostEdit.vue'), props: true,
+        meta: { page: 'hosts.edit', title: 'Edit host', intent: 'Change a repository host' },
+      },
+      {
+        path: ':namespace/:name', name: 'host-detail', component: () => import('./pages/hosts/HostDetail/HostDetail.vue'), props: true,
+        meta: { page: 'hosts.detail', title: 'Host', intent: 'See a host and the repositories on it' },
+      },
+    ],
   },
   {
-    path: '/hosts/add', name: 'host-add', component: () => import('./pages/hosts/HostCreate/HostCreate.vue'),
-    meta: { page: 'hosts.create', title: 'Add host', intent: 'Add a repository host' },
+    // One record per area, so the nav link of the area's list stays current on all its pages.
+    path: '/repositories',
+    children: [
+      {
+        path: '', name: 'repositories', component: () => import('./pages/repositories/RepositoryList/RepositoryList.vue'),
+        meta: { page: 'repositories.list', title: 'Repositories', intent: 'Find a restic repository' },
+      },
+      {
+        path: 'add', name: 'repository-add', component: () => import('./pages/repositories/RepositoryCreate/RepositoryCreate.vue'),
+        meta: { page: 'repositories.create', title: 'Add repository', intent: 'Add a restic repository on a host' },
+      },
+      {
+        path: ':namespace/:name/edit', name: 'repository-edit', component: () => import('./pages/repositories/RepositoryEdit/RepositoryEdit.vue'), props: true,
+        meta: { page: 'repositories.edit', title: 'Edit repository', intent: 'Change a restic repository' },
+      },
+      {
+        path: ':namespace/:name/snapshots/:snapshotId', name: 'snapshot-browse', component: () => import('./pages/repositories/SnapshotBrowser/SnapshotBrowser.vue'), props: true,
+        meta: { page: 'repositories.snapshot', title: 'Snapshot', intent: 'Browse the files of a snapshot' },
+      },
+      {
+        path: ':namespace/:name', name: 'repository-detail', component: () => import('./pages/repositories/RepositoryDetail/RepositoryDetail.vue'), props: true,
+        meta: { page: 'repositories.detail', title: 'Repository', intent: 'Check a repository and list its snapshots' },
+      },
+    ],
   },
   {
-    path: '/hosts/:namespace/:name/edit', name: 'host-edit', component: () => import('./pages/hosts/HostEdit/HostEdit.vue'), props: true,
-    meta: { page: 'hosts.edit', title: 'Edit host', intent: 'Change a repository host' },
-  },
-  {
-    path: '/hosts/:namespace/:name', name: 'host-detail', component: () => import('./pages/hosts/HostDetail/HostDetail.vue'), props: true,
-    meta: { page: 'hosts.detail', title: 'Host', intent: 'See a host and the repositories on it' },
-  },
-  {
-    path: '/repositories', name: 'repositories', component: () => import('./pages/repositories/RepositoryList/RepositoryList.vue'),
-    meta: { page: 'repositories.list', title: 'Repositories', intent: 'Find a restic repository' },
-  },
-  {
-    path: '/repositories/add', name: 'repository-add', component: () => import('./pages/repositories/RepositoryCreate/RepositoryCreate.vue'),
-    meta: { page: 'repositories.create', title: 'Add repository', intent: 'Add a restic repository on a host' },
-  },
-  {
-    path: '/repositories/:namespace/:name/edit', name: 'repository-edit', component: () => import('./pages/repositories/RepositoryEdit/RepositoryEdit.vue'), props: true,
-    meta: { page: 'repositories.edit', title: 'Edit repository', intent: 'Change a restic repository' },
-  },
-  {
-    path: '/repositories/:namespace/:name/snapshots/:snapshotId', name: 'snapshot-browse', component: () => import('./pages/repositories/SnapshotBrowser/SnapshotBrowser.vue'), props: true,
-    meta: { page: 'repositories.snapshot', title: 'Snapshot', intent: 'Browse the files of a snapshot' },
-  },
-  {
-    path: '/repositories/:namespace/:name', name: 'repository-detail', component: () => import('./pages/repositories/RepositoryDetail/RepositoryDetail.vue'), props: true,
-    meta: { page: 'repositories.detail', title: 'Repository', intent: 'Check a repository and list its snapshots' },
-  },
-  {
-    path: '/backupjobs', name: 'backupjobs', component: () => import('./pages/backupjobs/BackupJobList/BackupJobList.vue'),
-    meta: { page: 'backupjobs.list', title: 'Backup Jobs', intent: 'Find a backup job and its last run' },
-  },
-  {
-    path: '/backupjobs/add', name: 'backupjob-add', component: () => import('./pages/backupjobs/BackupJobCreate/BackupJobCreate.vue'),
-    meta: { page: 'backupjobs.create', title: 'Add backup job', intent: 'Schedule a PostgreSQL, S3 or PVC backup' },
-  },
-  {
-    path: '/backupjobs/:namespace/:name/edit', name: 'backupjob-edit', component: () => import('./pages/backupjobs/BackupJobEdit/BackupJobEdit.vue'), props: true,
-    meta: { page: 'backupjobs.edit', title: 'Edit backup job', intent: 'Change a backup job' },
-  },
-  {
-    path: '/backupjobs/:namespace/:name', name: 'backupjob-detail', component: () => import('./pages/backupjobs/BackupJobDetail/BackupJobDetail.vue'), props: true,
-    meta: { page: 'backupjobs.detail', title: 'Backup job', intent: 'See a backup job, run it now, follow its runs' },
+    // One record per area, so the nav link of the area's list stays current on all its pages.
+    path: '/backupjobs',
+    children: [
+      {
+        path: '', name: 'backupjobs', component: () => import('./pages/backupjobs/BackupJobList/BackupJobList.vue'),
+        meta: { page: 'backupjobs.list', title: 'Backup Jobs', intent: 'Find a backup job and its last run' },
+      },
+      {
+        path: 'add', name: 'backupjob-add', component: () => import('./pages/backupjobs/BackupJobCreate/BackupJobCreate.vue'),
+        meta: { page: 'backupjobs.create', title: 'Add backup job', intent: 'Schedule a PostgreSQL, S3 or PVC backup' },
+      },
+      {
+        path: ':namespace/:name/edit', name: 'backupjob-edit', component: () => import('./pages/backupjobs/BackupJobEdit/BackupJobEdit.vue'), props: true,
+        meta: { page: 'backupjobs.edit', title: 'Edit backup job', intent: 'Change a backup job' },
+      },
+      {
+        path: ':namespace/:name', name: 'backupjob-detail', component: () => import('./pages/backupjobs/BackupJobDetail/BackupJobDetail.vue'), props: true,
+        meta: { page: 'backupjobs.detail', title: 'Backup job', intent: 'See a backup job, run it now, follow its runs' },
+      },
+    ],
   },
   {
     path: '/settings', name: 'settings', component: () => import('./pages/settings/Settings/Settings.vue'),
