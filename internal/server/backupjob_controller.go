@@ -27,15 +27,6 @@ func (s *Server) listBackupJobsHandler() gin.HandlerFunc {
 			return
 		}
 
-		for _, job := range jobs {
-			if s.Scheduler != nil {
-				job.NextRun = s.Scheduler.NextRun(job.Namespace, job.Name)
-			}
-			if s.RunStore != nil {
-				job.LastRun = s.RunStore.GetActive(job.Namespace, job.Name)
-			}
-		}
-
 		c.JSON(http.StatusOK, jobs)
 	}
 }
@@ -50,13 +41,6 @@ func (s *Server) getBackupJobHandler() gin.HandlerFunc {
 			log.Error().Err(err).Str("namespace", namespace).Str("name", name).Msg("failed to get backup job")
 			c.JSON(http.StatusNotFound, gin.H{"error": "backup job not found"})
 			return
-		}
-
-		if s.Scheduler != nil {
-			job.NextRun = s.Scheduler.NextRun(namespace, name)
-		}
-		if s.RunStore != nil {
-			job.LastRun = s.RunStore.GetActive(namespace, name)
 		}
 
 		c.JSON(http.StatusOK, job)
@@ -83,10 +67,6 @@ func (s *Server) createBackupJobHandler() gin.HandlerFunc {
 			return
 		}
 
-		if s.Scheduler != nil {
-			s.Scheduler.SyncJob(c.Request.Context(), job.Namespace, job.Name)
-		}
-
 		c.JSON(http.StatusCreated, job)
 	}
 }
@@ -109,10 +89,6 @@ func (s *Server) updateBackupJobHandler() gin.HandlerFunc {
 			return
 		}
 
-		if s.Scheduler != nil {
-			s.Scheduler.SyncJob(c.Request.Context(), namespace, name)
-		}
-
 		c.JSON(http.StatusOK, job)
 	}
 }
@@ -128,10 +104,6 @@ func (s *Server) deleteBackupJobHandler() gin.HandlerFunc {
 			return
 		}
 
-		if s.Scheduler != nil {
-			s.Scheduler.RemoveJob(namespace, name)
-		}
-
 		c.Status(http.StatusNoContent)
 	}
 }
@@ -141,12 +113,7 @@ func (s *Server) triggerBackupJobHandler() gin.HandlerFunc {
 		namespace := c.Param("namespace")
 		name := c.Param("name")
 
-		if s.Scheduler == nil {
-			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "scheduler not available"})
-			return
-		}
-
-		if err := s.Scheduler.TriggerNow(c.Request.Context(), namespace, name); err != nil {
+		if _, err := s.BackupJobProvider.Trigger(c.Request.Context(), namespace, name); err != nil {
 			log.Error().Err(err).Str("namespace", namespace).Str("name", name).Msg("failed to trigger backup job")
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to trigger backup job"})
 			return
@@ -161,12 +128,7 @@ func (s *Server) listBackupRunsHandler() gin.HandlerFunc {
 		namespace := c.Param("namespace")
 		name := c.Param("name")
 
-		if s.RunStore == nil {
-			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "run store not available"})
-			return
-		}
-
-		runs, err := s.RunStore.List(c.Request.Context(), namespace, name)
+		runs, err := s.BackupJobProvider.Runs(c.Request.Context(), namespace, name)
 		if err != nil {
 			log.Error().Err(err).Str("namespace", namespace).Str("name", name).Msg("failed to list backup runs")
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to list backup runs"})

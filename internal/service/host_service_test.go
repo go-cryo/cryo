@@ -16,6 +16,7 @@ type testRepositories struct {
 	clientSet          *fake.Clientset
 	hosts              *repository.HostRepository
 	resticRepositories *repository.ResticRepositoryRepository
+	backupJobs         *repository.BackupJobRepository
 }
 
 func newTestRepositories(t *testing.T) *testRepositories {
@@ -31,7 +32,11 @@ func newTestRepositories(t *testing.T) *testRepositories {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &testRepositories{clientSet: clientSet, hosts: hosts, resticRepositories: resticRepositories}
+	backupJobs, err := repository.NewBackupJobRepository(&repository.BackupJobRepositoryOptions{ClientSet: clientSet, Namespace: "ops"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &testRepositories{clientSet: clientSet, hosts: hosts, resticRepositories: resticRepositories, backupJobs: backupJobs}
 }
 
 // createHostAndRepository stores host ops/storage and repository ops/nightly on it.

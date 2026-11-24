@@ -11,7 +11,6 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/go-cryo/cryo/internal/auth"
 	"github.com/go-cryo/cryo/internal/event"
-	"github.com/go-cryo/cryo/internal/scheduler"
 	"github.com/go-cryo/cryo/internal/web"
 	telemetrygin "github.com/govengers/telemetry/ginadapter"
 	"github.com/govengers/telemetry/health"
@@ -35,8 +34,6 @@ type ServerOptions struct {
 	HostProvider       HostStore
 	RepositoryProvider ResticRepositoryStore
 	BackupJobProvider  BackupJobStore
-	Scheduler          *scheduler.Scheduler
-	RunStore           BackupRunStore
 	SettingsProvider   SettingsStore
 	BasicAuthHandler   *auth.BasicAuthHandler
 	OidcHandler        *auth.OIDCHandler
@@ -49,8 +46,6 @@ type Server struct {
 	HostProvider       HostStore
 	RepositoryProvider ResticRepositoryStore
 	BackupJobProvider  BackupJobStore
-	Scheduler          *scheduler.Scheduler
-	RunStore           BackupRunStore
 	SettingsProvider   SettingsStore
 	BasicAuthHandler   *auth.BasicAuthHandler
 	OidcHandler        *auth.OIDCHandler
@@ -66,8 +61,6 @@ func NewServer(options *ServerOptions) (*Server, error) {
 		HostProvider:       options.HostProvider,
 		RepositoryProvider: options.RepositoryProvider,
 		BackupJobProvider:  options.BackupJobProvider,
-		Scheduler:          options.Scheduler,
-		RunStore:           options.RunStore,
 		SettingsProvider:   options.SettingsProvider,
 		BasicAuthHandler:   options.BasicAuthHandler,
 		OidcHandler:        options.OidcHandler,

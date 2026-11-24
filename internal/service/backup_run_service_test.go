@@ -153,6 +153,7 @@ func TestRunName(t *testing.T) {
 type runFixture struct {
 	service      *BackupRunService
 	clientSet    *fake.Clientset
+	backupJobs   *repository.BackupJobRepository
 	runs         *repository.BackupRunRepository
 	events       *eventRecorder
 	registry     *prometheus.Registry
@@ -168,7 +169,7 @@ func newRunFixture(t *testing.T, finalCondition batchv1.JobConditionType) *runFi
 	if err != nil {
 		t.Fatal(err)
 	}
-	fixture := &runFixture{clientSet: repositories.clientSet, runs: runs, events: &eventRecorder{}, registry: prometheus.NewRegistry()}
+	fixture := &runFixture{clientSet: repositories.clientSet, backupJobs: repositories.backupJobs, runs: runs, events: &eventRecorder{}, registry: prometheus.NewRegistry()}
 	repositories.clientSet.PrependReactor("create", "jobs", func(action k8stesting.Action) (bool, runtime.Object, error) {
 		job := action.(k8stesting.CreateAction).GetObject().(*batchv1.Job)
 		fixture.activeDuring = runs.GetActive("ops", job.Labels["go-cryo.github.com/backup-job"])

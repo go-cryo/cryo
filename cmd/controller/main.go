@@ -134,7 +134,7 @@ func run() error {
 		return err
 	}
 	backupScheduler := scheduler.NewScheduler(stores.backupJob, backupRuns)
-	services, err := newServices(stores, emitter)
+	services, err := newServices(stores, emitter, backupScheduler, backupRuns)
 	if err != nil {
 		return err
 	}
@@ -146,7 +146,7 @@ func run() error {
 	watches.Start(ctx)
 	backupScheduler.Start()
 
-	apiServer, err := newServer(configuration, signals, kubernetesClient, stores, services, backupScheduler)
+	apiServer, err := newServer(configuration, signals, kubernetesClient, services)
 	if err != nil {
 		return err
 	}
@@ -477,9 +477,10 @@ type serviceLayer struct {
 	hosts        *service.HostService
 	repositories *service.ResticRepositoryService
 	settings     *service.SettingsService
+	backupJobs   *service.BackupJobService
 }
 
-func newServices(stores *providers, emitter wideevent.Emitter) (*serviceLayer, error) {
+func newServices(stores *providers, emitter wideevent.Emitter, backupScheduler *scheduler.Scheduler, backupRuns *service.BackupRunService) (*serviceLayer, error) {
 	hosts, err := service.NewHostService(&service.HostServiceOptions{Hosts: stores.host, Repositories: stores.repository})
 	if err != nil {
 		return nil, fmt.Errorf("create host service: %w", err)
@@ -496,16 +497,23 @@ func newServices(stores *providers, emitter wideevent.Emitter) (*serviceLayer, e
 	if err != nil {
 		return nil, fmt.Errorf("create settings service: %w", err)
 	}
-	return &serviceLayer{hosts: hosts, repositories: resticRepositories, settings: settings}, nil
+	backupJobs, err := service.NewBackupJobService(&service.BackupJobServiceOptions{
+		BackupJobs: stores.backupJob,
+		Runs:       stores.runStore,
+		Schedule:   backupScheduler,
+		Runner:     backupRuns,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("create backup job service: %w", err)
+	}
+	return &serviceLayer{hosts: hosts, repositories: resticRepositories, settings: settings, backupJobs: backupJobs}, nil
 }
 
 func newServer(
 	configuration *Configuration,
 	signals *observability,
 	kubernetesClient *kubernetes.Client,
-	stores *providers,
 	services *serviceLayer,
-	backupScheduler *scheduler.Scheduler,
 ) (*server.Server, error) {
 	apiServer, err := server.NewServer(&server.ServerOptions{
 		ServiceVersion:     version,
@@ -520,9 +528,7 @@ func newServer(
 		HealthEndpoint:     configuration.HealthEndpoint,
 		HostProvider:       services.hosts,
 		RepositoryProvider: services.repositories,
-		BackupJobProvider:  stores.backupJob,
-		Scheduler:          backupScheduler,
-		RunStore:           stores.runStore,
+		BackupJobProvider:  services.backupJobs,
 		SettingsProvider:   services.settings,
 	})
 	if err != nil {

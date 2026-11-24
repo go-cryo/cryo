@@ -101,22 +101,6 @@ func (s *Scheduler) RemoveJob(namespace, name string) {
 	}
 }
 
-func (s *Scheduler) TriggerNow(ctx context.Context, namespace, name string) error {
-	job, err := s.provider.Get(ctx, namespace, name)
-	if err != nil {
-		return err
-	}
-
-	go func() {
-		_, err := s.executor.Execute(context.Background(), job, service.RunName(job, time.Now()))
-		if err != nil {
-			log.Error().Err(err).Str("job", namespace+"/"+name).Msg("manual trigger execution failed")
-		}
-	}()
-
-	return nil
-}
-
 func (s *Scheduler) Start() {
 	s.cron.Start()
 	log.Info().Msg("backup job scheduler started")

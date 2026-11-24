@@ -30,19 +30,15 @@ type HostStore interface {
 	Delete(ctx context.Context, namespace, name string) error
 }
 
-// BackupJobStore keeps the backup jobs.
+// BackupJobStore keeps the backup jobs, triggers their runs and lists them.
 type BackupJobStore interface {
 	List(ctx context.Context) ([]*model.BackupJob, error)
 	Get(ctx context.Context, namespace, name string) (*model.BackupJob, error)
 	Create(ctx context.Context, input *model.CreateBackupJobInput) (*model.BackupJob, error)
 	Update(ctx context.Context, namespace, name string, input *model.UpdateBackupJobInput) (*model.BackupJob, error)
 	Delete(ctx context.Context, namespace, name string) error
-}
-
-// BackupRunStore reads the runs of the backup jobs.
-type BackupRunStore interface {
-	GetActive(namespace, jobName string) *model.BackupRun
-	List(ctx context.Context, namespace, jobName string) ([]*model.BackupRun, error)
+	Trigger(ctx context.Context, namespace, name string) (*model.BackupRun, error)
+	Runs(ctx context.Context, namespace, name string) ([]*model.BackupRun, error)
 }
 
 // SettingsStore keeps the settings.

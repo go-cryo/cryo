@@ -198,18 +198,24 @@ func TestDeleteBackupJob_Success(t *testing.T) {
 	}
 }
 
-func TestTriggerBackupJob_NoScheduler(t *testing.T) {
-	ts := setupTestServerNoScheduler(t)
+func TestTriggerBackupJob(t *testing.T) {
+	ts := setupTestServer(t)
 	seedBackupJob(ts, &model.BackupJob{Namespace: "default", Name: "db-backup", Type: model.BackupJobTypePostgres, Schedule: "0 2 * * *", RepositoryRef: "default/repo1"})
 
 	w := ts.doJSON("POST", "/api/v1/backupjobs/default/db-backup/trigger", nil)
-	assertStatus(t, w, http.StatusServiceUnavailable)
+	assertStatus(t, w, http.StatusAccepted)
 }
 
-func TestListBackupRuns_NoRunStore(t *testing.T) {
-	ts := setupTestServerNoScheduler(t)
+func TestListBackupRuns(t *testing.T) {
+	ts := setupTestServer(t)
 	seedBackupJob(ts, &model.BackupJob{Namespace: "default", Name: "db-backup", Type: model.BackupJobTypePostgres, Schedule: "0 2 * * *", RepositoryRef: "default/repo1"})
 
 	w := ts.do("GET", "/api/v1/backupjobs/default/db-backup/runs")
-	assertStatus(t, w, http.StatusServiceUnavailable)
+	assertStatus(t, w, http.StatusOK)
+
+	var runs []*model.BackupRun
+	decodeJSON(t, w, &runs)
+	if len(runs) != 1 {
+		t.Fatalf("expected 1 run, got %d", len(runs))
+	}
 }

@@ -1,0 +1,150 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/go-cryo/cryo/internal/model"
+	batchv1 "k8s.io/api/batch/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+)
+
+// fakeSchedule records the schedule changes and answers NextRun with next.
+type fakeSchedule struct {
+	mutex   sync.Mutex
+	changes []string
+	next    *time.Time
+}
+
+func (f *fakeSchedule) SyncJob(_ context.Context, namespace, name string) {
+	f.record("sync " + namespace + "/" + name)
+}
+
+func (f *fakeSchedule) RemoveJob(namespace, name string) {
+	f.record("remove " + namespace + "/" + name)
+}
+
+func (f *fakeSchedule) NextRun(_, _ string) *time.Time {
+	return f.next
+}
+
+func (f *fakeSchedule) record(change string) {
+	f.mutex.Lock()
+	defer f.mutex.Unlock()
+	f.changes = append(f.changes, change)
+}
+
+// fakeRunner hands every run name it executes to names.
+type fakeRunner struct {
+	names chan string
+}
+
+func (f *fakeRunner) Execute(_ context.Context, job *model.BackupJob, runName string) (*model.BackupRun, error) {
+	f.names <- runName
+	return &model.BackupRun{JobName: job.Name, Name: runName, Status: model.BackupRunStatusSucceeded}, nil
+}
+
+var testJobInput = &model.CreateBackupJobInput{
+	Name: "bucket", Namespace: "ops", Type: model.BackupJobTypeS3, Schedule: "40 3 * * *", RepositoryRef: "ops/nightly",
+	S3: &model.S3Config{Endpoint: "http://s3:9000", Bucket: "data"},
+}
+
+func newTestBackupJobService(t *testing.T, repositories *testRepositories, schedule jobSchedule, runner backupRunner) *BackupJobService {
+	t.Helper()
+	runs := newRunFixture(t, batchv1.JobComplete).runs
+	backupJobs, err := NewBackupJobService(&BackupJobServiceOptions{BackupJobs: repositories.backupJobs, Runs: runs, Schedule: schedule, Runner: runner})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return backupJobs
+}
+
+func TestBackupJobServiceKeepsTheScheduleInStep(t *testing.T) {
+	next := time.Date(2026, 11, 25, 3, 40, 0, 0, time.UTC)
+	schedule := &fakeSchedule{next: &next}
+	backupJobs := newTestBackupJobService(t, newTestRepositories(t), schedule, &fakeRunner{})
+	ctx := context.Background()
+
+	created, err := backupJobs.Create(ctx, testJobInput)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if created.NextRun == nil || !created.NextRun.Equal(next) {
+		t.Errorf("NextRun = %v, want %v", created.NextRun, next)
+	}
+	suspend := true
+	if _, err := backupJobs.Update(ctx, "ops", "bucket", &model.UpdateBackupJobInput{Suspend: &suspend}); err != nil {
+		t.Fatal(err)
+	}
+	if err := backupJobs.Delete(ctx, "ops", "bucket"); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"sync ops/bucket", "sync ops/bucket", "remove ops/bucket"}
+	if !slices.Equal(schedule.changes, want) {
+		t.Errorf("schedule changes %v, want %v", schedule.changes, want)
+	}
+	if _, err := backupJobs.Get(ctx, "ops", "bucket"); !errors.Is(err, model.ErrNotFound) {
+		t.Errorf("Get after Delete = %v, want ErrNotFound", err)
+	}
+}
+
+func TestBackupJobServiceTriggerAnswersTheRunItStarts(t *testing.T) {
+	repositories := newTestRepositories(t)
+	runner := &fakeRunner{names: make(chan string, 1)}
+	backupJobs := newTestBackupJobService(t, repositories, &fakeSchedule{}, runner)
+	if _, err := repositories.backupJobs.Create(context.Background(), testJobInput); err != nil {
+		t.Fatal(err)
+	}
+
+	run, err := backupJobs.Trigger(context.Background(), "ops", "bucket")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if run.Status != model.BackupRunStatusRunning || run.StartTime == nil || run.JobName != "bucket" {
+		t.Errorf("triggered run %+v", run)
+	}
+	select {
+	case executed := <-runner.names:
+		if executed != run.Name {
+			t.Errorf("executed run %q, Trigger answered %q", executed, run.Name)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the triggered run never started")
+	}
+	if _, err := backupJobs.Trigger(context.Background(), "ops", "gone"); !errors.Is(err, model.ErrNotFound) {
+		t.Errorf("Trigger of an unknown job = %v, want ErrNotFound", err)
+	}
+}
+
+func TestBackupJobServiceTriggeredRunNamesTheWorkerJob(t *testing.T) {
+	fixture := newRunFixture(t, batchv1.JobComplete)
+	backupJobs, err := NewBackupJobService(&BackupJobServiceOptions{
+		BackupJobs: fixture.backupJobs, Runs: fixture.runs, Schedule: &fakeSchedule{}, Runner: fixture.service,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.backupJobs.Create(context.Background(), testJobInput); err != nil {
+		t.Fatal(err)
+	}
+
+	run, err := backupJobs.Trigger(context.Background(), "ops", "bucket")
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		_, err := fixture.clientSet.BatchV1().Jobs("ops").Get(context.Background(), run.Name, metav1.GetOptions{})
+		if err == nil {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("no worker Job named %q: %v", run.Name, err)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}

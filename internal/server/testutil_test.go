@@ -257,6 +257,17 @@ func (m *mockBackupJobProvider) Delete(_ context.Context, namespace, name string
 	return nil
 }
 
+func (m *mockBackupJobProvider) Trigger(_ context.Context, namespace, name string) (*model.BackupRun, error) {
+	if _, ok := m.jobs[namespace+"/"+name]; !ok {
+		return nil, model.ErrNotFound
+	}
+	return &model.BackupRun{JobName: name, Namespace: namespace, Name: "cryo-psql-" + name + "-1", Status: model.BackupRunStatusRunning}, nil
+}
+
+func (m *mockBackupJobProvider) Runs(_ context.Context, namespace, name string) ([]*model.BackupRun, error) {
+	return []*model.BackupRun{{JobName: name, Namespace: namespace, Name: "cryo-psql-" + name + "-1", Status: model.BackupRunStatusSucceeded}}, nil
+}
+
 // --- Mock Settings Provider ---
 
 type mockSettingsProvider struct {
@@ -400,45 +411,6 @@ func seedRepo(ts *testServer, namespace, name, hostRef, path string) {
 
 func seedBackupJob(ts *testServer, job *model.BackupJob) {
 	ts.backupProvider.jobs[job.Namespace+"/"+job.Name] = job
-}
-
-// setupTestServerNoScheduler creates a server with Scheduler and RunStore set to nil.
-func setupTestServerNoScheduler(t *testing.T) *testServer {
-	t.Helper()
-
-	rp := newMockRepoProvider()
-	hp := newMockHostProvider(rp)
-	bp := newMockBackupJobProvider()
-	sp := newMockSettingsProvider()
-
-	srv, err := NewServer(&ServerOptions{
-		ServiceVersion:     "test",
-		DevMode:            false,
-		Port:               0,
-		ApiBaseUrl:         "/api/v1",
-		Emitter:            discardEvents,
-		Health:             newTestProbes(t),
-		MetricsRegisterer:  prometheus.NewRegistry(),
-		HealthEndpoint:     "/health",
-		HostProvider:       hp,
-		RepositoryProvider: rp,
-		BackupJobProvider:  bp,
-		SettingsProvider:   sp,
-	})
-	if err != nil {
-		t.Fatalf("failed to create server: %v", err)
-	}
-
-	apiGroup2 := srv.Engine.Group("/api/v1")
-	srv.registerBackupJobRoutes(apiGroup2)
-
-	return &testServer{
-		router:           srv.Engine,
-		hostProvider:     hp,
-		repoProvider:     rp,
-		backupProvider:   bp,
-		settingsProvider: sp,
-	}
 }
 
 func (ts *testServer) do(method, path string) *httptest.ResponseRecorder {

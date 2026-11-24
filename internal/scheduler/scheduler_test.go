@@ -298,46 +298,6 @@ func TestRemoveJob_NoOpForUnknown(t *testing.T) {
 	s.RemoveJob("default", "nonexistent")
 }
 
-func TestTriggerNow_Success(t *testing.T) {
-	provider := newMockProvider()
-	provider.addJob(&model.BackupJob{
-		Name: "trigger-job", Namespace: "default",
-		Schedule: "0 0 31 2 *", Suspend: false,
-	})
-
-	exec := &mockExecutor{}
-	s := NewScheduler(provider, exec)
-
-	err := s.TriggerNow(context.Background(), "default", "trigger-job")
-	if err != nil {
-		t.Fatalf("TriggerNow error: %v", err)
-	}
-
-	// Wait for the goroutine to execute
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		if exec.count() > 0 {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-
-	if exec.count() != 1 {
-		t.Fatalf("expected executor to be called once, got %d", exec.count())
-	}
-}
-
-func TestTriggerNow_UnknownJob(t *testing.T) {
-	provider := newMockProvider()
-	exec := &mockExecutor{}
-	s := NewScheduler(provider, exec)
-
-	err := s.TriggerNow(context.Background(), "default", "no-such-job")
-	if err == nil {
-		t.Error("expected error for unknown job, got nil")
-	}
-}
-
 func TestNextRun_Scheduled(t *testing.T) {
 	provider := newMockProvider()
 	provider.addJob(&model.BackupJob{

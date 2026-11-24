@@ -171,6 +171,13 @@ func TestMain(m *testing.M) {
 		fatal(ctx, "Failed to create settings service: %v\n", err)
 	}
 
+	backupJobService, err := service.NewBackupJobService(&service.BackupJobServiceOptions{
+		BackupJobs: backupJobs, Runs: backupRuns, Schedule: sched, Runner: backupRunService,
+	})
+	if err != nil {
+		fatal(ctx, "Failed to create backup job service: %v\n", err)
+	}
+
 	// Create server with all components wired
 	probes, err := health.New(nil)
 	if err != nil {
@@ -187,9 +194,7 @@ func TestMain(m *testing.M) {
 		MetricsRegisterer:  prometheus.NewRegistry(),
 		HostProvider:       hostService,
 		RepositoryProvider: resticRepositoryService,
-		BackupJobProvider:  backupJobs,
-		Scheduler:          sched,
-		RunStore:           backupRuns,
+		BackupJobProvider:  backupJobService,
 		SettingsProvider:   settingsService,
 	})
 	if err != nil {
