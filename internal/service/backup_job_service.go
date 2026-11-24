@@ -33,25 +33,42 @@ func NewBackupJobService(options *BackupJobServiceOptions) (*BackupJobService, e
 	return &BackupJobService{backupJobs: options.BackupJobs, runs: options.Runs, schedule: options.Schedule, runner: options.Runner}, nil
 }
 
-// List returns every backup job with its run in progress and its next scheduled run.
+// List returns every backup job with its last run and its next scheduled run. The runs come from one
+// list of the worker Jobs per namespace, not one per backup job.
 func (s *BackupJobService) List(ctx context.Context) ([]*model.BackupJob, error) {
 	jobs, err := s.backupJobs.List(ctx)
 	if err != nil {
 		return nil, err
 	}
+	runsByJob := map[string][]*model.BackupRun{}
+	listed := map[string]bool{}
 	for _, job := range jobs {
-		s.withRuns(job)
+		if listed[job.Namespace] {
+			continue
+		}
+		listed[job.Namespace] = true
+		runs, err := s.runs.ListNamespace(ctx, job.Namespace)
+		if err != nil {
+			return nil, err
+		}
+		for _, run := range runs {
+			key := run.Namespace + "/" + run.JobName
+			runsByJob[key] = append(runsByJob[key], run)
+		}
+	}
+	for _, job := range jobs {
+		s.withRuns(job, runsByJob[job.Namespace+"/"+job.Name])
 	}
 	return jobs, nil
 }
 
-// Get returns one backup job with its run in progress and its next scheduled run.
+// Get returns one backup job with its last run and its next scheduled run.
 func (s *BackupJobService) Get(ctx context.Context, namespace, name string) (*model.BackupJob, error) {
 	job, err := s.backupJobs.Get(ctx, namespace, name)
 	if err != nil {
 		return nil, err
 	}
-	return s.withRuns(job), nil
+	return s.withListedRuns(ctx, job)
 }
 
 // Create stores a new backup job and schedules it. An invalid deadline or staging settings are a
@@ -65,7 +82,7 @@ func (s *BackupJobService) Create(ctx context.Context, input *model.CreateBackup
 		return nil, err
 	}
 	s.schedule.SyncJob(ctx, job.Namespace, job.Name)
-	return s.withRuns(job), nil
+	return s.withListedRuns(ctx, job)
 }
 
 // Update changes a backup job and reschedules it. A given deadline is validated; a given psql or s3 block
@@ -79,7 +96,7 @@ func (s *BackupJobService) Update(ctx context.Context, namespace, name string, i
 		return nil, err
 	}
 	s.schedule.SyncJob(ctx, job.Namespace, job.Name)
-	return s.withRuns(job), nil
+	return s.withListedRuns(ctx, job)
 }
 
 // Delete removes a backup job and its schedule. Its finished runs stay until their TTL.
@@ -117,11 +134,47 @@ func (s *BackupJobService) Runs(ctx context.Context, namespace, name string) ([]
 	return s.runs.List(ctx, namespace, name)
 }
 
-// withRuns fills the job's run in progress and next scheduled run.
-func (s *BackupJobService) withRuns(job *model.BackupJob) *model.BackupJob {
+// withListedRuns fills the job's last run from its worker Jobs and its next scheduled run.
+func (s *BackupJobService) withListedRuns(ctx context.Context, job *model.BackupJob) (*model.BackupJob, error) {
+	runs, err := s.runs.List(ctx, job.Namespace, job.Name)
+	if err != nil {
+		return nil, err
+	}
+	return s.withRuns(job, runs), nil
+}
+
+// withRuns fills the job's last run, from its runs, and its next scheduled run.
+func (s *BackupJobService) withRuns(job *model.BackupJob, runs []*model.BackupRun) *model.BackupJob {
 	job.NextRun = s.schedule.NextRun(job.Namespace, job.Name)
-	job.LastRun = s.runs.GetActive(job.Namespace, job.Name)
+	job.LastRun = lastRun(s.runs.GetActive(job.Namespace, job.Name), runs)
 	return job
+}
+
+// lastRun is the run in progress this controller executes, or else the newest of runs by start time (a
+// run without one has just been created and counts as the newest); nil without any. The worker Jobs
+// outlive a restart, so the last run does too, until the job TTL removes its Job.
+func lastRun(active *model.BackupRun, runs []*model.BackupRun) *model.BackupRun {
+	if active != nil {
+		return active
+	}
+	var newest *model.BackupRun
+	for _, run := range runs {
+		if newest == nil || startedLater(run, newest) {
+			newest = run
+		}
+	}
+	return newest
+}
+
+func startedLater(run, other *model.BackupRun) bool {
+	switch {
+	case run.StartTime == nil:
+		return other.StartTime != nil
+	case other.StartTime == nil:
+		return false
+	default:
+		return run.StartTime.After(*other.StartTime)
+	}
 }
 
 // backupJobReader reads the backup jobs.
@@ -146,6 +199,7 @@ type backupRunLister interface {
 // backupRunStore reads the runs of the backup jobs.
 type backupRunStore interface {
 	backupRunLister
+	ListNamespace(ctx context.Context, namespace string) ([]*model.BackupRun, error)
 	GetActive(namespace, jobName string) *model.BackupRun
 }
 

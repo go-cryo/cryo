@@ -71,6 +71,21 @@ func (r *BackupRunRepository) List(ctx context.Context, namespace, jobName strin
 	return runs, nil
 }
 
+// ListNamespace returns the runs of every backup job in namespace whose worker Jobs still exist, in one
+// list call.
+func (r *BackupRunRepository) ListNamespace(ctx context.Context, namespace string) ([]*model.BackupRun, error) {
+	selector := fmt.Sprintf("%s,%s=%s", cryokubernetes.LabelBackupJob, cryokubernetes.LabelBackupJobNamespace, namespace)
+	jobs, err := r.clientSet.BatchV1().Jobs(namespace).List(ctx, metav1.ListOptions{LabelSelector: selector})
+	if err != nil {
+		return nil, fmt.Errorf("listing the backup run jobs of namespace %s: %w", namespace, mapError(err))
+	}
+	runs := make([]*model.BackupRun, 0, len(jobs.Items))
+	for index := range jobs.Items {
+		runs = append(runs, toBackupRun(&jobs.Items[index]))
+	}
+	return runs, nil
+}
+
 // toBackupRun reads the run's state from the Job's conditions; a Job without a final condition is
 // running.
 func toBackupRun(job *batchv1.Job) *model.BackupRun {

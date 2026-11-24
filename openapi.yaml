@@ -1124,7 +1124,7 @@
   "paths": {
     "/api/v1/backupjobs": {
       "get": {
-        "description": "The backup jobs with their run in progress and next scheduled run.",
+        "description": "The backup jobs with their last run (in progress, else the newest) and next scheduled run.",
         "operationId": "getBackupJobs",
         "parameters": [],
         "responses": {
@@ -1299,7 +1299,7 @@
         }
       },
       "get": {
-        "description": "One backup job with its run in progress and next scheduled run.",
+        "description": "One backup job with its last run (in progress, else the newest) and next scheduled run.",
         "operationId": "getBackupJob",
         "parameters": [
           {

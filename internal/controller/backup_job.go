@@ -22,8 +22,9 @@ type BackupJobService interface {
 	Runs(ctx context.Context, namespace, name string) ([]*model.BackupRun, error)
 }
 
-// BackupJobItem is a backup job as the API answers it, with its run in progress (LastRun) and its next
-// scheduled run; the config block matches Type. Passwords and keys never leave the server.
+// BackupJobItem is a backup job as the API answers it, with its last run (the one in progress, else the
+// newest whose worker Job still exists) and its next scheduled run; the config block matches Type.
+// Passwords and keys never leave the server.
 type BackupJobItem struct {
 	ID            string              `json:"id"` // namespace/name
 	Name          string              `json:"name"`
@@ -171,15 +172,15 @@ type backupJobController struct {
 }
 
 func (c *backupJobController) declarations() []livewire.Declaration {
-	// A job item carries its run in progress, so a worker Job's change re-runs the job reads.
+	// A job item carries its last run, so a worker Job's change re-runs the job reads.
 	tables := []string{tableBackupJobs, tableBackupRuns}
 	return []livewire.Declaration{
 		livewire.NewList("backupJobs", "/backupjobs", &livewire.ListOptions[BackupJobItem, livewire.NoParameters]{
-			Description: "The backup jobs with their run in progress and next scheduled run.",
+			Description: "The backup jobs with their last run (in progress, else the newest) and next scheduled run.",
 			Tables:      tables, Read: authorization.IsUser(), Load: c.list,
 		}),
 		livewire.NewObject("backupJob", "/backupjobs/{namespace}/{name}", &livewire.ObjectOptions[BackupJobItem, ObjectParameters]{
-			Description: "One backup job with its run in progress and next scheduled run.",
+			Description: "One backup job with its last run (in progress, else the newest) and next scheduled run.",
 			Tables:      tables, Read: authorization.IsUser(), Load: c.get,
 		}),
 		livewire.NewList("backupRuns", "/backupjobs/{namespace}/{name}/runs", &livewire.ListOptions[BackupRunItem, ObjectParameters]{
