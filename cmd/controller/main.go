@@ -29,7 +29,6 @@ import (
 	"github.com/go-cryo/cryo/internal/kubernetes"
 	"github.com/go-cryo/cryo/internal/model"
 	"github.com/go-cryo/cryo/internal/repository"
-	"github.com/go-cryo/cryo/internal/scheduler"
 	"github.com/go-cryo/cryo/internal/server"
 	"github.com/go-cryo/cryo/internal/service"
 )
@@ -133,7 +132,14 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	backupScheduler := scheduler.NewScheduler(stores.backupJob, backupRuns)
+	backupScheduler, err := service.NewScheduleService(&service.ScheduleServiceOptions{
+		BackupJobs: stores.backupJob,
+		Runner:     backupRuns,
+		Emitter:    emitter,
+	})
+	if err != nil {
+		return fmt.Errorf("create schedule service: %w", err)
+	}
 	services, err := newServices(stores, emitter, backupScheduler, backupRuns)
 	if err != nil {
 		return err
@@ -155,7 +161,7 @@ func run() error {
 
 // serveUntilShutdown serves the API and the metrics until SIGTERM, then drains the API server, stops
 // the scheduler and the metrics server. Backups that already started keep their Kubernetes Jobs.
-func serveUntilShutdown(ctx context.Context, apiServer *server.Server, metricsServer *http.Server, backupScheduler *scheduler.Scheduler) error {
+func serveUntilShutdown(ctx context.Context, apiServer *server.Server, metricsServer *http.Server, backupScheduler *service.ScheduleService) error {
 	serverContext, stopServer := context.WithCancel(ctx)
 	defer stopServer()
 	metricsErrors := make(chan error, 1)
@@ -458,7 +464,7 @@ func startAlerting(ctx context.Context, configuration *Configuration, stores *pr
 // watchChanges keeps the schedule and the repositories in step with the cluster: a backup job
 // ConfigMap that appears or changes is (re)scheduled, one that goes is unscheduled, and a repository
 // that appears or changes is initialized when restic finds nothing there.
-func watchChanges(watches *kubernetes.Informers, services *serviceLayer, backupScheduler *scheduler.Scheduler) error {
+func watchChanges(watches *kubernetes.Informers, services *serviceLayer, backupScheduler *service.ScheduleService) error {
 	syncJob := func(namespace, name string) { backupScheduler.SyncJob(context.Background(), namespace, name) }
 	err := watches.Watch(kubernetes.ResourceBackupJobs, kubernetes.Handlers{
 		OnAdd:    syncJob,
@@ -480,7 +486,7 @@ type serviceLayer struct {
 	backupJobs   *service.BackupJobService
 }
 
-func newServices(stores *providers, emitter wideevent.Emitter, backupScheduler *scheduler.Scheduler, backupRuns *service.BackupRunService) (*serviceLayer, error) {
+func newServices(stores *providers, emitter wideevent.Emitter, backupScheduler *service.ScheduleService, backupRuns *service.BackupRunService) (*serviceLayer, error) {
 	hosts, err := service.NewHostService(&service.HostServiceOptions{Hosts: stores.host, Repositories: stores.repository})
 	if err != nil {
 		return nil, fmt.Errorf("create host service: %w", err)

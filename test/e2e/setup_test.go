@@ -17,7 +17,6 @@ import (
 	"github.com/go-cryo/cryo/internal/client/restic"
 	"github.com/go-cryo/cryo/internal/client/workload"
 	"github.com/go-cryo/cryo/internal/repository"
-	"github.com/go-cryo/cryo/internal/scheduler"
 	"github.com/go-cryo/cryo/internal/server"
 	"github.com/go-cryo/cryo/internal/service"
 	"github.com/govengers/telemetry/health"
@@ -45,7 +44,7 @@ var (
 	backupJobs         *repository.BackupJobRepository
 	settingsRepository *repository.SettingsRepository
 	backupRuns         *repository.BackupRunRepository
-	sched              *scheduler.Scheduler
+	sched              *service.ScheduleService
 	serverURL          string
 	testHTTPServer     *httptest.Server
 	// authClient carries the admin session cookie. The e2e suite runs with
@@ -149,7 +148,14 @@ func TestMain(m *testing.M) {
 	}
 
 	// Create scheduler
-	sched = scheduler.NewScheduler(backupJobs, backupRunService)
+	sched, err = service.NewScheduleService(&service.ScheduleServiceOptions{
+		BackupJobs: backupJobs,
+		Runner:     backupRunService,
+		Emitter:    wideevent.EmitterFunc(func(*wideevent.Event) {}),
+	})
+	if err != nil {
+		fatal(ctx, "Failed to create schedule service: %v\n", err)
+	}
 	sched.Start()
 
 	hostService, err := service.NewHostService(&service.HostServiceOptions{Hosts: hosts, Repositories: resticRepositories})

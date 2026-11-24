@@ -71,6 +71,17 @@ func (r *eventRecorder) only(t *testing.T) map[string]any {
 	return r.events[0].FieldsMap()
 }
 
+// last returns the fields of the newest emitted event.
+func (r *eventRecorder) last(t *testing.T) map[string]any {
+	t.Helper()
+	r.mutex.Lock()
+	defer r.mutex.Unlock()
+	if len(r.events) == 0 {
+		t.Fatal("no event emitted")
+	}
+	return r.events[len(r.events)-1].FieldsMap()
+}
+
 func newTestResticRepositoryService(t *testing.T, repositories *testRepositories, client *fakeRestic, events *eventRecorder) *ResticRepositoryService {
 	t.Helper()
 	resticRepositories, err := NewResticRepositoryService(&ResticRepositoryServiceOptions{
