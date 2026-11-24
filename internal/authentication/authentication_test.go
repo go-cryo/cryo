@@ -196,7 +196,7 @@ func TestInfoNamesThePasswordLogin(t *testing.T) {
 	server := startPasswordServer(t, fake.NewClientset())
 
 	status, body := server.do(t, http.MethodGet, "/auth/info", "")
-	if status != http.StatusOK || strings.TrimSpace(body) != `{"passwordEnabled":true,"oidcEnabled":false}` {
+	if status != http.StatusOK || strings.TrimSpace(body) != `{"passwordEnabled":true,"oidcEnabled":false,"oidcAvailable":false}` {
 		t.Fatalf("/auth/info = %d %s", status, body)
 	}
 }

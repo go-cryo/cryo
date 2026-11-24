@@ -43,10 +43,10 @@ type OIDCOptions struct {
 	HTTPClient   *http.Client // optional: discovery, token exchange and JWKS; default 10 s timeout
 }
 
-// lazyOIDC is the OIDC provider, built in the background: discovery needs the identity provider, and an
-// unreachable one must not stop the controller and its backups (RES-007). Until discovery succeeded, its
-// routes answer 503. A configuration error is no outage: New refuses invalid options, and run ends with an
-// error when the identity provider answered, but not with a usable discovery document.
+// lazyOIDC is the OIDC provider, built in the background: discovery needs the identity provider, and
+// backups must never depend on it (RES-007). New refuses invalid options; every discovery failure after
+// that is retried, and until one attempt succeeded the OIDC routes answer 503 while the password login and
+// the backups keep working.
 type lazyOIDC struct {
 	options           oidc.Options
 	emitter           wideevent.Emitter
@@ -56,9 +56,14 @@ type lazyOIDC struct {
 	maximumRetryDelay time.Duration
 }
 
-// errDiscoveryOutage marks a discovery attempt that failed because the identity provider could not be
-// reached or answered with a server error: worth a retry.
-var errDiscoveryOutage = errors.New("identity provider unavailable")
+// discoveryOutcome is how a discovery attempt ended; the failures are its classification on the event.
+type discoveryOutcome string
+
+const (
+	discoveryBuilt         discoveryOutcome = "built"
+	discoveryOutage        discoveryOutcome = "outage"        // no answer, a 5xx or 429: retried soon
+	discoveryConfiguration discoveryOutcome = "configuration" // answered, but unusable: retried at the maximum delay
+)
 
 func newLazyOIDC(options *OIDCOptions, store *session.Store, emitter wideevent.Emitter, observer auth.Observer) (*lazyOIDC, error) {
 	if err := requireOIDCOptions(options); err != nil {
@@ -170,31 +175,37 @@ func (l *lazyOIDC) serve(path string, writer http.ResponseWriter, request *http.
 	handler.ServeHTTP(writer, request)
 }
 
-// run builds the provider, retrying discovery with a growing delay while the identity provider is
-// unavailable. It returns nil once the provider exists or ctx ended, and the error of an attempt that the
-// identity provider answered, but that still failed: a configuration error, which a retry does not fix.
-func (l *lazyOIDC) run(ctx context.Context) error {
+// run builds the provider, retrying every failed discovery until one succeeds or ctx ends: an outage with
+// a delay that doubles up to the maximum, a configuration error (no discovery document, an issuer
+// mismatch, insecure endpoints) at the maximum, since only a fix at the identity provider helps.
+func (l *lazyOIDC) run(ctx context.Context) {
 	delay := l.retryDelay
 	for attempt := 1; ; attempt++ {
-		err := l.discover(ctx, attempt)
-		if err == nil {
-			return nil
+		wait := delay
+		switch l.discover(ctx, attempt) {
+		case discoveryBuilt:
+			return
+		case discoveryConfiguration:
+			wait = l.maximumRetryDelay
+		case discoveryOutage:
+			delay = min(delay*2, l.maximumRetryDelay)
 		}
-		if ctx.Err() == nil && !errors.Is(err, errDiscoveryOutage) {
-			return fmt.Errorf("authentication: OIDC discovery at OIDC_ISSUER %s: %w", l.options.Issuer, err)
-		}
-		select { // an outage, or ctx ended during the attempt
+		select {
 		case <-ctx.Done():
-			return nil
-		case <-time.After(delay):
+			return
+		case <-time.After(wait):
 		}
-		delay = min(delay*2, l.maximumRetryDelay)
 	}
 }
 
-// discover is one discovery attempt, a unit of work of its own (LOG-001). Its error wraps
-// errDiscoveryOutage when the identity provider was unavailable.
-func (l *lazyOIDC) discover(ctx context.Context, attempt int) error {
+// ready reports whether discovery succeeded and the OIDC routes serve the provider.
+func (l *lazyOIDC) ready() bool {
+	return l.handlers.Load() != nil
+}
+
+// discover is one discovery attempt, a unit of work of its own (LOG-001): a failure is recorded with its
+// classification.
+func (l *lazyOIDC) discover(ctx context.Context, attempt int) discoveryOutcome {
 	event := wideevent.Begin(l.emitter, "oidc.discovery").
 		String("oidc.issuer", l.options.Issuer).
 		Int("oidc.attempt", attempt)
@@ -203,12 +214,12 @@ func (l *lazyOIDC) discover(ctx context.Context, attempt int) error {
 	// ctx lives as long as the controller: the provider may keep it for later key set fetches.
 	provider, err := oidc.New(ctx, &l.options)
 	if err != nil {
-		outage := l.transport.outage.Load()
-		event.Bool("oidc.outage", outage).Failure(err)
-		if outage {
-			return fmt.Errorf("%w: %w", errDiscoveryOutage, err)
+		outcome := discoveryConfiguration
+		if l.transport.outage.Load() {
+			outcome = discoveryOutage
 		}
-		return err
+		event.String("oidc.classification", string(outcome)).Failure(err)
+		return outcome
 	}
 	handlers := make(map[string]http.Handler, len(oidcRouteSuffixes))
 	for _, route := range provider.Routes() {
@@ -216,5 +227,5 @@ func (l *lazyOIDC) discover(ctx context.Context, attempt int) error {
 	}
 	l.handlers.Store(&handlers)
 	event.Success()
-	return nil
+	return discoveryBuilt
 }

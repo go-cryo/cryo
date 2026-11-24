@@ -167,6 +167,19 @@ func (r *recordedEvents) emitter() wideevent.Emitter {
 	})
 }
 
+// classifications are the oidc.classification fields of the oidc.discovery events, in order.
+func (r *recordedEvents) classifications() []any {
+	r.mutex.Lock()
+	defer r.mutex.Unlock()
+	var classifications []any
+	for _, event := range r.events {
+		if fields, ok := event["oidc"].(map[string]any); ok && event[wideevent.KeyName] == "oidc.discovery" {
+			classifications = append(classifications, fields["classification"])
+		}
+	}
+	return classifications
+}
+
 func (r *recordedEvents) outcomes(name string) []any {
 	r.mutex.Lock()
 	defer r.mutex.Unlock()
@@ -199,6 +212,7 @@ func startOIDCServer(t *testing.T, issuer *fakeIssuer, role string, events *reco
 			t.Fatalf("New: %v", err)
 		}
 		authentication.oidc.retryDelay = time.Millisecond
+		authentication.oidc.maximumRetryDelay = time.Millisecond
 		return authentication
 	})
 	return server, authentication
@@ -218,18 +232,6 @@ func runDiscovery(t *testing.T, authentication *Authentication) {
 		<-done
 	})
 	waitFor(t, func() bool { return authentication.oidc.handlers.Load() != nil })
-}
-
-// runUntilDone runs Run until it returns or 10 s passed and answers its error.
-func runUntilDone(t *testing.T, authentication *Authentication) error {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-	defer cancel()
-	err := authentication.Run(ctx)
-	if ctx.Err() != nil {
-		t.Fatal("Run kept retrying a configuration error")
-	}
-	return err
 }
 
 func waitFor(t *testing.T, condition func() bool) {
@@ -264,7 +266,7 @@ func TestOIDCLoginWithTheRequiredRole(t *testing.T) {
 		t.Fatalf("oidc.discovery outcomes = %v", outcomes)
 	}
 	status, body = server.do(t, http.MethodGet, "/auth/info", "")
-	if status != http.StatusOK || body != `{"passwordEnabled":false,"oidcEnabled":true,"oidcLoginUrl":"/auth/oidc/login"}`+"\n" {
+	if status != http.StatusOK || body != `{"passwordEnabled":false,"oidcEnabled":true,"oidcAvailable":true,"oidcLoginUrl":"/auth/oidc/login"}`+"\n" {
 		t.Fatalf("/auth/info = %d %s", status, body)
 	}
 }
@@ -310,6 +312,9 @@ func TestOIDCRoutesAnswer503UntilDiscoverySucceeds(t *testing.T) {
 	waitFor(t, func() bool { return authentication.oidc.handlers.Load() != nil })
 	if status, _ := server.do(t, http.MethodGet, oidcLoginPath, ""); status != http.StatusFound {
 		t.Fatalf("login after the issuer recovered: %d, want 302 to the issuer", status)
+	}
+	if classification := events.classifications()[0]; classification != string(discoveryOutage) {
+		t.Fatalf("classification of a 503 = %v, want outage", classification)
 	}
 	outcomes := events.outcomes("oidc.discovery")
 	if outcomes[0] != wideevent.OutcomeFailure || outcomes[len(outcomes)-1] != wideevent.OutcomeSuccess {
@@ -392,27 +397,55 @@ func TestOIDCDiscoveryRetriesAnUnreachableIssuer(t *testing.T) {
 	}
 }
 
-func TestOIDCDiscoveryEndsOnAConfigurationError(t *testing.T) {
-	testCases := map[string]func(issuer *fakeIssuer){
-		"no discovery document": func(issuer *fakeIssuer) { issuer.status.Store(http.StatusNotFound) },
-		"issuer mismatch":       func(issuer *fakeIssuer) { issuer.issuer.Store("http://127.0.0.1/another-issuer") },
+func TestOIDCDiscoveryRetriesAConfigurationErrorAndRecovers(t *testing.T) {
+	testCases := map[string]struct {
+		breakIssuer func(issuer *fakeIssuer)
+		fixIssuer   func(issuer *fakeIssuer)
+	}{
+		"no discovery document": {
+			breakIssuer: func(issuer *fakeIssuer) { issuer.status.Store(http.StatusNotFound) },
+			fixIssuer:   func(issuer *fakeIssuer) { issuer.status.Store(0) },
+		},
+		"issuer mismatch": {
+			breakIssuer: func(issuer *fakeIssuer) { issuer.issuer.Store("http://127.0.0.1/another-issuer") },
+			fixIssuer:   func(issuer *fakeIssuer) { issuer.issuer.Store(issuer.URL) },
+		},
 	}
-	for name, breakIssuer := range testCases {
+	for name, testCase := range testCases {
 		t.Run(name, func(t *testing.T) {
 			issuer := startIssuer(t)
-			breakIssuer(issuer)
+			testCase.breakIssuer(issuer)
 			events := &recordedEvents{}
 			server, authentication := startOIDCServer(t, issuer, "", events)
+			server.client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+			ctx, cancel := context.WithCancel(t.Context())
+			done := make(chan error, 1)
+			go func() { done <- authentication.Run(ctx) }()
+			t.Cleanup(func() {
+				cancel()
+				if err := <-done; err != nil {
+					t.Errorf("Run: %v, want nil", err)
+				}
+			})
 
-			err := runUntilDone(t, authentication)
-			if err == nil || !strings.Contains(err.Error(), "OIDC_ISSUER") {
-				t.Fatalf("Run = %v, want an error naming OIDC_ISSUER", err)
-			}
-			if outcomes := events.outcomes("oidc.discovery"); !slices.Equal(outcomes, []any{wideevent.OutcomeFailure}) {
-				t.Fatalf("oidc.discovery outcomes = %v, want one failure without retries", outcomes)
-			}
+			waitFor(t, func() bool { return len(events.outcomes("oidc.discovery")) >= 2 })
 			if status, _ := server.do(t, http.MethodGet, oidcLoginPath, ""); status != http.StatusServiceUnavailable {
-				t.Fatalf("login after a failed discovery: %d, want 503", status)
+				t.Fatalf("login while discovery fails: %d, want 503", status)
+			}
+			if _, body := server.do(t, http.MethodGet, "/auth/info", ""); !strings.Contains(body, `"oidcAvailable":false`) {
+				t.Fatalf("/auth/info while discovery fails = %s", body)
+			}
+			if classification := events.classifications()[0]; classification != string(discoveryConfiguration) {
+				t.Fatalf("classification = %v, want configuration", classification)
+			}
+
+			testCase.fixIssuer(issuer)
+			waitFor(t, authentication.oidc.ready)
+			if status, _ := server.do(t, http.MethodGet, oidcLoginPath, ""); status != http.StatusFound {
+				t.Fatalf("login after the fix: %d, want 302 to the issuer", status)
+			}
+			if _, body := server.do(t, http.MethodGet, "/auth/info", ""); !strings.Contains(body, `"oidcAvailable":true`) {
+				t.Fatalf("/auth/info after the fix = %s", body)
 			}
 		})
 	}

@@ -24,7 +24,7 @@ func TestAnonymousOperatorWhenAuthenticationIsOff(t *testing.T) {
 	if err := json.Unmarshal([]byte(body), &identity); status != http.StatusOK || err != nil || identity.Provider != "anonymous" || !identity.Active {
 		t.Fatalf("/auth/me = %d %s", status, body)
 	}
-	if status, body := server.do(t, http.MethodGet, "/auth/info", ""); status != http.StatusOK || body != `{"passwordEnabled":false,"oidcEnabled":false}`+"\n" {
+	if status, body := server.do(t, http.MethodGet, "/auth/info", ""); status != http.StatusOK || body != `{"passwordEnabled":false,"oidcEnabled":false,"oidcAvailable":false}`+"\n" {
 		t.Fatalf("/auth/info = %d %s", status, body)
 	}
 	if status, _ := server.do(t, http.MethodPost, "/auth/password/login", `{"identifier":"admin","password":"x"}`); status != http.StatusNotFound {

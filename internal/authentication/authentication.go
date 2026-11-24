@@ -98,16 +98,15 @@ func newPassword(options *Options, store *session.Store) (*password.Provider, er
 	})
 }
 
-// Run builds the OIDC provider, retrying discovery while the identity provider is unavailable; without
-// OIDC it returns at once. It returns nil once the provider exists or ctx ended, and an error when the
-// identity provider answered but discovery failed anyway (wrong issuer, no discovery document, insecure
-// endpoints): a configuration error the controller should exit on. Run it next to the server: until it
-// succeeded, the OIDC routes answer 503.
+// Run builds the OIDC provider, retrying every failed discovery until one succeeds; without OIDC it returns
+// at once. It returns nil once the provider exists or ctx ended, never an error: backups must not depend on
+// the identity provider. Run it next to the server: until it succeeded, the OIDC routes answer 503 and
+// /auth/info reports OIDC as unavailable.
 func (a *Authentication) Run(ctx context.Context) error {
-	if a.oidc == nil {
-		return nil
+	if a.oidc != nil {
+		a.oidc.run(ctx)
 	}
-	return a.oidc.run(ctx)
+	return nil
 }
 
 // Routes are GET /auth/info (public), GET /auth/me (behind the Guard) and the providers' login and logout
@@ -151,12 +150,14 @@ func (a *Authentication) Identify(ctx context.Context, request *http.Request) (*
 type Info struct {
 	PasswordEnabled bool   `json:"passwordEnabled"`
 	OIDCEnabled     bool   `json:"oidcEnabled"`
+	OIDCAvailable   bool   `json:"oidcAvailable"` // false while discovery has not succeeded: the OIDC login answers 503
 	OIDCLoginURL    string `json:"oidcLoginUrl,omitempty"`
 }
 
 func (a *Authentication) info(writer http.ResponseWriter, _ *http.Request) {
 	info := Info{PasswordEnabled: a.password != nil, OIDCEnabled: a.oidc != nil}
 	if info.OIDCEnabled {
+		info.OIDCAvailable = a.oidc.ready()
 		info.OIDCLoginURL = oidcLoginPath
 	}
 	writer.Header().Set("Content-Type", "application/json")
