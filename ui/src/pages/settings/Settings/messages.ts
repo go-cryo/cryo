@@ -1,0 +1,36 @@
+// govengers/ui SettingsPage @ 9fe8ba1
+// Every string the settings page shows (D21), mounted by Settings.vue under settings.
+export const messages = {
+  en: {
+    settings: {
+      title: 'Settings',
+      subtitle: 'The defaults of every backup job',
+      saved: 'Settings saved',
+      defaults: {
+        title: 'Backup job defaults',
+        storageClass: 'Staging storage class',
+        storageClassHint: 'For the staging PVC of jobs that name none of their own. Empty uses the cluster\'s default storage class.',
+        retention: 'Default retention',
+        retentionHint: 'Prefilled as the restic forget policy of new backup jobs; existing jobs keep their own. Empty or 0 keeps that interval unbounded.',
+        keepLast: 'Keep last',
+        keepDaily: 'Keep daily',
+        keepWeekly: 'Keep weekly',
+        keepMonthly: 'Keep monthly',
+      },
+      workers: {
+        ttl: 'Run history (seconds)',
+        ttlHint: 'Finished worker Jobs, and with them the runs a job lists, are deleted after {duration}. 0 uses the default of 7 days.',
+        deadline: 'Run deadline (seconds)',
+        deadlineHint: 'A run still going after {duration}, retries included, fails and sends an alert. Jobs with their own deadline keep it.',
+      },
+      appearance: {
+        title: 'Appearance',
+        theme: 'Theme',
+        themeHint: 'Kept in this browser only.',
+        auto: 'Follow the system',
+        light: 'Light',
+        dark: 'Dark',
+      },
+    },
+  },
+}
