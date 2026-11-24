@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"runtime/debug"
 	"slices"
 	"strings"
 	"syscall"
@@ -156,7 +155,7 @@ func serveUntilShutdown(ctx context.Context, apiServer *server.Server, metricsSe
 	defer stopServer()
 	metricsErrors := make(chan error, 1)
 	go func() {
-		metricsErrors <- recovering(metricsServer.ListenAndServe)()
+		metricsErrors <- server.Recovering(metricsServer.ListenAndServe)()
 		stopServer() // a metrics listener that fails takes the API server down with it
 	}()
 
@@ -240,18 +239,6 @@ func (c *Configuration) validate() error {
 		problems = append(problems, fmt.Errorf("OIDC_REDIRECT_URI must end with %s", oidcCallbackPath))
 	}
 	return errors.Join(problems...)
-}
-
-// recovering turns a panic in work into its error (CON-001).
-func recovering(work func() error) func() error {
-	return func() (err error) {
-		defer func() {
-			if recovered := recover(); recovered != nil {
-				err = fmt.Errorf("panic: %v\n%s", recovered, debug.Stack())
-			}
-		}()
-		return work()
-	}
 }
 
 func dotEnvReadable() bool {
@@ -445,7 +432,7 @@ func startAlerting(ctx context.Context, configuration *Configuration, stores *pr
 	)
 	backupExecutor.OnRunFailed = alerter.RunFailed
 	go func() {
-		if err := recovering(func() error { alerter.Run(ctx); return nil })(); err != nil {
+		if err := server.Recovering(func() error { alerter.Run(ctx); return nil })(); err != nil {
 			log.Error().Err(err).Msg("alerting stopped")
 		}
 	}()

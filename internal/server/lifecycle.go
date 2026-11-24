@@ -33,7 +33,7 @@ func newHTTPServer(port int, handler http.Handler) *http.Server {
 // early when the listener fails.
 func (s *Server) Run(ctx context.Context) error {
 	serveErrors := make(chan error, 1)
-	go func() { serveErrors <- recovering(s.HttpServer.ListenAndServe)() }()
+	go func() { serveErrors <- Recovering(s.HttpServer.ListenAndServe)() }()
 
 	select {
 	case err := <-serveErrors:
@@ -58,8 +58,8 @@ func withoutWriteDeadline(ginContext *gin.Context) {
 	ginContext.Next()
 }
 
-// recovering turns a panic in work into its error (CON-001).
-func recovering(work func() error) func() error {
+// Recovering turns a panic in work into its error (CON-001), for every goroutine the controller starts.
+func Recovering(work func() error) func() error {
 	return func() (err error) {
 		defer func() {
 			if recovered := recover(); recovered != nil {
