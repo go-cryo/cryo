@@ -11,9 +11,9 @@ import (
 func (s *Server) registerRepositoryRoutes(router gin.IRouter) {
 	router.GET("/repositories", s.listRepositoriesHandler())
 	router.GET("/repositories/:namespace/:name", s.getRepositoryHandler())
-	router.GET("/repositories/:namespace/:name/check", s.checkRepositoryHandler())
-	router.GET("/repositories/:namespace/:name/snapshots", s.listSnapshotsHandler())
-	router.GET("/repositories/:namespace/:name/snapshots/:snapshotId/browse", s.browseSnapshotHandler())
+	router.GET("/repositories/:namespace/:name/check", withoutWriteDeadline, s.checkRepositoryHandler())
+	router.GET("/repositories/:namespace/:name/snapshots", withoutWriteDeadline, s.listSnapshotsHandler())
+	router.GET("/repositories/:namespace/:name/snapshots/:snapshotId/browse", withoutWriteDeadline, s.browseSnapshotHandler())
 	router.POST("/repositories", s.createRepositoryHandler())
 	router.PUT("/repositories/:namespace/:name", s.updateRepositoryHandler())
 	router.DELETE("/repositories/:namespace/:name", s.deleteRepositoryHandler())

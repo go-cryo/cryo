@@ -5,8 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/signal"
+	"runtime/debug"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/govengers/config/v2"
@@ -36,6 +39,8 @@ const (
 	apiBaseURL = "/api/v1"
 	// oidcCallbackPath is where the identity provider sends the user back; OIDC_REDIRECT_URI ends with it.
 	oidcCallbackPath = "/auth/oidc/callback"
+	// drainDelay keeps serving after SIGTERM until endpoints and load balancers dropped the pod.
+	drainDelay = 5 * time.Second
 )
 
 // Configuration holds every environment value, loaded and validated once at startup (CFG-001, CFG-006).
@@ -93,7 +98,8 @@ func main() {
 }
 
 func run() error {
-	ctx := context.Background()
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
 
 	configuration, err := loadConfiguration()
 	if err != nil {
@@ -134,7 +140,17 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	return apiServer.Run()
+	return serveUntilShutdown(ctx, apiServer, backupScheduler)
+}
+
+// serveUntilShutdown serves until SIGTERM, then drains the API server and stops the scheduler. Backups
+// that already started keep their Kubernetes Jobs.
+func serveUntilShutdown(ctx context.Context, apiServer *server.Server, backupScheduler *scheduler.Scheduler) error {
+	log.Info().Msg("controller started")
+	serveError := apiServer.Run(ctx)
+	backupScheduler.Stop()
+	log.Info().Msg("controller stopped")
+	return serveError
 }
 
 func loadConfiguration() (*Configuration, error) {
@@ -203,6 +219,18 @@ func (c *Configuration) validate() error {
 		problems = append(problems, fmt.Errorf("OIDC_REDIRECT_URI must end with %s", oidcCallbackPath))
 	}
 	return errors.Join(problems...)
+}
+
+// recovering turns a panic in work into its error (CON-001).
+func recovering(work func() error) func() error {
+	return func() (err error) {
+		defer func() {
+			if recovered := recover(); recovered != nil {
+				err = fmt.Errorf("panic: %v\n%s", recovered, debug.Stack())
+			}
+		}()
+		return work()
+	}
 }
 
 func dotEnvReadable() bool {
@@ -314,7 +342,11 @@ func startAlerting(ctx context.Context, configuration *Configuration, stores *pr
 		time.Duration(configuration.AlertOverdueHours)*time.Hour,
 	)
 	backupExecutor.OnRunFailed = alerter.RunFailed
-	go alerter.Run(ctx)
+	go func() {
+		if err := recovering(func() error { alerter.Run(ctx); return nil })(); err != nil {
+			log.Error().Err(err).Msg("alerting stopped")
+		}
+	}()
 	log.Info().Strs("to", mailer.To).Msg("alert mails enabled")
 }
 
@@ -379,6 +411,7 @@ func newServer(
 		DevMode:            configuration.DevMode,
 		Port:               configuration.Port,
 		Emitter:            emitter,
+		DrainDelay:         drainDelay,
 		LogUIRequests:      slices.Contains(configuration.AccessLogs, "ui"),
 		ApiBaseUrl:         configuration.APIBaseURL,
 		HealthEndpoint:     configuration.HealthEndpoint,

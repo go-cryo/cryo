@@ -1,11 +1,11 @@
 package server
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/gin-contrib/cors"
 	"github.com/gin-gonic/gin"
@@ -34,6 +34,7 @@ type ServerOptions struct {
 	HealthEndpoint     string
 	Emitter            wideevent.Emitter // receives the wide event of every request; required
 	LogUIRequests      bool              // keeps the events of UI asset requests (ACCESS_LOGS=ui)
+	DrainDelay         time.Duration     // between the end of Run's context and the shutdown
 	HostProvider       repositoryhost.Provider
 	RepositoryProvider repository.Provider
 	ResticService      *restic.Service
@@ -91,10 +92,7 @@ func NewServer(options *ServerOptions) (*Server, error) {
 
 	server.Engine = engine
 	server.Engine.Use(recovery(), wideEvents)
-	server.HttpServer = &http.Server{
-		Addr:    fmt.Sprintf(":%d", options.Port),
-		Handler: engine,
-	}
+	server.HttpServer = newHTTPServer(options.Port, engine)
 
 	if server.Options.DevMode {
 		log.Info().Msg("Running Gin in development mode")
@@ -207,15 +205,4 @@ func (s *Server) combinedAuth() gin.HandlerFunc {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		c.Abort()
 	}
-}
-
-func (s *Server) Run() error {
-	if err := s.HttpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-		return err
-	}
-	return nil
-}
-
-func (s *Server) Shutdown(ctx context.Context) {
-	s.HttpServer.Shutdown(ctx)
 }
