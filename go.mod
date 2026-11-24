@@ -9,6 +9,7 @@ require (
 	github.com/gorilla/sessions v1.4.0
 	github.com/gorilla/websocket v1.5.4-0.20250319132907-e064f32e3674
 	github.com/govengers/config/v2 v2.0.0
+	github.com/govengers/mail v0.1.0
 	github.com/govengers/telemetry v0.1.2-0.20261116175835-33aec8a72a02
 	github.com/govengers/wide-event-logger v1.0.0
 	github.com/jasonlvhit/gocron v0.0.1

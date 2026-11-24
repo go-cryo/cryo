@@ -112,6 +112,8 @@ github.com/gorilla/websocket v1.5.4-0.20250319132907-e064f32e3674 h1:JeSE6pjso5T
 github.com/gorilla/websocket v1.5.4-0.20250319132907-e064f32e3674/go.mod h1:r4w70xmWCQKmi1ONH4KIaBptdivuRPyosB9RmPlGEwA=
 github.com/govengers/config/v2 v2.0.0 h1:xmiuxBYYfqmrMyhI0dh3/a71j1jzx6bCTLO3cVHqYQI=
 github.com/govengers/config/v2 v2.0.0/go.mod h1:vOK4B2J6eNc3cHqJgW6WZCrHdMBPLHhwvjV41GDA9KA=
+github.com/govengers/mail v0.1.0 h1:R/P57gZOV02TDWzAAy1BUmXwdBHHtbQSpUKZ48Lj+pU=
+github.com/govengers/mail v0.1.0/go.mod h1:n+ZyxPmgLu89uHFH02GjriWTPgr9/7Y58Ct5kXrLYKw=
 github.com/govengers/telemetry v0.1.2-0.20261116175835-33aec8a72a02 h1:GP6/z0rlO6NBX9eVchT12l5CXDNpzWI2b8f0R8VWSKk=
 github.com/govengers/telemetry v0.1.2-0.20261116175835-33aec8a72a02/go.mod h1:q2lCoJ9Z6Ct27ihG4j4OigsR/xWtwnV0r2WUAqiyst0=
 github.com/govengers/wide-event-logger v1.0.0 h1:Ul4d+s0sJFNdVvNVQsl5G404I6WH5C5IOGGl+nlfQjM=

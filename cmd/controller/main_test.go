@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/govengers/config/v2"
+	"github.com/govengers/mail/smtp"
 )
 
 func TestLoadConfiguration(t *testing.T) {
@@ -77,5 +78,13 @@ func TestOIDCClientSecretIsMasked(t *testing.T) {
 	}
 	if strings.Contains(printed.String(), "client-secret-value") {
 		t.Fatal("OIDC_CLIENT_SECRET printed in clear text")
+	}
+}
+
+func TestSMTPSecurity(t *testing.T) {
+	for port, want := range map[int]smtp.Security{465: smtp.SecurityTLS, 25: smtp.SecurityNone, 587: smtp.SecurityStartTLS, 2525: smtp.SecurityStartTLS} {
+		if got := smtpSecurity(port); got != want {
+			t.Errorf("smtpSecurity(%d) = %s, want %s", port, got, want)
+		}
 	}
 }

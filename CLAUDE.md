@@ -186,7 +186,7 @@ Environment variables via `github.com/mxcd/go-config` (`internal/util/config.go`
 | `S3_BACKUP_IMAGE` | `ghcr.io/go-cryo/cryo-s3:latest` | Docker image for S3 backup jobs |
 | `PVC_BACKUP_IMAGE` | `ghcr.io/go-cryo/cryo-pvc:latest` | Docker image for PVC backup jobs |
 | `SMTP_HOST` | | SMTP server for alert mails; empty disables alerting |
-| `SMTP_PORT` | `587` | SMTP port; `465` uses implicit TLS, others STARTTLS when offered |
+| `SMTP_PORT` | `587` | SMTP port; `465` uses implicit TLS, `25` a plain relay, every other port requires STARTTLS |
 | `SMTP_USERNAME` | | SMTP username (Resend relay: `resend`) |
 | `SMTP_PASSWORD` | | SMTP password (Resend relay: the API key) |
 | `ALERT_EMAIL_FROM` | | Sender address, required when `SMTP_HOST` is set |

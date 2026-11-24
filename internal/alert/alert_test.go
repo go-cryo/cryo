@@ -1,15 +1,17 @@
 package alert
 
 import (
-	"bufio"
 	"context"
-	"net"
 	"strings"
-	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/go-cryo/cryo/internal/model"
 	"github.com/go-cryo/cryo/internal/repository"
+	"github.com/govengers/mail"
+	"github.com/govengers/mail/mailtest"
+	"github.com/govengers/mail/smtp"
 	"github.com/robfig/cron/v3"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -55,111 +57,62 @@ func TestOverdueSince(t *testing.T) {
 	}
 }
 
-// fakeSMTP is a minimal plaintext SMTP server that records each DATA payload.
-type fakeSMTP struct {
-	ln       net.Listener
-	mu       sync.Mutex
-	messages []string
-	rcpts    []string
-	reject   bool
+// smtpServer is a fake SMTP server that answers MAIL with 451 while reject is set.
+type smtpServer struct {
+	*mailtest.SMTPServer
+	reject atomic.Bool
 }
 
-func newFakeSMTP(t *testing.T) *fakeSMTP {
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+func newSMTPServer(t *testing.T) *smtpServer {
+	t.Helper()
+	server := &smtpServer{}
+	server.SMTPServer = mailtest.NewSMTPServer(t, &mailtest.SMTPServerOptions{Reply: func(command string) string {
+		if server.reject.Load() && strings.HasPrefix(command, "MAIL") {
+			return "451 try later"
+		}
+		return ""
+	}})
+	return server
+}
+
+// mailer sends through the fake server like production does: smtp transport behind a mail.Mailer.
+func (s *smtpServer) mailer(t *testing.T) *mail.Mailer {
+	t.Helper()
+	transport, err := smtp.New(&smtp.Options{Host: s.Host(), Port: s.Port(), Security: smtp.SecurityNone})
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &fakeSMTP{ln: ln}
-	t.Cleanup(func() { ln.Close() })
-	go func() {
-		for {
-			conn, err := ln.Accept()
-			if err != nil {
-				return
-			}
-			go s.serve(conn)
-		}
-	}()
-	return s
-}
-
-func (s *fakeSMTP) serve(conn net.Conn) {
-	defer conn.Close()
-	r := bufio.NewReader(conn)
-	reply := func(line string) { conn.Write([]byte(line + "\r\n")) }
-	reply("220 fake")
-	for {
-		line, err := r.ReadString('\n')
-		if err != nil {
-			return
-		}
-		cmd := strings.ToUpper(strings.TrimSpace(line))
-		switch {
-		case strings.HasPrefix(cmd, "EHLO"), strings.HasPrefix(cmd, "HELO"):
-			reply("250 fake")
-		case strings.HasPrefix(cmd, "MAIL"):
-			s.mu.Lock()
-			reject := s.reject
-			s.mu.Unlock()
-			if reject {
-				reply("451 try later")
-				continue
-			}
-			reply("250 ok")
-		case strings.HasPrefix(cmd, "RCPT"):
-			s.mu.Lock()
-			s.rcpts = append(s.rcpts, strings.TrimSpace(line[len("RCPT TO:"):]))
-			s.mu.Unlock()
-			reply("250 ok")
-		case cmd == "DATA":
-			reply("354 go")
-			var data strings.Builder
-			for {
-				l, err := r.ReadString('\n')
-				if err != nil || l == ".\r\n" {
-					break
-				}
-				data.WriteString(l)
-			}
-			s.mu.Lock()
-			s.messages = append(s.messages, data.String())
-			s.mu.Unlock()
-			reply("250 queued")
-		case cmd == "QUIT":
-			reply("221 bye")
-			return
-		default:
-			reply("250 ok")
-		}
-	}
-}
-
-func (s *fakeSMTP) mailer() *Mailer {
-	return &Mailer{Host: "127.0.0.1", Port: s.ln.Addr().(*net.TCPAddr).Port, From: "cryo@example.org", To: []string{"a@example.org", "b@example.org"}}
-}
-
-func (s *fakeSMTP) sent() []string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return append([]string(nil), s.messages...)
-}
-
-func TestMailerSend(t *testing.T) {
-	srv := newFakeSMTP(t)
-	if err := srv.mailer().Send("[cryo] backup failed: ops/db", "Error:\nboom\n"); err != nil {
+	mailer, err := mail.New(&mail.Options{Transport: transport, From: "cryo@example.org"})
+	if err != nil {
 		t.Fatal(err)
 	}
-	msgs := srv.sent()
-	if len(msgs) != 1 {
-		t.Fatalf("got %d messages, want 1", len(msgs))
+	return mailer
+}
+
+func (s *smtpServer) sent() []*mailtest.SMTPMessage {
+	return s.Messages()
+}
+
+func TestRunFailedMailCarriesTheLogTail(t *testing.T) {
+	server := newSMTPServer(t)
+	alerter := NewAlerter(server.mailer(t), []string{"a@example.org", "b@example.org"}, "[cryo]", nil, nil, 6*time.Hour)
+	job := &model.BackupJob{Name: "db", Namespace: "ops", Type: model.BackupJobTypePostgres, Schedule: "40 3 * * *"}
+	run := &model.BackupRun{Name: "cryo-psql-db-1", Message: "job ops/cryo-psql-db-1 failed: BackoffLimitExceeded\n\nlast log lines of pod cryo-psql-db-1-x:\npg_dump: error: relation dropped"}
+
+	alerter.RunFailed(job, run)
+
+	messages := server.sent()
+	if len(messages) != 1 {
+		t.Fatalf("got %d messages, want 1", len(messages))
 	}
-	for _, want := range []string{"Subject: [cryo] backup failed: ops/db", "To: a@example.org, b@example.org", "boom"} {
-		if !strings.Contains(msgs[0], want) {
-			t.Errorf("message missing %q:\n%s", want, msgs[0])
+	message := messages[0].Message
+	if message.Subject != "[cryo] backup failed: ops/db" || len(messages[0].To) != 2 {
+		t.Errorf("subject %q to %v", message.Subject, messages[0].To)
+	}
+	for _, want := range []string{"cryo-psql-db-1", "pg_dump: error: relation dropped"} {
+		if !strings.Contains(message.Text, want) {
+			t.Errorf("mail text missing %q:\n%s", want, message.Text)
 		}
-	}
-	if len(srv.rcpts) != 2 {
-		t.Errorf("got %d RCPT commands, want 2", len(srv.rcpts))
 	}
 }
 
@@ -183,25 +136,25 @@ func TestCheckOverdue_AlertsOnceAndRetriesFailedSends(t *testing.T) {
 	}
 	cs := fake.NewSimpleClientset(cm, succeeded)
 
-	srv := newFakeSMTP(t)
-	alerter := NewAlerter(srv.mailer(), "[cryo]", newBackupJobs(t, cs), newBackupRuns(t, cs), 6*time.Hour)
+	srv := newSMTPServer(t)
+	alerter := NewAlerter(srv.mailer(t), []string{"a@example.org"}, "[cryo]", newBackupJobs(t, cs), newBackupRuns(t, cs), 6*time.Hour)
 	now := at("2026-09-23 12:00")
 
-	srv.reject = true
+	srv.reject.Store(true)
 	alerter.checkOverdue(context.Background(), now)
 	if len(srv.sent()) != 0 {
 		t.Fatal("rejected mail should not count as sent")
 	}
 
-	srv.reject = false
+	srv.reject.Store(false)
 	alerter.checkOverdue(context.Background(), now)
 	alerter.checkOverdue(context.Background(), now.Add(15*time.Minute))
 	msgs := srv.sent()
 	if len(msgs) != 1 {
 		t.Fatalf("got %d mails, want exactly 1 (retry after rejection, then no repeat)", len(msgs))
 	}
-	if !strings.Contains(msgs[0], "ops/cnpg-intranet") || !strings.Contains(msgs[0], "2026-09-21 03:47") {
-		t.Errorf("digest missing job or last success:\n%s", msgs[0])
+	if text := msgs[0].Message.Text; !strings.Contains(text, "ops/cnpg-intranet") || !strings.Contains(text, "2026-09-21 03:47") {
+		t.Errorf("digest missing job or last success:\n%s", text)
 	}
 
 	// The next day's due time is a new incident and alerts again.

@@ -8,9 +8,15 @@ import (
 	"time"
 
 	"github.com/go-cryo/cryo/internal/model"
+	"github.com/govengers/mail"
 	"github.com/robfig/cron/v3"
 	"github.com/rs/zerolog/log"
 )
+
+// Mailer sends the alert mails, a govengers/mail Mailer.
+type Mailer interface {
+	Send(ctx context.Context, message *mail.Message) error
+}
 
 const overdueCheckInterval = 15 * time.Minute
 
@@ -29,7 +35,8 @@ type BackupRunLister interface {
 // The overdue check catches what failure alerts cannot: runs that never
 // started at all.
 type Alerter struct {
-	mailer       *Mailer
+	mailer       Mailer
+	to           []string
 	prefix       string
 	jobs         BackupJobLister
 	runs         BackupRunLister
@@ -37,9 +44,10 @@ type Alerter struct {
 	notified     map[string]time.Time // job key -> due time already alerted; checkOverdue only
 }
 
-func NewAlerter(mailer *Mailer, prefix string, jobs BackupJobLister, runs BackupRunLister, overdueAfter time.Duration) *Alerter {
+func NewAlerter(mailer Mailer, to []string, prefix string, jobs BackupJobLister, runs BackupRunLister, overdueAfter time.Duration) *Alerter {
 	return &Alerter{
 		mailer:       mailer,
+		to:           to,
 		prefix:       prefix,
 		jobs:         jobs,
 		runs:         runs,
@@ -66,7 +74,7 @@ func (a *Alerter) RunFailed(job *model.BackupJob, run *model.BackupRun) {
 	}
 	fmt.Fprintf(&b, "\nError:\n%s\n", run.Message)
 
-	a.send(fmt.Sprintf("%s backup failed: %s", a.prefix, key), b.String())
+	a.send(context.Background(), fmt.Sprintf("%s backup failed: %s", a.prefix, key), b.String())
 }
 
 // Run checks for overdue jobs until ctx is cancelled. Alert state is in memory,
@@ -134,7 +142,7 @@ func (a *Alerter) checkOverdue(ctx context.Context, now time.Time) {
 	body := fmt.Sprintf("%d backup job(s) have not completed a successful run for more than %s after their scheduled time:\n\n%s\n",
 		len(lines), a.overdueAfter, strings.Join(lines, "\n\n"))
 	// Only mark as alerted once the mail went out, so a failed send retries.
-	if a.send(fmt.Sprintf("%s %d backup(s) overdue", a.prefix, len(lines)), body) {
+	if a.send(ctx, fmt.Sprintf("%s %d backup(s) overdue", a.prefix, len(lines)), body) {
 		for key, due := range pending {
 			a.notified[key] = due
 		}
@@ -175,8 +183,8 @@ func lastSuccessfulRun(runs []*model.BackupRun) time.Time {
 	return last
 }
 
-func (a *Alerter) send(subject, body string) bool {
-	if err := a.mailer.Send(subject, body); err != nil {
+func (a *Alerter) send(ctx context.Context, subject, body string) bool {
+	if err := a.mailer.Send(ctx, &mail.Message{To: a.to, Subject: subject, Text: body}); err != nil {
 		log.Error().Err(err).Str("subject", subject).Msg("sending alert mail failed")
 		return false
 	}

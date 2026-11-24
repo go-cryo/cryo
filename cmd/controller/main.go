@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/govengers/config/v2"
+	"github.com/govengers/mail"
+	"github.com/govengers/mail/smtp"
 	"github.com/govengers/telemetry"
 	"github.com/govengers/telemetry/health"
 	wideevent "github.com/govengers/wide-event-logger"
@@ -127,7 +129,12 @@ func run() error {
 		return err
 	}
 
-	onRunFailed := startAlerting(ctx, configuration, stores)
+	var onRunFailed func(job *model.BackupJob, run *model.BackupRun)
+	if configuration.SMTPHost != "" { // alert mails are off without SMTP_HOST
+		if onRunFailed, err = startAlerting(ctx, configuration, stores); err != nil {
+			return err
+		}
+	}
 	backupRuns, err := newBackupRunService(configuration, kubernetesClient, stores, signals, onRunFailed)
 	if err != nil {
 		return err
@@ -431,22 +438,15 @@ func newBackupRunService(
 	return backupRuns, nil
 }
 
-// startAlerting sends alert mails for overdue jobs while SMTP_HOST is set and returns the hook that
-// mails failed runs; without SMTP_HOST it returns nil.
-func startAlerting(ctx context.Context, configuration *Configuration, stores *providers) func(job *model.BackupJob, run *model.BackupRun) {
-	if configuration.SMTPHost == "" {
-		return nil
-	}
-	mailer := &alert.Mailer{
-		Host:     configuration.SMTPHost,
-		Port:     configuration.SMTPPort,
-		Username: configuration.SMTPUsername,
-		Password: configuration.SMTPPassword,
-		From:     configuration.AlertEmailFrom,
-		To:       configuration.AlertEmailTo,
+// startAlerting sends alert mails for overdue jobs and returns the hook that mails failed runs.
+func startAlerting(ctx context.Context, configuration *Configuration, stores *providers) (func(job *model.BackupJob, run *model.BackupRun), error) {
+	mailer, err := newMailer(configuration)
+	if err != nil {
+		return nil, err
 	}
 	alerter := alert.NewAlerter(
 		mailer,
+		configuration.AlertEmailTo,
 		configuration.AlertSubjectPrefix,
 		stores.backupJob,
 		stores.runStore,
@@ -457,8 +457,40 @@ func startAlerting(ctx context.Context, configuration *Configuration, stores *pr
 			log.Error().Err(err).Msg("alerting stopped")
 		}
 	}()
-	log.Info().Strs("to", mailer.To).Msg("alert mails enabled")
-	return alerter.RunFailed
+	log.Info().Strs("to", configuration.AlertEmailTo).Msg("alert mails enabled")
+	return alerter.RunFailed, nil
+}
+
+// newMailer sends plain-text mail over SMTP from ALERT_EMAIL_FROM.
+func newMailer(configuration *Configuration) (*mail.Mailer, error) {
+	transport, err := smtp.New(&smtp.Options{
+		Host:     configuration.SMTPHost,
+		Port:     configuration.SMTPPort,
+		Security: smtpSecurity(configuration.SMTPPort),
+		Username: configuration.SMTPUsername,
+		Password: configuration.SMTPPassword,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("create smtp transport: %w", err)
+	}
+	mailer, err := mail.New(&mail.Options{Transport: transport, From: configuration.AlertEmailFrom})
+	if err != nil {
+		return nil, fmt.Errorf("create mailer: %w", err)
+	}
+	return mailer, nil
+}
+
+// smtpSecurity follows the port: 465 is TLS from the first byte, 25 a plain relay, every other port
+// (587 above all) must offer STARTTLS.
+func smtpSecurity(port int) smtp.Security {
+	switch port {
+	case 465:
+		return smtp.SecurityTLS
+	case 25:
+		return smtp.SecurityNone
+	default:
+		return smtp.SecurityStartTLS
+	}
 }
 
 // watchChanges keeps the schedule and the repositories in step with the cluster: a backup job
