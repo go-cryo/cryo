@@ -76,8 +76,6 @@ spec:
               value: cryo-ui
             - name: AUTH_BASIC_ENABLED
               value: "true"
-            - name: STATIC_HOSTING
-              value: "true"
             - name: DEV
               value: "false"
             - name: LOG_LEVEL

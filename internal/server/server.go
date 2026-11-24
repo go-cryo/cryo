@@ -32,8 +32,6 @@ type ServerOptions struct {
 	DevMode            bool
 	Port               int
 	ApiBaseUrl         string
-	StaticHosting      bool
-	UiProxyUrl         string
 	HealthEndpoint     string
 	Emitter            wideevent.Emitter     // receives the wide event of every request; required
 	LogUIRequests      bool                  // keeps the events of UI asset requests (ACCESS_LOGS=ui)
@@ -153,7 +151,7 @@ func (s *Server) RegisterRoutes() error {
 	})
 
 	// UI hosting — must be last (catch-all, no auth middleware)
-	web.RegisterUI(s.Engine, s.Options.DevMode, s.Options.StaticHosting, s.Options.UiProxyUrl)
+	web.RegisterUI(s.Engine, s.Options.DevMode)
 
 	return nil
 }

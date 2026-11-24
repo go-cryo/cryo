@@ -59,8 +59,6 @@ type Configuration struct {
 	APIBaseURL          string
 	HealthEndpoint      string
 	DevMode             bool
-	StaticHosting       bool
-	UIProxyURL          string
 	KubeconfigPath      string
 	TargetNamespace     string
 	PostgresBackupImage string
@@ -199,8 +197,6 @@ func configurationValues(configuration *Configuration) []config.Value {
 		config.String("API_BASE_URL").Default(apiBaseURL).Into(&configuration.APIBaseURL),
 		config.String("HEALTH_ENDPOINT").Default("/health").Into(&configuration.HealthEndpoint),
 		config.Bool("DEV").Default(false).Into(&configuration.DevMode),
-		config.Bool("STATIC_HOSTING").Default(true).Into(&configuration.StaticHosting),
-		config.String("UI_PROXY_URL").NotEmpty().Default("http://localhost:9000").Into(&configuration.UIProxyURL),
 		config.String("KUBECONFIG_PATH").Default("").Into(&configuration.KubeconfigPath),
 		config.String("TARGET_NAMESPACE").Default("").Into(&configuration.TargetNamespace),
 		config.String("PSQL_BACKUP_IMAGE").Default("ghcr.io/go-cryo/cryo-psql:" + version).Into(&configuration.PostgresBackupImage),
@@ -477,8 +473,6 @@ func newServer(
 		LogUIRequests:      slices.Contains(configuration.AccessLogs, "ui"),
 		ApiBaseUrl:         configuration.APIBaseURL,
 		HealthEndpoint:     configuration.HealthEndpoint,
-		StaticHosting:      configuration.StaticHosting,
-		UiProxyUrl:         configuration.UIProxyURL,
 		HostProvider:       stores.host,
 		RepositoryProvider: stores.repository,
 		ResticService:      stores.restic,

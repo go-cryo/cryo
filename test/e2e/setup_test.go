@@ -133,7 +133,6 @@ func TestMain(m *testing.M) {
 		Port:               0,
 		ApiBaseUrl:         "/api/v1",
 		HealthEndpoint:     "/health",
-		StaticHosting:      false,
 		Emitter:            wideevent.EmitterFunc(func(*wideevent.Event) {}),
 		Health:             probes,
 		MetricsRegisterer:  prometheus.NewRegistry(),

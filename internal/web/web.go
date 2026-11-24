@@ -5,8 +5,6 @@ import (
 	"io"
 	"io/fs"
 	"net/http"
-	"net/http/httputil"
-	"net/url"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -16,19 +14,13 @@ import (
 //go:embed all:html
 var webRoot embed.FS
 
-func RegisterUI(engine *gin.Engine, devMode bool, staticHosting bool, uiProxyUrl string) error {
-	if staticHosting {
-		log.Info().Msg("Hosting embedded static files for UI")
-		if !devMode {
-			log.Info().Msg("Setting up cache control middleware")
-			engine.Use(CacheControlMiddleware)
-		}
-		engine.Use(GetEmbeddedFileHandler())
-	} else if uiProxyUrl != "" {
-		log.Info().Msg("Setting up reverse proxy for UI")
-		engine.Use(GetProxyHandler(uiProxyUrl))
+// RegisterUI serves the embedded UI for every path no route matched. In development the UI dev server
+// runs in front and proxies the API to this server (DEP-001).
+func RegisterUI(engine *gin.Engine, devMode bool) {
+	if !devMode {
+		engine.Use(CacheControlMiddleware)
 	}
-	return nil
+	engine.Use(GetEmbeddedFileHandler())
 }
 
 func GetEmbeddedFileHandler() gin.HandlerFunc {
@@ -73,37 +65,6 @@ func GetEmbeddedFileHandler() gin.HandlerFunc {
 		http.FileServer(http.FS(sub)).ServeHTTP(c.Writer, c.Request)
 		c.Done()
 	})
-}
-
-func GetProxyHandler(uiProxyUrl string) gin.HandlerFunc {
-	proxyUrl, err := url.Parse(uiProxyUrl)
-	if err != nil {
-		log.Panic().Err(err).Msgf("unable to parse target url '%s'", uiProxyUrl)
-	}
-	proxy := httputil.NewSingleHostReverseProxy(proxyUrl)
-
-	// Remove Content-Length to avoid mismatch issues with Gin's response writer.
-	// This forces chunked transfer encoding instead.
-	proxy.ModifyResponse = func(resp *http.Response) error {
-		resp.Header.Del("Content-Length")
-		return nil
-	}
-
-	// Custom error handler to prevent Gin from writing error responses
-	// after the proxy has already started writing
-	proxy.ErrorHandler = func(rw http.ResponseWriter, req *http.Request, err error) {
-		log.Debug().Err(err).Str("path", req.URL.Path).Msg("reverse proxy error")
-	}
-
-	return func(c *gin.Context) {
-		// Skip API, websocket, and auth routes
-		if strings.HasPrefix(c.Request.URL.Path, "/api/") || strings.HasPrefix(c.Request.URL.Path, "/ws") || strings.HasPrefix(c.Request.URL.Path, "/auth/") {
-			c.Next()
-			return
-		}
-		proxy.ServeHTTP(c.Writer, c.Request)
-		c.Abort()
-	}
 }
 
 func CacheControlMiddleware(c *gin.Context) {

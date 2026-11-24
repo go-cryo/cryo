@@ -68,9 +68,14 @@ export default defineConfig((/* ctx */) => {
     },
 
     // Full list of options: https://v2.quasar.dev/quasar-cli-vite/quasar-config-file#devserver
+    // The browser opens the dev server, which proxies the API, the socket and the login routes to
+    // the Go server (DEP-001). Regex keys: a plain '/api' would also catch a UI route like /api-keys.
     devServer: {
-      // https: true,
       open: false, // opens browser window automatically
+      proxy: {
+        '^/api/': { target: 'http://localhost:8080', ws: true },
+        '^/auth/': { target: 'http://localhost:8080' },
+      },
     },
 
     // https://v2.quasar.dev/quasar-cli-vite/quasar-config-file#framework
