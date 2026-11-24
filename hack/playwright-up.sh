@@ -11,6 +11,8 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
+# shellcheck source=hack/container-runtime.sh
+source "${SCRIPT_DIR}/container-runtime.sh"
 
 CLUSTER_NAME="${CLUSTER_NAME:-cryo-test}"
 REGISTRY_PORT="${REGISTRY_PORT:-5001}"
@@ -33,8 +35,8 @@ kubectl config use-context "kind-${CLUSTER_NAME}" >/dev/null
 if [ "${SKIP_CONTROLLER_BUILD}" != "true" ]; then
   ref="localhost:${REGISTRY_PORT}/cryo-controller:test"
   log "Building & pushing ${ref}"
-  docker build -f "${ROOT_DIR}/docker/controller.Dockerfile" -t "${ref}" "${ROOT_DIR}"
-  docker push "${ref}"
+  "${CONTAINER_RUNTIME}" build -f "${ROOT_DIR}/docker/controller.Dockerfile" -t "${ref}" "${ROOT_DIR}"
+  push_local "${ref}"
 fi
 
 #
@@ -98,7 +100,12 @@ fi
 #
 # 5. Port-forward
 #
-if [ -f "${PF_PID_FILE}" ]; then kill "$(cat "${PF_PID_FILE}")" 2>/dev/null || true; fi
+if [ -f "${PF_PID_FILE}" ]; then kill "$(cat "${PF_PID_FILE}")" 2>/dev/null || true; sleep 1; fi
+# kubectl port-forward binds whichever of 127.0.0.1 and ::1 is free, so a busy port would send the suite elsewhere.
+if (exec 3<>"/dev/tcp/127.0.0.1/${PORT}") 2>/dev/null; then
+  echo "Port ${PORT} is already in use on 127.0.0.1. Stop that process or run with PORT=<free port>." >&2
+  exit 1
+fi
 log "Port-forwarding svc/cryo -> localhost:${PORT}"
 kubectl port-forward -n "${NAMESPACE}" svc/cryo "${PORT}:8080" >/tmp/cryo-ui-pf.log 2>&1 &
 echo $! > "${PF_PID_FILE}"

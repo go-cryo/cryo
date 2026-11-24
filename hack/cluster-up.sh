@@ -11,12 +11,16 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
+# shellcheck source=hack/container-runtime.sh
+source "${SCRIPT_DIR}/container-runtime.sh"
 
 CLUSTER_NAME="${CLUSTER_NAME:-cryo-test}"
 REGISTRY_NAME="${REGISTRY_NAME:-kind-registry}"
 REGISTRY_PORT="${REGISTRY_PORT:-5001}"
 SKIP_CSI="${SKIP_CSI:-false}"
 SKIP_IMAGES="${SKIP_IMAGES:-false}"
+CSI_DRIVER_VERSION="${CSI_DRIVER_VERSION:-v1.17.0}"
+CSI_DRIVER_DIR="${ROOT_DIR}/hack/csi-driver-host-path"
 
 log() { echo -e "\033[1;36m==>\033[0m $*"; }
 
@@ -24,9 +28,10 @@ log() { echo -e "\033[1;36m==>\033[0m $*"; }
 # 1. Local registry — kind nodes pull localhost:5001/* via the containerd mirror
 #    configured in test/e2e/kind-config.yaml.
 #
-if [ "$(docker inspect -f '{{.State.Running}}' "${REGISTRY_NAME}" 2>/dev/null || true)" != "true" ]; then
-  log "Starting local registry '${REGISTRY_NAME}' on :${REGISTRY_PORT}"
-  docker run -d --restart=always -p "127.0.0.1:${REGISTRY_PORT}:5000" --name "${REGISTRY_NAME}" registry:2 >/dev/null
+if [ "$("${CONTAINER_RUNTIME}" inspect -f '{{.State.Running}}' "${REGISTRY_NAME}" 2>/dev/null || true)" != "true" ]; then
+  log "Starting local registry '${REGISTRY_NAME}' on :${REGISTRY_PORT} (${CONTAINER_RUNTIME})"
+  "${CONTAINER_RUNTIME}" rm -f "${REGISTRY_NAME}" >/dev/null 2>&1 || true
+  "${CONTAINER_RUNTIME}" run -d --restart=always -p "127.0.0.1:${REGISTRY_PORT}:5000" --name "${REGISTRY_NAME}" registry:2 >/dev/null
 else
   log "Local registry '${REGISTRY_NAME}' already running"
 fi
@@ -42,9 +47,9 @@ else
 fi
 
 # Connect the registry to the kind network so nodes can reach kind-registry:5000.
-if [ "$(docker inspect -f '{{json .NetworkSettings.Networks.kind}}' "${REGISTRY_NAME}" 2>/dev/null || echo null)" = "null" ]; then
+if [ "$("${CONTAINER_RUNTIME}" inspect -f '{{json .NetworkSettings.Networks.kind}}' "${REGISTRY_NAME}" 2>/dev/null || echo null)" = "null" ]; then
   log "Connecting registry to 'kind' network"
-  docker network connect kind "${REGISTRY_NAME}" || true
+  "${CONTAINER_RUNTIME}" network connect kind "${REGISTRY_NAME}" || true
 fi
 
 # Advertise the registry to the cluster (KEP-1755).
@@ -77,8 +82,12 @@ if [ "${SKIP_CSI}" != "true" ]; then
   fi
 
   if ! kubectl get csidriver hostpath.csi.k8s.io >/dev/null 2>&1; then
+    if [ ! -d "${CSI_DRIVER_DIR}" ]; then
+      log "Cloning csi-driver-host-path ${CSI_DRIVER_VERSION}"
+      git clone --quiet --branch "${CSI_DRIVER_VERSION}" --depth 1 https://github.com/kubernetes-csi/csi-driver-host-path.git "${CSI_DRIVER_DIR}"
+    fi
     log "Deploying CSI hostpath driver"
-    DEPLOY_DIR="$(ls -d "${ROOT_DIR}"/hack/csi-driver-host-path/deploy/kubernetes-* | grep -v -- '-test$' | sort -V | tail -1)"
+    DEPLOY_DIR="$(ls -d "${CSI_DRIVER_DIR}"/deploy/kubernetes-* | grep -v -- '-test$' | sort -V | tail -1)"
     log "Using ${DEPLOY_DIR}"
     "${DEPLOY_DIR}/deploy.sh"
   else
@@ -100,8 +109,8 @@ if [ "${SKIP_IMAGES}" != "true" ]; then
   for img in psql s3 pvc; do
     ref="localhost:${REGISTRY_PORT}/cryo-${img}:test"
     log "Building & pushing ${ref}"
-    docker build -f "${ROOT_DIR}/docker/${img}.Dockerfile" -t "${ref}" "${ROOT_DIR}/hack/backup"
-    docker push "${ref}"
+    "${CONTAINER_RUNTIME}" build -f "${ROOT_DIR}/docker/${img}.Dockerfile" -t "${ref}" "${ROOT_DIR}/hack/backup"
+    push_local "${ref}"
   done
 else
   log "Skipping backup image build (SKIP_IMAGES=true)"
