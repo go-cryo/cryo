@@ -54,9 +54,10 @@ func (s *BackupJobService) Get(ctx context.Context, namespace, name string) (*mo
 	return s.withRuns(job), nil
 }
 
-// Create stores a new backup job and schedules it. Invalid staging settings are a *model.FieldError.
+// Create stores a new backup job and schedules it. An invalid deadline or staging settings are a
+// *model.FieldError.
 func (s *BackupJobService) Create(ctx context.Context, input *model.CreateBackupJobInput) (*model.BackupJob, error) {
-	if err := (&model.BackupJob{Postgres: input.Postgres, S3: input.S3}).Validate(); err != nil {
+	if err := (&model.BackupJob{DeadlineSeconds: input.DeadlineSeconds, Postgres: input.Postgres, S3: input.S3}).Validate(); err != nil {
 		return nil, err
 	}
 	job, err := s.backupJobs.Create(ctx, input)
@@ -67,10 +68,10 @@ func (s *BackupJobService) Create(ctx context.Context, input *model.CreateBackup
 	return s.withRuns(job), nil
 }
 
-// Update changes a backup job and reschedules it. A given psql or s3 block replaces the stored one, so
-// its staging settings are validated as given.
+// Update changes a backup job and reschedules it. A given deadline is validated; a given psql or s3 block
+// replaces the stored one, so its staging settings are validated as given.
 func (s *BackupJobService) Update(ctx context.Context, namespace, name string, input *model.UpdateBackupJobInput) (*model.BackupJob, error) {
-	if err := (&model.BackupJob{Postgres: input.Postgres, S3: input.S3}).Validate(); err != nil {
+	if err := (&model.BackupJob{DeadlineSeconds: input.DeadlineSeconds, Postgres: input.Postgres, S3: input.S3}).Validate(); err != nil {
 		return nil, err
 	}
 	job, err := s.backupJobs.Update(ctx, namespace, name, input)

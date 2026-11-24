@@ -30,8 +30,11 @@ func (s *SettingsService) Get(ctx context.Context) (*model.Settings, error) {
 	return s.settings.Get(ctx)
 }
 
-// Update changes the settings.
+// Update changes the settings. Invalid values are a *model.FieldError.
 func (s *SettingsService) Update(ctx context.Context, input *model.UpdateSettingsInput) (*model.Settings, error) {
+	if err := input.Validate(); err != nil {
+		return nil, err
+	}
 	return s.settings.Update(ctx, input)
 }
 

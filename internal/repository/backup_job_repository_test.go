@@ -319,9 +319,11 @@ func TestBackupJobRepositoryStagingVolumeRoundTrip(t *testing.T) {
 	clientset := fake.NewClientset()
 	backupJobs := newTestBackupJobs(t, clientset)
 	ctx := context.Background()
+	deadline := int64(172800)
 	input := &model.CreateBackupJobInput{
 		Name: "bucket", Namespace: "test-ns", Type: model.BackupJobTypeS3, Schedule: "0 3 * * *", RepositoryRef: "test-ns/my-repo",
-		S3: &model.S3Config{Endpoint: "s3", Bucket: "data", StagingVolume: model.StagingVolumeEmptyDir, StagingSize: "20Gi"},
+		DeadlineSeconds: &deadline,
+		S3:              &model.S3Config{Endpoint: "s3", Bucket: "data", StagingVolume: model.StagingVolumeEmptyDir, StagingSize: "20Gi"},
 	}
 	if _, err := backupJobs.Create(ctx, input); err != nil {
 		t.Fatal(err)
@@ -330,8 +332,16 @@ func TestBackupJobRepositoryStagingVolumeRoundTrip(t *testing.T) {
 	if err != nil || job.S3.StagingVolume != model.StagingVolumeEmptyDir || job.S3.StagingSize != "20Gi" {
 		t.Fatalf("Get = %+v, %v; want emptyDir with 20Gi", job, err)
 	}
+	if job.DeadlineSeconds == nil || *job.DeadlineSeconds != deadline {
+		t.Errorf("DeadlineSeconds = %v, want 172800", job.DeadlineSeconds)
+	}
+	shorter := int64(3600)
+	if updated, err := backupJobs.Update(ctx, "test-ns", "bucket", &model.UpdateBackupJobInput{DeadlineSeconds: &shorter}); err != nil || *updated.DeadlineSeconds != shorter {
+		t.Errorf("Update deadline = %+v, %v", updated, err)
+	}
 
 	input.Name = "default-staging"
+	input.DeadlineSeconds = nil
 	input.S3 = &model.S3Config{Endpoint: "s3", Bucket: "data"}
 	if _, err := backupJobs.Create(ctx, input); err != nil {
 		t.Fatal(err)
@@ -340,8 +350,8 @@ func TestBackupJobRepositoryStagingVolumeRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(configMap.Data["config"], "stagingVolume") {
-		t.Errorf("an absent stagingVolume was written:\n%s", configMap.Data["config"])
+	if strings.Contains(configMap.Data["config"], "stagingVolume") || strings.Contains(configMap.Data["config"], "deadlineSeconds") {
+		t.Errorf("an absent stagingVolume or deadlineSeconds was written:\n%s", configMap.Data["config"])
 	}
 }
 

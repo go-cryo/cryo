@@ -97,12 +97,13 @@ func (s *BackupRunService) pvcWorkerJob(job *model.BackupJob, runName string, re
 	env = append(env, retentionEnv(job.Retention)...)
 	env = append(env, corev1.EnvVar{Name: "BACKUP_HOST", Value: job.PVC.ClaimName + "-backup"})
 	return &workload.WorkerJob{
-		Namespace:     job.Namespace,
-		Name:          runName,
-		BackupJobName: job.Name,
-		Image:         cmp.Or(job.Image, s.pvcBackupImage),
-		TTLSeconds:    settings.JobTTLSeconds,
-		Env:           env,
+		Namespace:       job.Namespace,
+		Name:            runName,
+		BackupJobName:   job.Name,
+		Image:           cmp.Or(job.Image, s.pvcBackupImage),
+		TTLSeconds:      settings.JobTTLSeconds,
+		DeadlineSeconds: workerDeadlineSeconds(job, settings),
+		Env:             env,
 		Volumes: []corev1.Volume{{
 			Name: "data",
 			VolumeSource: corev1.VolumeSource{

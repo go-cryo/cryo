@@ -134,7 +134,9 @@ Backup jobs are stored as **Kubernetes ConfigMaps** with label `go-cryo.github.c
 
 **Backup types**: `psql`, `s3`, `pvc`
 
-**Common fields**: `type`, `schedule` (cron expression), `repositoryRef` (namespace/name), `suspend` (bool, optional), `image` (override default), `retention` (`keepLast`, `keepDaily`, `keepWeekly`, `keepMonthly`)
+**Common fields**: `type`, `schedule` (cron expression), `repositoryRef` (namespace/name), `suspend` (bool, optional), `image` (override default), `retention` (`keepLast`, `keepDaily`, `keepWeekly`, `keepMonthly`), `deadlineSeconds` (optional, > 0: the worker Job's deadline, retries included; overrides the settings' `jobDeadlineSeconds`). A run past its deadline fails with `ran longer than its deadline of <duration>` and sends the failure mail.
+
+**Settings** (ConfigMap `cryo-settings`, edited through `PUT /settings`): `defaultStorageClassName`, `defaultRetention`, `jobTTLSeconds` (how long finished Jobs, and with them the run history, stay; default 604800), `jobDeadlineSeconds` (> 0, default 86400: the worker deadline of every job without its own `deadlineSeconds`).
 
 **Type-specific blocks**:
 - `psql`: `hostname`, `port`, `username`, `database`, `passwordSecretRef`

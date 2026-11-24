@@ -17,9 +17,11 @@ type backupJobConfig struct {
 	RepositoryRef string                 `yaml:"repositoryRef"`
 	Image         string                 `yaml:"image,omitempty"`
 	Retention     *model.RetentionPolicy `yaml:"retention,omitempty"`
-	Postgres      *model.PostgresConfig  `yaml:"psql,omitempty"`
-	S3            *model.S3Config        `yaml:"s3,omitempty"`
-	PVC           *model.PVCConfig       `yaml:"pvc,omitempty"`
+	// DeadlineSeconds overrides the settings' jobDeadlineSeconds for this job.
+	DeadlineSeconds *int64                `yaml:"deadlineSeconds,omitempty"`
+	Postgres        *model.PostgresConfig `yaml:"psql,omitempty"`
+	S3              *model.S3Config       `yaml:"s3,omitempty"`
+	PVC             *model.PVCConfig      `yaml:"pvc,omitempty"`
 }
 
 // parseBackupJobConfig reads and validates the YAML of a backup job; a config that fails validation
@@ -80,6 +82,9 @@ func (c *backupJobConfig) apply(input *model.UpdateBackupJobInput) {
 	}
 	if input.Retention != nil {
 		c.Retention = input.Retention
+	}
+	if input.DeadlineSeconds != nil {
+		c.DeadlineSeconds = input.DeadlineSeconds
 	}
 	if input.PVC != nil {
 		c.PVC = input.PVC

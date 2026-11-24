@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/go-cryo/cryo/internal/model"
@@ -30,5 +31,20 @@ func TestSettingsService(t *testing.T) {
 	}
 	if current, err := settings.Get(ctx); err != nil || current.DefaultStorageClassName != "fast" {
 		t.Errorf("Get after Update = %+v, %v; want storage class fast", current, err)
+	}
+	if current.JobDeadlineSeconds != model.DefaultJobDeadlineSeconds {
+		t.Errorf("JobDeadlineSeconds = %d, want the default", current.JobDeadlineSeconds)
+	}
+
+	twoDays, zero := int64(172800), int64(0)
+	if updated, err := settings.Update(ctx, &model.UpdateSettingsInput{JobDeadlineSeconds: &twoDays}); err != nil || updated.JobDeadlineSeconds != twoDays {
+		t.Errorf("Update deadline = %+v, %v", updated, err)
+	}
+	var fieldError *model.FieldError
+	if _, err := settings.Update(ctx, &model.UpdateSettingsInput{JobDeadlineSeconds: &zero}); !errors.As(err, &fieldError) {
+		t.Errorf("Update with a zero deadline = %v, want a FieldError", err)
+	}
+	if current, _ := settings.Get(ctx); current.JobDeadlineSeconds != twoDays {
+		t.Errorf("a refused update changed the deadline to %d", current.JobDeadlineSeconds)
 	}
 }

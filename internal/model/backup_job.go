@@ -48,12 +48,14 @@ type BackupJob struct {
 	RepositoryRef string           `json:"repositoryRef"`
 	Image         string           `json:"image,omitempty"`
 	Retention     *RetentionPolicy `json:"retention,omitempty"`
-	Postgres      *PostgresConfig  `json:"psql,omitempty"`
-	S3            *S3Config        `json:"s3,omitempty"`
-	PVC           *PVCConfig       `json:"pvc,omitempty"`
-	CreatedAt     time.Time        `json:"createdAt"`
-	LastRun       *BackupRun       `json:"lastRun,omitempty"`
-	NextRun       *time.Time       `json:"nextRun,omitempty"`
+	// DeadlineSeconds overrides Settings.JobDeadlineSeconds for this job's worker; nil uses it.
+	DeadlineSeconds *int64          `json:"deadlineSeconds,omitempty"`
+	Postgres        *PostgresConfig `json:"psql,omitempty"`
+	S3              *S3Config       `json:"s3,omitempty"`
+	PVC             *PVCConfig      `json:"pvc,omitempty"`
+	CreatedAt       time.Time       `json:"createdAt"`
+	LastRun         *BackupRun      `json:"lastRun,omitempty"`
+	NextRun         *time.Time      `json:"nextRun,omitempty"`
 }
 
 // RetentionPolicy is restic's forget policy; zero keeps that interval unbounded.
@@ -113,35 +115,40 @@ type S3CredentialRef struct {
 
 // CreateBackupJobInput describes a new backup job; the config block matches Type.
 type CreateBackupJobInput struct {
-	Name          string           `json:"name"`
-	Namespace     string           `json:"namespace"`
-	Type          BackupJobType    `json:"type"`
-	Schedule      string           `json:"schedule"`
-	Suspend       bool             `json:"suspend"`
-	RepositoryRef string           `json:"repositoryRef"`
-	Image         string           `json:"image,omitempty"`
-	Retention     *RetentionPolicy `json:"retention,omitempty"`
-	Postgres      *PostgresConfig  `json:"psql,omitempty"`
-	S3            *S3Config        `json:"s3,omitempty"`
-	PVC           *PVCConfig       `json:"pvc,omitempty"`
+	Name            string           `json:"name"`
+	Namespace       string           `json:"namespace"`
+	Type            BackupJobType    `json:"type"`
+	Schedule        string           `json:"schedule"`
+	Suspend         bool             `json:"suspend"`
+	RepositoryRef   string           `json:"repositoryRef"`
+	Image           string           `json:"image,omitempty"`
+	Retention       *RetentionPolicy `json:"retention,omitempty"`
+	DeadlineSeconds *int64           `json:"deadlineSeconds,omitempty"`
+	Postgres        *PostgresConfig  `json:"psql,omitempty"`
+	S3              *S3Config        `json:"s3,omitempty"`
+	PVC             *PVCConfig       `json:"pvc,omitempty"`
 }
 
 // UpdateBackupJobInput changes a backup job; empty and nil values keep the current ones.
 type UpdateBackupJobInput struct {
-	Schedule      string           `json:"schedule,omitempty"`
-	Suspend       *bool            `json:"suspend,omitempty"`
-	RepositoryRef string           `json:"repositoryRef,omitempty"`
-	Image         string           `json:"image,omitempty"`
-	Retention     *RetentionPolicy `json:"retention,omitempty"`
-	Postgres      *PostgresConfig  `json:"psql,omitempty"`
-	S3            *S3Config        `json:"s3,omitempty"`
-	PVC           *PVCConfig       `json:"pvc,omitempty"`
+	Schedule        string           `json:"schedule,omitempty"`
+	Suspend         *bool            `json:"suspend,omitempty"`
+	RepositoryRef   string           `json:"repositoryRef,omitempty"`
+	Image           string           `json:"image,omitempty"`
+	Retention       *RetentionPolicy `json:"retention,omitempty"`
+	DeadlineSeconds *int64           `json:"deadlineSeconds,omitempty"`
+	Postgres        *PostgresConfig  `json:"psql,omitempty"`
+	S3              *S3Config        `json:"s3,omitempty"`
+	PVC             *PVCConfig       `json:"pvc,omitempty"`
 }
 
-// Validate checks the rules of the job's fields that the YAML structure cannot express: the staging
-// settings of the psql and s3 blocks. Every problem is a *FieldError.
+// Validate checks the rules of the job's fields that the YAML structure cannot express: the deadline
+// and the staging settings of the psql and s3 blocks. Every problem is a *FieldError.
 func (j *BackupJob) Validate() error {
 	var problems []error
+	if j.DeadlineSeconds != nil && *j.DeadlineSeconds <= 0 {
+		problems = append(problems, &FieldError{Field: "deadlineSeconds", Reason: fmt.Sprintf("must be more than 0 seconds, got %d", *j.DeadlineSeconds)})
+	}
 	if j.Postgres != nil {
 		problems = append(problems, validateStaging("psql", j.Postgres.StagingVolume, j.Postgres.StagingSize, j.Postgres.StagingStorageClassName)...)
 	}

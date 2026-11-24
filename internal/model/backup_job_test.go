@@ -38,6 +38,34 @@ func TestBackupJobValidate(t *testing.T) {
 	}
 }
 
+func TestBackupJobValidateDeadline(t *testing.T) {
+	for _, seconds := range []int64{0, -1} {
+		var fieldError *FieldError
+		err := (&BackupJob{DeadlineSeconds: &seconds}).Validate()
+		if !errors.As(err, &fieldError) || fieldError.Field != "deadlineSeconds" {
+			t.Errorf("deadlineSeconds %d: Validate = %v, want a FieldError for deadlineSeconds", seconds, err)
+		}
+	}
+	hours := int64(7200)
+	if err := (&BackupJob{DeadlineSeconds: &hours}).Validate(); err != nil {
+		t.Errorf("deadlineSeconds 7200: Validate = %v", err)
+	}
+}
+
+func TestUpdateSettingsInputValidate(t *testing.T) {
+	zero, day := int64(0), int64(86400)
+	var fieldError *FieldError
+	if err := (&UpdateSettingsInput{JobDeadlineSeconds: &zero}).Validate(); !errors.As(err, &fieldError) || fieldError.Field != "jobDeadlineSeconds" {
+		t.Errorf("jobDeadlineSeconds 0: Validate = %v, want a FieldError", err)
+	}
+	if err := (&UpdateSettingsInput{JobDeadlineSeconds: &day}).Validate(); err != nil {
+		t.Errorf("jobDeadlineSeconds 86400: Validate = %v", err)
+	}
+	if err := (&UpdateSettingsInput{}).Validate(); err != nil {
+		t.Errorf("empty input: Validate = %v", err)
+	}
+}
+
 func TestValidateNamesTheAllowedVolumes(t *testing.T) {
 	err := (&BackupJob{S3: &S3Config{StagingVolume: "hostPath"}}).Validate()
 	if err == nil || !strings.Contains(err.Error(), "pvc, emptyDir") {

@@ -23,10 +23,6 @@ import (
 // whole night. The retry reuses the run's staging or temp PVC.
 const workerBackoffLimit int32 = 1
 
-// workerDeadline bounds a worker Job, retries included, like the CronJob cryo replaced: a stuck worker
-// fails its run and alerts instead of holding the backup job forever.
-const workerDeadline = 24 * time.Hour
-
 // Log tail of the failed worker pod that goes into the run error and the alert
 // mail. TailLines bounds the read, containerd splits log lines at 16 KiB.
 const (
@@ -52,6 +48,8 @@ type WorkerJob struct {
 	Volumes       []corev1.Volume
 	VolumeMounts  []corev1.VolumeMount
 	Resources     corev1.ResourceRequirements // of the worker container, such as an ephemeral-storage request
+	// DeadlineSeconds bounds the Job, retries included; past it the Job fails and so does the run.
+	DeadlineSeconds int64
 	// SizeLimitedVolume, if set, is an emptyDir with a sizeLimit. An eviction for exceeding it ends the
 	// run at once with ErrStagingLimitExceeded and fails the Job: a retry would stage the same data and
 	// hit the same limit. Any other eviction keeps the retry.
@@ -78,9 +76,8 @@ func (c *Client) RunWorkerJob(ctx context.Context, worker *WorkerJob) error {
 
 func newWorkerJob(worker *WorkerJob) *batchv1.Job {
 	backoffLimit := workerBackoffLimit
-	deadline := int64(workerDeadline.Seconds())
 	ttl := worker.TTLSeconds
-	return &batchv1.Job{
+	job := &batchv1.Job{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      worker.Name,
 			Namespace: worker.Namespace,
@@ -91,7 +88,6 @@ func newWorkerJob(worker *WorkerJob) *batchv1.Job {
 		},
 		Spec: batchv1.JobSpec{
 			BackoffLimit:            &backoffLimit,
-			ActiveDeadlineSeconds:   &deadline,
 			TTLSecondsAfterFinished: &ttl,
 			Template: corev1.PodTemplateSpec{
 				Spec: corev1.PodSpec{
@@ -109,6 +105,11 @@ func newWorkerJob(worker *WorkerJob) *batchv1.Job {
 			},
 		},
 	}
+	if worker.DeadlineSeconds > 0 {
+		deadline := worker.DeadlineSeconds
+		job.Spec.ActiveDeadlineSeconds = &deadline
+	}
+	return job
 }
 
 // waitForJob polls the Job instead of watching it: the apiserver closes every
@@ -167,8 +168,9 @@ func jobFinished(job *batchv1.Job) (bool, error) {
 		case batchv1.JobComplete:
 			return true, nil
 		case batchv1.JobFailed:
-			if condition.Reason == batchv1.JobReasonDeadlineExceeded {
-				return true, fmt.Errorf("job %s/%s ran longer than its deadline of %s and was stopped", job.Namespace, job.Name, workerDeadline)
+			if condition.Reason == batchv1.JobReasonDeadlineExceeded && job.Spec.ActiveDeadlineSeconds != nil {
+				deadline := time.Duration(*job.Spec.ActiveDeadlineSeconds) * time.Second
+				return true, fmt.Errorf("job %s/%s ran longer than its deadline of %s and was stopped", job.Namespace, job.Name, deadline)
 			}
 			return true, fmt.Errorf("job %s/%s failed: %s", job.Namespace, job.Name, condition.Message)
 		}

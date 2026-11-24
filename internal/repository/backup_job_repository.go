@@ -80,13 +80,14 @@ func (r *BackupJobRepository) Get(ctx context.Context, namespace, name string) (
 func (r *BackupJobRepository) Create(ctx context.Context, input *model.CreateBackupJobInput) (*model.BackupJob, error) {
 	namespace := targetNamespace(input.Namespace, r.namespace)
 	config := &backupJobConfig{
-		Type:          input.Type,
-		Schedule:      input.Schedule,
-		Suspend:       input.Suspend,
-		RepositoryRef: input.RepositoryRef,
-		Image:         input.Image,
-		Retention:     input.Retention,
-		PVC:           input.PVC,
+		Type:            input.Type,
+		Schedule:        input.Schedule,
+		Suspend:         input.Suspend,
+		RepositoryRef:   input.RepositoryRef,
+		Image:           input.Image,
+		Retention:       input.Retention,
+		DeadlineSeconds: input.DeadlineSeconds,
+		PVC:             input.PVC,
 	}
 	if err := r.storeCredentials(ctx, types.NamespacedName{Namespace: namespace, Name: input.Name}, config, input.Postgres, input.S3); err != nil {
 		return nil, err
@@ -258,18 +259,19 @@ func toBackupJob(configMap *corev1.ConfigMap) (*model.BackupJob, error) {
 		return nil, fmt.Errorf("parsing config from config map %s/%s: %w", configMap.Namespace, configMap.Name, err)
 	}
 	job := &model.BackupJob{
-		Name:          configMap.Name,
-		Namespace:     configMap.Namespace,
-		Type:          config.Type,
-		Schedule:      config.Schedule,
-		Suspend:       config.Suspend,
-		RepositoryRef: config.RepositoryRef,
-		Image:         config.Image,
-		Retention:     config.Retention,
-		Postgres:      config.Postgres,
-		S3:            config.S3,
-		PVC:           config.PVC,
-		CreatedAt:     configMap.CreationTimestamp.Time,
+		Name:            configMap.Name,
+		Namespace:       configMap.Namespace,
+		Type:            config.Type,
+		Schedule:        config.Schedule,
+		Suspend:         config.Suspend,
+		RepositoryRef:   config.RepositoryRef,
+		Image:           config.Image,
+		Retention:       config.Retention,
+		DeadlineSeconds: config.DeadlineSeconds,
+		Postgres:        config.Postgres,
+		S3:              config.S3,
+		PVC:             config.PVC,
+		CreatedAt:       configMap.CreationTimestamp.Time,
 	}
 	if err := job.Validate(); err != nil {
 		return nil, fmt.Errorf("config from config map %s/%s: %w", configMap.Namespace, configMap.Name, err)

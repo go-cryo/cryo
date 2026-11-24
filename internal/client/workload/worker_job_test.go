@@ -59,8 +59,10 @@ func TestWaitForJob(t *testing.T) {
 	t.Run("past its deadline", func(t *testing.T) {
 		job := jobWithCondition(batchv1.JobFailed, "Job was active longer than specified deadline")
 		job.Status.Conditions[0].Reason = batchv1.JobReasonDeadlineExceeded
+		deadline := int64(172800)
+		job.Spec.ActiveDeadlineSeconds = &deadline
 		err := newTestClient(t, fake.NewClientset(job)).waitForJob(context.Background(), "ops", "run", "")
-		if err == nil || !strings.Contains(err.Error(), "ran longer than its deadline of 24h0m0s") {
+		if err == nil || !strings.Contains(err.Error(), "ran longer than its deadline of 48h0m0s") {
 			t.Fatalf("want the deadline named, got %v", err)
 		}
 	})
@@ -117,7 +119,9 @@ func TestRunWorkerJobFailure(t *testing.T) {
 		clientSet := fake.NewClientset(failedPod("run-first", now.Add(-time.Minute)), failedPod("run-retry", now))
 		failOnCreate(clientSet)
 
-		err := newTestClient(t, clientSet).RunWorkerJob(context.Background(), &WorkerJob{Namespace: "ops", Name: "run", BackupJobName: "nightly", Image: "img", TTLSeconds: 60})
+		err := newTestClient(t, clientSet).RunWorkerJob(context.Background(), &WorkerJob{
+			Namespace: "ops", Name: "run", BackupJobName: "nightly", Image: "img", TTLSeconds: 60, DeadlineSeconds: 86400,
+		})
 		if err == nil || !strings.Contains(err.Error(), "BackoffLimitExceeded") ||
 			!strings.Contains(err.Error(), "pod run-retry") || !strings.Contains(err.Error(), "fake logs") {
 			t.Fatalf("want job failure with the retry pod's logs, got %v", err)

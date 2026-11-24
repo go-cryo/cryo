@@ -171,6 +171,40 @@ func TestStagingAccessMode(t *testing.T) {
 	}
 }
 
+func TestWorkerDeadlineSeconds(t *testing.T) {
+	own, zero := int64(172800), int64(0)
+	tests := []struct {
+		name     string
+		job      *int64
+		settings int64
+		want     int64
+	}{
+		{"the job's own deadline wins", &own, 3600, 172800},
+		{"the settings apply without one", nil, 3600, 3600},
+		{"the default applies without either", nil, 0, model.DefaultJobDeadlineSeconds},
+		{"a zero job deadline counts as none", &zero, 3600, 3600},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			job := &model.BackupJob{DeadlineSeconds: test.job}
+			if got := workerDeadlineSeconds(job, &model.Settings{JobDeadlineSeconds: test.settings}); got != test.want {
+				t.Errorf("workerDeadlineSeconds = %d, want %d", got, test.want)
+			}
+		})
+	}
+}
+
+func TestWorkerJobsCarryTheDeadline(t *testing.T) {
+	own := int64(172800)
+	job := &model.BackupJob{Name: "data", Namespace: "ops", DeadlineSeconds: &own, PVC: &model.PVCConfig{ClaimName: "data"}}
+	settings := &model.Settings{JobDeadlineSeconds: 3600}
+	staged := stagedWorkerJob(job, "run", &stagedRun{volume: model.StagingVolumePVC, size: resource.MustParse("1Gi")}, "run-staging", settings)
+	pvc := (&BackupRunService{}).pvcWorkerJob(job, "run", testResticRepository, "run-tmp", settings)
+	if staged.DeadlineSeconds != 172800 || pvc.DeadlineSeconds != 172800 {
+		t.Errorf("deadlines %d and %d, want the job's 172800", staged.DeadlineSeconds, pvc.DeadlineSeconds)
+	}
+}
+
 func TestRunName(t *testing.T) {
 	job := &model.BackupJob{Name: "db", Type: model.BackupJobTypePostgres}
 	if got := RunName(job, time.Date(2026, 11, 24, 3, 40, 5, 0, time.UTC)); got != "cryo-psql-db-20261124-034005" {

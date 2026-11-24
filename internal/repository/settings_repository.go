@@ -69,6 +69,9 @@ func (r *SettingsRepository) Update(ctx context.Context, input *model.UpdateSett
 	if input.JobTTLSeconds != nil {
 		settings.JobTTLSeconds = *input.JobTTLSeconds
 	}
+	if input.JobDeadlineSeconds != nil {
+		settings.JobDeadlineSeconds = *input.JobDeadlineSeconds
+	}
 	data, err := yaml.Marshal(settings)
 	if err != nil {
 		return nil, fmt.Errorf("marshalling settings: %w", err)
@@ -116,8 +119,8 @@ func (r *SettingsRepository) createDefault(ctx context.Context) (*corev1.ConfigM
 	return created, nil
 }
 
-// parseSettings reads the settings YAML; a missing key means the defaults, a zero job TTL the default
-// TTL.
+// parseSettings reads the settings YAML; a missing key means the defaults, a zero job TTL or deadline
+// the default one.
 func parseSettings(configMap *corev1.ConfigMap) (*model.Settings, error) {
 	raw, found := configMap.Data[settingsDataKey]
 	if !found {
@@ -129,6 +132,9 @@ func parseSettings(configMap *corev1.ConfigMap) (*model.Settings, error) {
 	}
 	if settings.JobTTLSeconds == 0 {
 		settings.JobTTLSeconds = model.DefaultJobTTLSeconds
+	}
+	if settings.JobDeadlineSeconds == 0 {
+		settings.JobDeadlineSeconds = model.DefaultJobDeadlineSeconds
 	}
 	return &settings, nil
 }

@@ -206,6 +206,19 @@ func (s *BackupRunService) currentSettings(ctx context.Context) *model.Settings 
 	return settings
 }
 
+// workerDeadlineSeconds is the job's deadlineSeconds, else the settings' jobDeadlineSeconds, else the
+// default.
+func workerDeadlineSeconds(job *model.BackupJob, settings *model.Settings) int64 {
+	switch {
+	case job.DeadlineSeconds != nil && *job.DeadlineSeconds > 0:
+		return *job.DeadlineSeconds
+	case settings.JobDeadlineSeconds > 0:
+		return settings.JobDeadlineSeconds
+	default:
+		return model.DefaultJobDeadlineSeconds
+	}
+}
+
 // stagedRun is a worker that writes its dump to a staging volume before restic reads it.
 type stagedRun struct {
 	image            string
@@ -308,15 +321,16 @@ func stagedWorkerJob(job *model.BackupJob, runName string, staged *stagedRun, cl
 		sizeLimitedVolume = stagingVolumeName
 	}
 	return &workload.WorkerJob{
-		Namespace:     job.Namespace,
-		Name:          runName,
-		BackupJobName: job.Name,
-		Image:         staged.image,
-		TTLSeconds:    settings.JobTTLSeconds,
-		Env:           append(staged.env, corev1.EnvVar{Name: "TEMP_DIR", Value: staged.tempDirectory}),
-		Volumes:       []corev1.Volume{{Name: stagingVolumeName, VolumeSource: source}},
-		VolumeMounts:  []corev1.VolumeMount{{Name: stagingVolumeName, MountPath: "/staging"}},
-		Resources:     resources,
+		Namespace:       job.Namespace,
+		Name:            runName,
+		BackupJobName:   job.Name,
+		Image:           staged.image,
+		TTLSeconds:      settings.JobTTLSeconds,
+		DeadlineSeconds: workerDeadlineSeconds(job, settings),
+		Env:             append(staged.env, corev1.EnvVar{Name: "TEMP_DIR", Value: staged.tempDirectory}),
+		Volumes:         []corev1.Volume{{Name: stagingVolumeName, VolumeSource: source}},
+		VolumeMounts:    []corev1.VolumeMount{{Name: stagingVolumeName, MountPath: "/staging"}},
+		Resources:       resources,
 		// An overflowing emptyDir fails the run at once: its retry would stage the same data.
 		SizeLimitedVolume: sizeLimitedVolume,
 	}
