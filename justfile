@@ -19,9 +19,9 @@ tag +TAG_NAME:
     git tag {{ TAG_NAME }}
     git push origin {{ TAG_NAME }}
 
-# Run the code generators
+# Write the generated API clients (ui/src/api) and openapi.yaml from the livewire registry
 generate:
-    go generate ./...
+    go run ./cmd/generate
 
 # Fail when a generated file is not what generate writes, changed or new (TCH-003)
 generate-check: generate

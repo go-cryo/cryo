@@ -1,0 +1,423 @@
+package controller
+
+import (
+	"context"
+	"net/http"
+	"time"
+
+	"github.com/govengers/auth/authorization"
+	"github.com/govengers/livewire"
+
+	"github.com/go-cryo/cryo/internal/model"
+)
+
+// BackupJobService is what the backup job declarations call.
+type BackupJobService interface {
+	List(ctx context.Context) ([]*model.BackupJob, error)
+	Get(ctx context.Context, namespace, name string) (*model.BackupJob, error)
+	Create(ctx context.Context, input *model.CreateBackupJobInput) (*model.BackupJob, error)
+	Update(ctx context.Context, namespace, name string, input *model.UpdateBackupJobInput) (*model.BackupJob, error)
+	Delete(ctx context.Context, namespace, name string) error
+	Trigger(ctx context.Context, namespace, name string) (*model.BackupRun, error)
+	Runs(ctx context.Context, namespace, name string) ([]*model.BackupRun, error)
+}
+
+// BackupJobItem is a backup job as the API answers it, with its run in progress (LastRun) and its next
+// scheduled run; the config block matches Type. Passwords and keys never leave the server.
+type BackupJobItem struct {
+	ID            string              `json:"id"` // namespace/name
+	Name          string              `json:"name"`
+	Namespace     string              `json:"namespace"`
+	Type          model.BackupJobType `json:"type"`
+	Schedule      string              `json:"schedule"`
+	Suspend       bool                `json:"suspend"`
+	RepositoryRef string              `json:"repositoryRef"`
+	Image         string              `json:"image,omitempty"`
+	Retention     *Retention          `json:"retention,omitempty"`
+	// DeadlineSeconds overrides the settings' jobDeadlineSeconds for this job's worker; absent uses it.
+	DeadlineSeconds *int64              `json:"deadlineSeconds,omitempty"`
+	Postgres        *PostgresConfigItem `json:"psql,omitempty"`
+	S3              *S3ConfigItem       `json:"s3,omitempty"`
+	PVC             *PVCConfig          `json:"pvc,omitempty"`
+	CreatedAt       time.Time           `json:"createdAt"`
+	LastRun         *BackupRunItem      `json:"lastRun,omitempty"`
+	NextRun         *time.Time          `json:"nextRun,omitempty"`
+}
+
+// Retention is restic's forget policy; zero or absent keeps that interval unbounded.
+type Retention struct {
+	KeepLast    int `json:"keepLast,omitempty" validate:"gte=0"`
+	KeepDaily   int `json:"keepDaily,omitempty" validate:"gte=0"`
+	KeepWeekly  int `json:"keepWeekly,omitempty" validate:"gte=0"`
+	KeepMonthly int `json:"keepMonthly,omitempty" validate:"gte=0"`
+}
+
+// PostgresConfigItem is the database a psql job dumps.
+type PostgresConfigItem struct {
+	Hostname                string              `json:"hostname"`
+	Port                    int                 `json:"port,omitempty"`
+	Username                string              `json:"username"`
+	Database                string              `json:"database"`
+	CredentialSecretRef     string              `json:"credentialSecretRef,omitempty"`
+	StagingVolume           model.StagingVolume `json:"stagingVolume,omitempty"`
+	StagingSize             string              `json:"stagingSize,omitempty"`
+	StagingStorageClassName string              `json:"stagingStorageClassName,omitempty"`
+}
+
+// PostgresConfigPayload is the psql block of a create or update. Password goes into the job's
+// credential Secret; stagingVolume pvc (default) or emptyDir, stagingSize the PVC size or the emptyDir
+// sizeLimit (default 1Gi), stagingStorageClassName only with pvc.
+type PostgresConfigPayload struct {
+	Hostname                string              `json:"hostname,omitempty"`
+	Port                    int                 `json:"port,omitempty" validate:"gte=0,lte=65535"`
+	Username                string              `json:"username,omitempty"`
+	Database                string              `json:"database,omitempty"`
+	Password                string              `json:"password,omitempty"`
+	CredentialSecretRef     string              `json:"credentialSecretRef,omitempty"`
+	StagingVolume           model.StagingVolume `json:"stagingVolume,omitempty" validate:"omitempty,oneof=pvc emptyDir"`
+	StagingSize             string              `json:"stagingSize,omitempty"`
+	StagingStorageClassName string              `json:"stagingStorageClassName,omitempty"`
+}
+
+// S3ConfigItem is the bucket an s3 job copies.
+type S3ConfigItem struct {
+	Endpoint                string                  `json:"endpoint"`
+	Bucket                  string                  `json:"bucket"`
+	CredentialsSecretRef    *S3CredentialsSecretRef `json:"credentialsSecretRef,omitempty"`
+	StagingVolume           model.StagingVolume     `json:"stagingVolume,omitempty"`
+	StagingSize             string                  `json:"stagingSize,omitempty"`
+	StagingStorageClassName string                  `json:"stagingStorageClassName,omitempty"`
+}
+
+// S3ConfigPayload is the s3 block of a create or update: the bucket credentials as accessKey and
+// secretKey (written into the job's credential Secret) or a reference to an existing Secret; the
+// staging fields as in PostgresConfigPayload.
+type S3ConfigPayload struct {
+	Endpoint                string                  `json:"endpoint,omitempty"`
+	Bucket                  string                  `json:"bucket,omitempty"`
+	CredentialsSecretRef    *S3CredentialsSecretRef `json:"credentialsSecretRef,omitempty"`
+	AccessKey               string                  `json:"accessKey,omitempty"`
+	SecretKey               string                  `json:"secretKey,omitempty"`
+	StagingVolume           model.StagingVolume     `json:"stagingVolume,omitempty" validate:"omitempty,oneof=pvc emptyDir"`
+	StagingSize             string                  `json:"stagingSize,omitempty"`
+	StagingStorageClassName string                  `json:"stagingStorageClassName,omitempty"`
+}
+
+// S3CredentialsSecretRef names the Secret and its keys that hold the bucket credentials.
+type S3CredentialsSecretRef struct {
+	Name         string `json:"name" validate:"required"`
+	AccessKeyKey string `json:"accessKeyKey" validate:"required"`
+	SecretKeyKey string `json:"secretKeyKey" validate:"required"`
+}
+
+// PVCConfig is the claim a pvc job snapshots and backs up, in reads and writes alike.
+// StagingAccessMode is the access mode of the claim restored from the snapshot (default
+// ReadWriteOnce); ReadOnlyMany lets a CSI driver that supports it mount the snapshot without a clone.
+type PVCConfig struct {
+	ClaimName               string `json:"claimName"`
+	VolumeSnapshotClassName string `json:"volumeSnapshotClassName,omitempty"`
+	SnapshotRetention       int    `json:"snapshotRetention,omitempty" validate:"gte=0"`
+	StagingStorageClassName string `json:"stagingStorageClassName,omitempty"`
+	StagingAccessMode       string `json:"stagingAccessMode,omitempty"`
+}
+
+// CreateBackupJobPayload creates a backup job; the config block matches type. Without a namespace it
+// goes into the controller's namespace.
+type CreateBackupJobPayload struct {
+	Name            string                 `json:"name" validate:"required"`
+	Namespace       string                 `json:"namespace,omitempty"`
+	Type            model.BackupJobType    `json:"type" validate:"required,oneof=psql s3 pvc"`
+	Schedule        string                 `json:"schedule" validate:"required"`
+	Suspend         bool                   `json:"suspend,omitempty"`
+	RepositoryRef   string                 `json:"repositoryRef" validate:"required"`
+	Image           string                 `json:"image,omitempty"`
+	Retention       *Retention             `json:"retention,omitempty"`
+	DeadlineSeconds *int64                 `json:"deadlineSeconds,omitempty"`
+	Postgres        *PostgresConfigPayload `json:"psql,omitempty"`
+	S3              *S3ConfigPayload       `json:"s3,omitempty"`
+	PVC             *PVCConfig             `json:"pvc,omitempty"`
+}
+
+// UpdateBackupJobPayload changes a backup job; an absent or empty value keeps the current one, a given
+// config block replaces the stored one.
+type UpdateBackupJobPayload struct {
+	Schedule        string                 `json:"schedule,omitempty"`
+	Suspend         *bool                  `json:"suspend,omitempty"`
+	RepositoryRef   string                 `json:"repositoryRef,omitempty"`
+	Image           string                 `json:"image,omitempty"`
+	Retention       *Retention             `json:"retention,omitempty"`
+	DeadlineSeconds *int64                 `json:"deadlineSeconds,omitempty"`
+	Postgres        *PostgresConfigPayload `json:"psql,omitempty"`
+	S3              *S3ConfigPayload       `json:"s3,omitempty"`
+	PVC             *PVCConfig             `json:"pvc,omitempty"`
+}
+
+// BackupRunItem is one run of a backup job, backed by its worker Job; Name is the worker Job's name
+// and Message the error of a failed run.
+type BackupRunItem struct {
+	ID        string                `json:"id"` // namespace/name of the worker Job
+	JobName   string                `json:"jobName"`
+	Namespace string                `json:"namespace"`
+	Name      string                `json:"name"`
+	Status    model.BackupRunStatus `json:"status"`
+	StartTime *time.Time            `json:"startTime,omitempty"`
+	EndTime   *time.Time            `json:"endTime,omitempty"`
+	Message   string                `json:"message,omitempty"`
+}
+
+// backupJobController translates the backup job declarations into BackupJobService calls.
+type backupJobController struct {
+	backupJobs BackupJobService
+}
+
+func (c *backupJobController) declarations() []livewire.Declaration {
+	// A job item carries its run in progress, so a worker Job's change re-runs the job reads.
+	tables := []string{tableBackupJobs, tableBackupRuns}
+	return []livewire.Declaration{
+		livewire.NewList("backupJobs", "/backupjobs", &livewire.ListOptions[BackupJobItem, livewire.NoParameters]{
+			Description: "The backup jobs with their run in progress and next scheduled run.",
+			Tables:      tables, Read: authorization.IsUser(), Load: c.list,
+		}),
+		livewire.NewObject("backupJob", "/backupjobs/{namespace}/{name}", &livewire.ObjectOptions[BackupJobItem, ObjectParameters]{
+			Description: "One backup job with its run in progress and next scheduled run.",
+			Tables:      tables, Read: authorization.IsUser(), Load: c.get,
+		}),
+		livewire.NewList("backupRuns", "/backupjobs/{namespace}/{name}/runs", &livewire.ListOptions[BackupRunItem, ObjectParameters]{
+			Description: "The runs of a backup job whose worker Jobs still exist.",
+			Tables:      []string{tableBackupRuns}, Read: authorization.IsUser(), Load: c.runs,
+		}),
+		livewire.NewMutation("createBackupJob", http.MethodPost, "/backupjobs", &livewire.MutationOptions[livewire.NoParameters, CreateBackupJobPayload, BackupJobItem]{
+			Description: "Creates a backup job and schedules it.",
+			Check:       authorization.IsUser(), Status: http.StatusCreated, Effect: livewire.Upserts("backupJobs"),
+			Handle: c.create,
+		}),
+		livewire.NewMutation("updateBackupJob", http.MethodPut, "/backupjobs/{namespace}/{name}", &livewire.MutationOptions[ObjectParameters, UpdateBackupJobPayload, BackupJobItem]{
+			Description: "Changes the values of a backup job that the body carries and reschedules it.",
+			Check:       authorization.IsUser(), Effect: livewire.Upserts("backupJobs"),
+			Handle: c.update,
+		}),
+		livewire.NewMutation("deleteBackupJob", http.MethodDelete, "/backupjobs/{namespace}/{name}", &livewire.MutationOptions[ObjectParameters, livewire.NoBody, livewire.NoContent]{
+			Description: "Deletes a backup job and its schedule; its finished runs stay until their TTL.",
+			Check:       authorization.IsUser(),
+			Handle:      c.delete,
+		}),
+		livewire.NewMutation("triggerBackupJob", http.MethodPost, "/backupjobs/{namespace}/{name}/trigger", &livewire.MutationOptions[ObjectParameters, livewire.NoBody, BackupRunItem]{
+			Description: "Starts a run of the backup job now and answers it as it starts, under the name its worker Job carries.",
+			Check:       authorization.IsUser(), Status: http.StatusAccepted,
+			Handle: c.trigger,
+		}),
+	}
+}
+
+func (c *backupJobController) list(ctx context.Context, _ *livewire.NoParameters) ([]BackupJobItem, error) {
+	jobs, err := c.backupJobs.List(ctx)
+	if err != nil {
+		return nil, responseError(err)
+	}
+	return mapItems(jobs, toBackupJobItem), nil
+}
+
+func (c *backupJobController) get(ctx context.Context, parameters *ObjectParameters) (*BackupJobItem, error) {
+	job, err := c.backupJobs.Get(ctx, parameters.Namespace, parameters.Name)
+	if err != nil {
+		return nil, responseError(err)
+	}
+	return new(toBackupJobItem(job)), nil
+}
+
+func (c *backupJobController) runs(ctx context.Context, parameters *ObjectParameters) ([]BackupRunItem, error) {
+	runs, err := c.backupJobs.Runs(ctx, parameters.Namespace, parameters.Name)
+	if err != nil {
+		return nil, responseError(err)
+	}
+	return mapItems(runs, toBackupRunItem), nil
+}
+
+func (c *backupJobController) create(ctx context.Context, _ *livewire.NoParameters, body *CreateBackupJobPayload) (*BackupJobItem, error) {
+	job, err := c.backupJobs.Create(ctx, &model.CreateBackupJobInput{
+		Name:            body.Name,
+		Namespace:       body.Namespace,
+		Type:            body.Type,
+		Schedule:        body.Schedule,
+		Suspend:         body.Suspend,
+		RepositoryRef:   body.RepositoryRef,
+		Image:           body.Image,
+		Retention:       toRetentionPolicy(body.Retention),
+		DeadlineSeconds: body.DeadlineSeconds,
+		Postgres:        toPostgresConfig(body.Postgres),
+		S3:              toS3Config(body.S3),
+		PVC:             toPVCConfig(body.PVC),
+	})
+	if err != nil {
+		return nil, responseError(err)
+	}
+	return new(toBackupJobItem(job)), nil
+}
+
+func (c *backupJobController) update(ctx context.Context, parameters *ObjectParameters, body *UpdateBackupJobPayload) (*BackupJobItem, error) {
+	job, err := c.backupJobs.Update(ctx, parameters.Namespace, parameters.Name, &model.UpdateBackupJobInput{
+		Schedule:        body.Schedule,
+		Suspend:         body.Suspend,
+		RepositoryRef:   body.RepositoryRef,
+		Image:           body.Image,
+		Retention:       toRetentionPolicy(body.Retention),
+		DeadlineSeconds: body.DeadlineSeconds,
+		Postgres:        toPostgresConfig(body.Postgres),
+		S3:              toS3Config(body.S3),
+		PVC:             toPVCConfig(body.PVC),
+	})
+	if err != nil {
+		return nil, responseError(err)
+	}
+	return new(toBackupJobItem(job)), nil
+}
+
+func (c *backupJobController) delete(ctx context.Context, parameters *ObjectParameters, _ *livewire.NoBody) (*livewire.NoContent, error) {
+	if err := c.backupJobs.Delete(ctx, parameters.Namespace, parameters.Name); err != nil {
+		return nil, responseError(err)
+	}
+	return &livewire.NoContent{}, nil
+}
+
+func (c *backupJobController) trigger(ctx context.Context, parameters *ObjectParameters, _ *livewire.NoBody) (*BackupRunItem, error) {
+	run, err := c.backupJobs.Trigger(ctx, parameters.Namespace, parameters.Name)
+	if err != nil {
+		return nil, responseError(err)
+	}
+	return new(toBackupRunItem(run)), nil
+}
+
+func toBackupJobItem(job *model.BackupJob) BackupJobItem {
+	item := BackupJobItem{
+		ID:              objectID(job.Namespace, job.Name),
+		Name:            job.Name,
+		Namespace:       job.Namespace,
+		Type:            job.Type,
+		Schedule:        job.Schedule,
+		Suspend:         job.Suspend,
+		RepositoryRef:   job.RepositoryRef,
+		Image:           job.Image,
+		Retention:       toRetention(job.Retention),
+		DeadlineSeconds: job.DeadlineSeconds,
+		CreatedAt:       job.CreatedAt,
+		NextRun:         job.NextRun,
+	}
+	if job.Postgres != nil {
+		item.Postgres = &PostgresConfigItem{
+			Hostname:                job.Postgres.Hostname,
+			Port:                    job.Postgres.Port,
+			Username:                job.Postgres.Username,
+			Database:                job.Postgres.Database,
+			CredentialSecretRef:     job.Postgres.CredentialSecretRef,
+			StagingVolume:           job.Postgres.StagingVolume,
+			StagingSize:             job.Postgres.StagingSize,
+			StagingStorageClassName: job.Postgres.StagingStorageClassName,
+		}
+	}
+	if job.S3 != nil {
+		item.S3 = &S3ConfigItem{
+			Endpoint:                job.S3.Endpoint,
+			Bucket:                  job.S3.Bucket,
+			CredentialsSecretRef:    toS3CredentialsSecretRef(job.S3.CredentialsSecretRef),
+			StagingVolume:           job.S3.StagingVolume,
+			StagingSize:             job.S3.StagingSize,
+			StagingStorageClassName: job.S3.StagingStorageClassName,
+		}
+	}
+	if job.PVC != nil {
+		item.PVC = &PVCConfig{
+			ClaimName:               job.PVC.ClaimName,
+			VolumeSnapshotClassName: job.PVC.VolumeSnapshotClassName,
+			SnapshotRetention:       job.PVC.SnapshotRetention,
+			StagingStorageClassName: job.PVC.StagingStorageClassName,
+			StagingAccessMode:       job.PVC.StagingAccessMode,
+		}
+	}
+	if job.LastRun != nil {
+		item.LastRun = new(toBackupRunItem(job.LastRun))
+	}
+	return item
+}
+
+func toBackupRunItem(run *model.BackupRun) BackupRunItem {
+	return BackupRunItem{
+		ID:        objectID(run.Namespace, run.Name),
+		JobName:   run.JobName,
+		Namespace: run.Namespace,
+		Name:      run.Name,
+		Status:    run.Status,
+		StartTime: run.StartTime,
+		EndTime:   run.EndTime,
+		Message:   run.Message,
+	}
+}
+
+func toRetention(policy *model.RetentionPolicy) *Retention {
+	if policy == nil {
+		return nil
+	}
+	return &Retention{KeepLast: policy.KeepLast, KeepDaily: policy.KeepDaily, KeepWeekly: policy.KeepWeekly, KeepMonthly: policy.KeepMonthly}
+}
+
+func toRetentionPolicy(retention *Retention) *model.RetentionPolicy {
+	if retention == nil {
+		return nil
+	}
+	return &model.RetentionPolicy{KeepLast: retention.KeepLast, KeepDaily: retention.KeepDaily, KeepWeekly: retention.KeepWeekly, KeepMonthly: retention.KeepMonthly}
+}
+
+func toPostgresConfig(payload *PostgresConfigPayload) *model.PostgresConfig {
+	if payload == nil {
+		return nil
+	}
+	return &model.PostgresConfig{
+		Hostname:                payload.Hostname,
+		Port:                    payload.Port,
+		Username:                payload.Username,
+		Database:                payload.Database,
+		Password:                payload.Password,
+		CredentialSecretRef:     payload.CredentialSecretRef,
+		StagingVolume:           payload.StagingVolume,
+		StagingSize:             payload.StagingSize,
+		StagingStorageClassName: payload.StagingStorageClassName,
+	}
+}
+
+func toS3Config(payload *S3ConfigPayload) *model.S3Config {
+	if payload == nil {
+		return nil
+	}
+	config := &model.S3Config{
+		Endpoint:                payload.Endpoint,
+		Bucket:                  payload.Bucket,
+		AccessKey:               payload.AccessKey,
+		SecretKey:               payload.SecretKey,
+		StagingVolume:           payload.StagingVolume,
+		StagingSize:             payload.StagingSize,
+		StagingStorageClassName: payload.StagingStorageClassName,
+	}
+	if ref := payload.CredentialsSecretRef; ref != nil {
+		config.CredentialsSecretRef = &model.S3CredentialRef{Name: ref.Name, AccessKeyKey: ref.AccessKeyKey, SecretKeyKey: ref.SecretKeyKey}
+	}
+	return config
+}
+
+func toS3CredentialsSecretRef(ref *model.S3CredentialRef) *S3CredentialsSecretRef {
+	if ref == nil {
+		return nil
+	}
+	return &S3CredentialsSecretRef{Name: ref.Name, AccessKeyKey: ref.AccessKeyKey, SecretKeyKey: ref.SecretKeyKey}
+}
+
+func toPVCConfig(payload *PVCConfig) *model.PVCConfig {
+	if payload == nil {
+		return nil
+	}
+	return &model.PVCConfig{
+		ClaimName:               payload.ClaimName,
+		VolumeSnapshotClassName: payload.VolumeSnapshotClassName,
+		SnapshotRetention:       payload.SnapshotRetention,
+		StagingStorageClassName: payload.StagingStorageClassName,
+		StagingAccessMode:       payload.StagingAccessMode,
+	}
+}
