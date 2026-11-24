@@ -1,0 +1,326 @@
+package authentication
+
+import (
+	"context"
+	"crypto"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"math/big"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"slices"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/govengers/auth"
+	wideevent "github.com/govengers/wide-event-logger"
+)
+
+const (
+	testClientID     = "cryo"
+	testClientSecret = "client-secret"
+	testSubject      = "operator-subject"
+)
+
+// fakeIssuer is a minimal OIDC identity provider after the pattern of govengers/auth's internal fake (which
+// other modules cannot import): discovery, JWKS, an authorize endpoint that approves at once and a token
+// endpoint that answers an RS256 ID token carrying realmRoles. It checks nothing the tests do not need.
+type fakeIssuer struct {
+	*httptest.Server
+	key        *rsa.PrivateKey
+	realmRoles []string
+	available  atomic.Bool // discovery answers 503 while false
+	mutex      sync.Mutex
+	nonces     map[string]string // authorization code -> nonce
+}
+
+func startIssuer(t *testing.T, realmRoles ...string) *fakeIssuer {
+	t.Helper()
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatalf("signing key: %v", err)
+	}
+	issuer := &fakeIssuer{key: key, realmRoles: realmRoles, nonces: map[string]string{}}
+	issuer.available.Store(true)
+	serveMux := http.NewServeMux()
+	serveMux.HandleFunc("GET /.well-known/openid-configuration", issuer.discovery)
+	serveMux.HandleFunc("GET /jwks", issuer.jwks)
+	serveMux.HandleFunc("GET /authorize", issuer.authorize)
+	serveMux.HandleFunc("POST /token", issuer.token)
+	issuer.Server = httptest.NewServer(serveMux)
+	t.Cleanup(issuer.Close)
+	return issuer
+}
+
+func (f *fakeIssuer) discovery(writer http.ResponseWriter, _ *http.Request) {
+	if !f.available.Load() {
+		http.Error(writer, "down", http.StatusServiceUnavailable)
+		return
+	}
+	writeTestJSON(writer, map[string]any{
+		"issuer":                                f.URL,
+		"authorization_endpoint":                f.URL + "/authorize",
+		"token_endpoint":                        f.URL + "/token",
+		"jwks_uri":                              f.URL + "/jwks",
+		"response_types_supported":              []string{"code"},
+		"subject_types_supported":               []string{"public"},
+		"id_token_signing_alg_values_supported": []string{"RS256"},
+		"token_endpoint_auth_methods_supported": []string{"client_secret_basic"},
+	})
+}
+
+func (f *fakeIssuer) jwks(writer http.ResponseWriter, _ *http.Request) {
+	writeTestJSON(writer, map[string]any{"keys": []map[string]string{{
+		"kty": "RSA", "use": "sig", "alg": "RS256", "kid": "test",
+		"n": base64.RawURLEncoding.EncodeToString(f.key.N.Bytes()),
+		"e": base64.RawURLEncoding.EncodeToString(big.NewInt(int64(f.key.E)).Bytes()),
+	}}})
+}
+
+func (f *fakeIssuer) authorize(writer http.ResponseWriter, request *http.Request) {
+	query := request.URL.Query()
+	code := rand.Text()
+	f.mutex.Lock()
+	f.nonces[code] = query.Get("nonce")
+	f.mutex.Unlock()
+	target, err := url.Parse(query.Get("redirect_uri"))
+	if err != nil {
+		http.Error(writer, "bad redirect_uri", http.StatusBadRequest)
+		return
+	}
+	target.RawQuery = url.Values{"code": {code}, "state": {query.Get("state")}}.Encode()
+	http.Redirect(writer, request, target.String(), http.StatusFound) //nolint:gosec // G710: a test issuer redirecting to the client it serves
+}
+
+func (f *fakeIssuer) token(writer http.ResponseWriter, request *http.Request) {
+	if err := request.ParseForm(); err != nil {
+		http.Error(writer, "bad form", http.StatusBadRequest)
+		return
+	}
+	f.mutex.Lock()
+	nonce, found := f.nonces[request.PostForm.Get("code")]
+	delete(f.nonces, request.PostForm.Get("code"))
+	f.mutex.Unlock()
+	if !found {
+		writer.WriteHeader(http.StatusBadRequest)
+		writeTestJSON(writer, map[string]string{"error": "invalid_grant"})
+		return
+	}
+	now := time.Now()
+	identityToken, err := f.sign(map[string]any{
+		"iss": f.URL, "sub": testSubject, "aud": testClientID, "iat": now.Unix(), "exp": now.Add(time.Minute).Unix(),
+		"nonce": nonce, "preferred_username": "operator",
+		"realm_access": map[string]any{"roles": f.realmRoles},
+	})
+	if err != nil {
+		http.Error(writer, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeTestJSON(writer, map[string]any{"token_type": "Bearer", "expires_in": 60, "access_token": rand.Text(), "id_token": identityToken})
+}
+
+func (f *fakeIssuer) sign(claims map[string]any) (string, error) {
+	header, err := json.Marshal(map[string]string{"alg": "RS256", "typ": "JWT", "kid": "test"})
+	if err != nil {
+		return "", err
+	}
+	payload, err := json.Marshal(claims)
+	if err != nil {
+		return "", err
+	}
+	signingInput := base64.RawURLEncoding.EncodeToString(header) + "." + base64.RawURLEncoding.EncodeToString(payload)
+	digest := sha256.Sum256([]byte(signingInput))
+	signature, err := rsa.SignPKCS1v15(rand.Reader, f.key, crypto.SHA256, digest[:])
+	if err != nil {
+		return "", err
+	}
+	return signingInput + "." + base64.RawURLEncoding.EncodeToString(signature), nil
+}
+
+func writeTestJSON(writer http.ResponseWriter, body any) {
+	writer.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(writer).Encode(body)
+}
+
+// recordedEvents collects the emitted wide events.
+type recordedEvents struct {
+	mutex  sync.Mutex
+	events []map[string]any
+}
+
+func (r *recordedEvents) emitter() wideevent.Emitter {
+	return wideevent.EmitterFunc(func(event *wideevent.Event) {
+		r.mutex.Lock()
+		defer r.mutex.Unlock()
+		r.events = append(r.events, event.FieldsMap())
+	})
+}
+
+func (r *recordedEvents) outcomes(name string) []any {
+	r.mutex.Lock()
+	defer r.mutex.Unlock()
+	var outcomes []any
+	for _, event := range r.events {
+		if event[wideevent.KeyName] == name {
+			outcomes = append(outcomes, event[wideevent.KeyOutcome])
+		}
+	}
+	return outcomes
+}
+
+// startOIDCServer serves an OIDC-only authentication against issuer, with discovery retried every
+// millisecond; it does not run discovery yet.
+func startOIDCServer(t *testing.T, issuer *fakeIssuer, role string, events *recordedEvents) (*testServer, *Authentication) {
+	t.Helper()
+	var authentication *Authentication
+	server := startServer(t, func(baseURL string) *Authentication {
+		var err error
+		authentication, err = New(&Options{
+			OIDC: &OIDCOptions{
+				Issuer: issuer.URL, ClientID: testClientID, ClientSecret: testClientSecret,
+				RedirectURI: baseURL + oidcCallbackPath, Role: role, RolePath: realmRolesPath,
+			},
+			EncryptionKey:  testEncryptionKey(),
+			InsecureCookie: true,
+			Emitter:        events.emitter(),
+		})
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		authentication.oidc.retryDelay = time.Millisecond
+		return authentication
+	})
+	return server, authentication
+}
+
+// runDiscovery runs Run until the test ends and waits for the provider.
+func runDiscovery(t *testing.T, authentication *Authentication) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = authentication.Run(ctx)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+	waitFor(t, func() bool { return authentication.oidc.handlers.Load() != nil })
+}
+
+func waitFor(t *testing.T, condition func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for !condition() {
+		if time.Now().After(deadline) {
+			t.Fatal("condition not met within 10 s")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func TestOIDCLoginWithTheRequiredRole(t *testing.T) {
+	events := &recordedEvents{}
+	server, authentication := startOIDCServer(t, startIssuer(t, "cryo-admin"), "cryo-admin", events)
+	runDiscovery(t, authentication)
+
+	// The client follows the redirects: cryo login, the issuer's authorize, cryo's callback, the return path.
+	if status, _ := server.do(t, http.MethodGet, oidcLoginPath, ""); status != http.StatusNotFound {
+		t.Fatalf("login flow ended with %d, want 404 of the return path the test serves nothing at", status)
+	}
+	status, body := server.do(t, http.MethodGet, "/auth/me", "")
+	var identity auth.IdentityResponse
+	if err := json.Unmarshal([]byte(body), &identity); status != http.StatusOK || err != nil || identity.Provider != oidcName || identity.Subject != testSubject {
+		t.Fatalf("/auth/me after the OIDC login = %d %s", status, body)
+	}
+	if status, _ := server.do(t, http.MethodGet, protectedPath, ""); status != http.StatusOK {
+		t.Fatalf("protected route after the OIDC login: %d", status)
+	}
+	if outcomes := events.outcomes("oidc.discovery"); !slices.Equal(outcomes, []any{wideevent.OutcomeSuccess}) {
+		t.Fatalf("oidc.discovery outcomes = %v", outcomes)
+	}
+	status, body = server.do(t, http.MethodGet, "/auth/info", "")
+	if status != http.StatusOK || body != `{"passwordEnabled":false,"oidcEnabled":true,"oidcLoginUrl":"/auth/oidc/login"}`+"\n" {
+		t.Fatalf("/auth/info = %d %s", status, body)
+	}
+}
+
+func TestOIDCLoginRefusesAUserWithoutTheRole(t *testing.T) {
+	server, authentication := startOIDCServer(t, startIssuer(t, "offline_access"), "cryo-admin", &recordedEvents{})
+	runDiscovery(t, authentication)
+
+	if status, _ := server.do(t, http.MethodGet, oidcLoginPath, ""); status != http.StatusForbidden {
+		t.Fatalf("callback without the role: %d, want 403", status)
+	}
+	if status, _ := server.do(t, http.MethodGet, "/auth/me", ""); status != http.StatusUnauthorized {
+		t.Fatalf("/auth/me after a refused login: %d, want 401", status)
+	}
+}
+
+func TestOIDCRoutesAnswer503UntilDiscoverySucceeds(t *testing.T) {
+	issuer := startIssuer(t, "cryo-admin")
+	issuer.available.Store(false)
+	events := &recordedEvents{}
+	server, authentication := startOIDCServer(t, issuer, "", events)
+	server.client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+
+	if status, _ := server.do(t, http.MethodGet, oidcLoginPath, ""); status != http.StatusServiceUnavailable {
+		t.Fatalf("login before discovery: %d, want 503", status)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = authentication.Run(ctx)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+	waitFor(t, func() bool { return len(events.outcomes("oidc.discovery")) >= 2 })
+	if status, _ := server.do(t, http.MethodGet, oidcLoginPath, ""); status != http.StatusServiceUnavailable {
+		t.Fatalf("login while the issuer is down: %d, want 503", status)
+	}
+
+	issuer.available.Store(true)
+	waitFor(t, func() bool { return authentication.oidc.handlers.Load() != nil })
+	if status, _ := server.do(t, http.MethodGet, oidcLoginPath, ""); status != http.StatusFound {
+		t.Fatalf("login after the issuer recovered: %d, want 302 to the issuer", status)
+	}
+	outcomes := events.outcomes("oidc.discovery")
+	if outcomes[0] != wideevent.OutcomeFailure || outcomes[len(outcomes)-1] != wideevent.OutcomeSuccess {
+		t.Fatalf("oidc.discovery outcomes = %v, want failures then one success", outcomes)
+	}
+}
+
+func TestOIDCRouteSuffixesMatchTheProvider(t *testing.T) {
+	_, authentication := startOIDCServer(t, startIssuer(t), "", &recordedEvents{})
+	runDiscovery(t, authentication)
+
+	handlers := *authentication.oidc.handlers.Load()
+	for _, route := range authentication.oidc.routes() {
+		if _, found := handlers[route.Path]; !found {
+			t.Errorf("registered route %s is not one of the provider's", route.Path)
+		}
+	}
+	if len(handlers) != len(oidcRouteSuffixes) {
+		t.Errorf("the provider serves %d routes, cryo registers %d", len(handlers), len(oidcRouteSuffixes))
+	}
+}
+
+func TestNewRefusesARedirectURIWithAnotherCallback(t *testing.T) {
+	_, err := New(&Options{
+		OIDC:          &OIDCOptions{Issuer: "https://issuer.example.com", ClientID: "cryo", ClientSecret: "secret", RedirectURI: "https://cryo.example.com/oidc/callback"},
+		EncryptionKey: testEncryptionKey(),
+	})
+	if err == nil {
+		t.Fatal("New accepted a redirect URI without /auth/oidc/callback")
+	}
+}

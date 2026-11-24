@@ -72,14 +72,18 @@ type testServer struct {
 	client *http.Client
 }
 
-func startServer(t *testing.T, authentication *Authentication) *testServer {
+// startServer builds the authentication for the server's base URL and serves it.
+func startServer(t *testing.T, build func(baseURL string) *Authentication) *testServer {
 	t.Helper()
+	server := httptest.NewUnstartedServer(nil)
+	authentication := build("http://" + server.Listener.Addr().String())
 	serveMux := http.NewServeMux()
 	auth.RegisterRoutes(serveMux, authentication.Routes())
 	serveMux.Handle("GET "+protectedPath, authentication.Middleware(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		_, _ = writer.Write([]byte(auth.IdentityFrom(request.Context()).Subject))
 	})))
-	server := httptest.NewServer(serveMux)
+	server.Config.Handler = serveMux
+	server.Start()
 	t.Cleanup(server.Close)
 	jar, err := cookiejar.New(nil)
 	if err != nil {
@@ -99,7 +103,7 @@ func startPasswordServer(t *testing.T, clientset *fake.Clientset) *testServer {
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	return startServer(t, authentication)
+	return startServer(t, func(string) *Authentication { return authentication })
 }
 
 func (s *testServer) do(t *testing.T, method, path, body string) (int, string) {
