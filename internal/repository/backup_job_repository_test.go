@@ -207,7 +207,7 @@ func TestBackupJobRepositoryUpdate_PreservesPassword(t *testing.T) {
 		t.Fatalf("expected original-pass, got %s", string(secret.Data["password"]))
 	}
 
-	// Update without password — password should be preserved
+	// an update without a password keeps the stored one
 	_, err = backupJobs.Update(ctx, "test-ns", "preserve-pw", &model.UpdateBackupJobInput{
 		Postgres: &model.PostgresConfig{
 			Hostname: "new-postgres.svc",

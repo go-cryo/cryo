@@ -95,11 +95,11 @@ func TestHostRepositoryCRUD(t *testing.T) {
 func TestHostRepositoryNamespaceFallback(t *testing.T) {
 	clientset := fake.NewClientset()
 
-	// Provider with namespace "hosts-ns"
-	hosts := newTestHosts(t, clientset, "hosts-ns")
+	// a repository that watches "watched-ns"
+	hosts := newTestHosts(t, clientset, "watched-ns")
 	ctx := context.Background()
 
-	// Create with empty namespace — should fall back to hosts namespace
+	// a create without a namespace falls back to the watched namespace
 	host, err := hosts.Create(ctx, &model.CreateHostInput{
 		Name:    "fallback-host",
 		BaseURL: "rest:https://backup.example.com",
@@ -107,21 +107,21 @@ func TestHostRepositoryNamespaceFallback(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Create error: %v", err)
 	}
-	if host.Namespace != "hosts-ns" {
-		t.Errorf("expected namespace hosts-ns, got %s", host.Namespace)
+	if host.Namespace != "watched-ns" {
+		t.Errorf("expected namespace watched-ns, got %s", host.Namespace)
 	}
 
-	// Provider with empty namespace — should fall back to "default"
+	// a repository without a watched namespace falls back to "default"
 	defaultHosts := newTestHosts(t, clientset, "")
-	host2, err := defaultHosts.Create(ctx, &model.CreateHostInput{
+	defaultHost, err := defaultHosts.Create(ctx, &model.CreateHostInput{
 		Name:    "default-host",
 		BaseURL: "/local/path",
 	})
 	if err != nil {
 		t.Fatalf("Create error: %v", err)
 	}
-	if host2.Namespace != "default" {
-		t.Errorf("expected namespace default, got %s", host2.Namespace)
+	if defaultHost.Namespace != "default" {
+		t.Errorf("expected namespace default, got %s", defaultHost.Namespace)
 	}
 }
 

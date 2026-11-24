@@ -54,7 +54,7 @@ func TestResticRepositoryRepositoryCRUD(t *testing.T) {
 
 	// Create
 	resticRepository, err := resticRepositories.Create(ctx, &model.CreateResticRepositoryInput{
-		Name:           "my-resticRepository",
+		Name:           "my-repo",
 		Namespace:      "test-ns",
 		HostRef:        "test-ns/my-host",
 		Path:           "backups/db",
@@ -63,8 +63,8 @@ func TestResticRepositoryRepositoryCRUD(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Create error: %v", err)
 	}
-	if resticRepository.Name != "my-resticRepository" {
-		t.Errorf("expected name my-resticRepository, got %s", resticRepository.Name)
+	if resticRepository.Name != "my-repo" {
+		t.Errorf("expected name my-repo, got %s", resticRepository.Name)
 	}
 	if resticRepository.Namespace != "test-ns" {
 		t.Errorf("expected namespace test-ns, got %s", resticRepository.Namespace)
@@ -88,11 +88,11 @@ func TestResticRepositoryRepositoryCRUD(t *testing.T) {
 		t.Fatalf("List error: %v", err)
 	}
 	if len(repositories) != 1 {
-		t.Fatalf("expected 1 resticRepository, got %d", len(repositories))
+		t.Fatalf("expected 1 repository, got %d", len(repositories))
 	}
 
 	// Get
-	resticRepository, err = resticRepositories.Get(ctx, "test-ns", "my-resticRepository")
+	resticRepository, err = resticRepositories.Get(ctx, "test-ns", "my-repo")
 	if err != nil {
 		t.Fatalf("Get error: %v", err)
 	}
@@ -104,7 +104,7 @@ func TestResticRepositoryRepositoryCRUD(t *testing.T) {
 	}
 
 	// Update path
-	resticRepository, err = resticRepositories.Update(ctx, "test-ns", "my-resticRepository", &model.UpdateResticRepositoryInput{
+	resticRepository, err = resticRepositories.Update(ctx, "test-ns", "my-repo", &model.UpdateResticRepositoryInput{
 		Path: "backups/new-db",
 	})
 	if err != nil {
@@ -115,7 +115,7 @@ func TestResticRepositoryRepositoryCRUD(t *testing.T) {
 	}
 
 	// Delete
-	err = resticRepositories.Delete(ctx, "test-ns", "my-resticRepository")
+	err = resticRepositories.Delete(ctx, "test-ns", "my-repo")
 	if err != nil {
 		t.Fatalf("Delete error: %v", err)
 	}
@@ -142,7 +142,7 @@ func TestResticRepositoryRepositoryHostResolution(t *testing.T) {
 	resticRepositories := newTestResticRepositories(t, clientset, hostProvider)
 
 	resticRepository, err := resticRepositories.Create(ctx, &model.CreateResticRepositoryInput{
-		Name:           "resolved-resticRepository",
+		Name:           "resolved-repo",
 		Namespace:      "test-ns",
 		HostRef:        "test-ns/s3-host",
 		Path:           "data/backups",
@@ -183,7 +183,7 @@ func TestResticRepositoryRepositoryLegacyFormat(t *testing.T) {
 	// Create a legacy secret with RESTIC_REPOSITORY directly (no HOST_REF)
 	legacySecret := &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      "legacy-resticRepository",
+			Name:      "legacy-repo",
 			Namespace: "test-ns",
 			Labels: map[string]string{
 				"go-cryo.github.com/repository": "true",
@@ -203,7 +203,7 @@ func TestResticRepositoryRepositoryLegacyFormat(t *testing.T) {
 	hostProvider := newTestHosts(t, clientset, "test-ns")
 	resticRepositories := newTestResticRepositories(t, clientset, hostProvider)
 
-	resticRepository, err := resticRepositories.Get(ctx, "test-ns", "legacy-resticRepository")
+	resticRepository, err := resticRepositories.Get(ctx, "test-ns", "legacy-repo")
 	if err != nil {
 		t.Fatalf("Get error: %v", err)
 	}
@@ -237,7 +237,7 @@ func TestResticRepositoryRepositorySFTPUrl(t *testing.T) {
 	resticRepositories := newTestResticRepositories(t, clientset, hostProvider)
 
 	resticRepository, err := resticRepositories.Create(ctx, &model.CreateResticRepositoryInput{
-		Name:           "sftp-resticRepository",
+		Name:           "sftp-repo",
 		Namespace:      "test-ns",
 		HostRef:        "test-ns/sftp-host",
 		Path:           "backup/data",
@@ -260,7 +260,7 @@ func TestResticRepositoryRepositorySFTPUrl(t *testing.T) {
 	createHostSecret(t, clientset, "sftp-host2", "sftp:user@host", nil)
 
 	secondRepository, err := resticRepositories.Create(ctx, &model.CreateResticRepositoryInput{
-		Name:           "sftp-secondRepository",
+		Name:           "sftp-repo2",
 		Namespace:      "test-ns",
 		HostRef:        "test-ns/sftp-host2",
 		Path:           "backup/data",
@@ -287,7 +287,7 @@ func TestResticRepositoryRepositorySecretLabels(t *testing.T) {
 	resticRepositories := newTestResticRepositories(t, clientset, hostProvider)
 
 	_, err := resticRepositories.Create(ctx, &model.CreateResticRepositoryInput{
-		Name:           "label-resticRepository",
+		Name:           "label-repo",
 		Namespace:      "test-ns",
 		HostRef:        "test-ns/label-host",
 		Path:           "data",
@@ -297,7 +297,7 @@ func TestResticRepositoryRepositorySecretLabels(t *testing.T) {
 		t.Fatalf("Create error: %v", err)
 	}
 
-	secret, err := clientset.CoreV1().Secrets("test-ns").Get(ctx, "label-resticRepository", metav1.GetOptions{})
+	secret, err := clientset.CoreV1().Secrets("test-ns").Get(ctx, "label-repo", metav1.GetOptions{})
 	if err != nil {
 		t.Fatalf("Get secret error: %v", err)
 	}
