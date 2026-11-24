@@ -84,7 +84,7 @@ const open = (job: BackupJobItem): void => { void router.push({ name: 'backupjob
     </Banner>
     <EmptyState v-else-if="!loading && all.length === 0" icon="archive" :title="t('backupjobs.list.empty')" :description="t('backupjobs.list.emptyHint')">
       <template #action>
-        <Button variant="primary" :to="{ name: 'backupjob-add' }"><template #icon><Icon name="plus" /></template>{{ t('backupjobs.list.add') }}</Button>
+        <Button :to="{ name: 'backupjob-add' }"><template #icon><Icon name="plus" /></template>{{ t('backupjobs.list.add') }}</Button>
       </template>
     </EmptyState>
     <template v-else>

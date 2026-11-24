@@ -77,14 +77,16 @@ const open = (host: HostItem) => router.push(detail(host))
       <div class="toolbar">
         <Input v-model="search" type="search" name="search" :placeholder="t('hosts.list.search')" :aria-label="t('hosts.list.search')" />
       </div>
-      <EmptyState v-if="hosts.data.value && rows.length === 0" :title="t('hosts.list.noMatch', { search })">
-        <template #action><Button @click="search = ''">{{ t('ui.clearSearch') }}</Button></template>
-      </EmptyState>
-      <Table v-else v-model:sort="sort" :columns="columns" :rows="rows" row-key="id" :loading="hosts.loading.value" :loading-rows="3"
+      <Table v-model:sort="sort" :columns="columns" :rows="rows" row-key="id" :loading="hosts.loading.value" :loading-rows="3"
         :caption="t('hosts.list.caption')" @row-click="open">
         <template #cell-name="{ row }"><RouterLink :to="detail(row)" class="name">{{ row.name }}</RouterLink></template>
         <template #cell-type="{ row }"><Badge>{{ t(`hosts.types.${row.type}`) }}</Badge></template>
         <template #cell-baseUrl="{ row }"><code class="url">{{ row.baseUrl }}</code></template>
+        <template #empty>
+          <EmptyState :title="t('hosts.list.noMatch', { search })">
+            <template #action><Button @click="search = ''">{{ t('ui.clearSearch') }}</Button></template>
+          </EmptyState>
+        </template>
       </Table>
     </template>
   </Page>
