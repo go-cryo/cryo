@@ -203,3 +203,21 @@ func TestAlertServiceCheckOverdueAlertsOnceAndRetriesFailedSends(t *testing.T) {
 		t.Errorf("got %d mails, want a second alert for the next missed run", len(server.Messages()))
 	}
 }
+
+func TestAlertServiceCheckOverdueSkipsARunningJob(t *testing.T) {
+	repositories := overdueFixture(t)
+	addWorkerJob(t, repositories, "run-2", nil) // started after the last due time, still uploading
+	server := newSMTPServer(t)
+	events := &eventRecorder{}
+	alerts := newTestAlertService(t, repositories, server.mailer(t), events)
+
+	alerts.checkOverdue(context.Background(), at("2026-09-23 12:00"))
+
+	if messages := server.Messages(); len(messages) != 0 {
+		t.Fatalf("a job with a run in progress was mailed as overdue:\n%s", messages[0].Message.Text)
+	}
+	fields := events.only(t)
+	if alert := fields["alert"].(map[string]any); alert["running"] != 1 || alert["overdue"] != 0 {
+		t.Errorf("event %v, want one running and no overdue job", fields)
+	}
+}

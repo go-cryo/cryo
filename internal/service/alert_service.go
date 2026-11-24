@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -138,11 +139,12 @@ func (s *AlertService) checkOverdue(ctx context.Context, now time.Time) {
 }
 
 // overdueLines returns a digest line per job that is overdue and not alerted for this due time yet,
-// and those jobs' due times. Run lists that fail are counted on the wide event; their jobs are skipped.
+// and those jobs' due times. A job with a run in progress is not overdue. Run lists that fail are
+// counted on the wide event; their jobs are skipped.
 func (s *AlertService) overdueLines(ctx context.Context, jobs []*model.BackupJob, now time.Time) ([]string, map[string]time.Time) {
 	var lines []string
 	pending := make(map[string]time.Time)
-	listFailures, firstListError := 0, error(nil)
+	running, listFailures, firstListError := 0, 0, error(nil)
 	for _, job := range jobs {
 		key := job.Namespace + "/" + job.Name
 		if job.Suspend {
@@ -159,6 +161,11 @@ func (s *AlertService) overdueLines(ctx context.Context, jobs []*model.BackupJob
 			if firstListError == nil {
 				firstListError = err
 			}
+			continue
+		}
+		// A long run, such as the first one of a large volume, is late but not dead: no alert while it runs.
+		if slices.ContainsFunc(runs, func(run *model.BackupRun) bool { return run.Status == model.BackupRunStatusRunning }) {
+			running++
 			continue
 		}
 		lastSuccess := lastSuccessfulRun(runs)
@@ -178,6 +185,7 @@ func (s *AlertService) overdueLines(ctx context.Context, jobs []*model.BackupJob
 		}
 		lines = append(lines, fmt.Sprintf("- %s (%s, schedule %q)\n  due:          %s\n  last success: %s", key, job.Type, job.Schedule, formatTime(due), last))
 	}
+	wideevent.FromContext(ctx).Int("alert.running", running)
 	if listFailures > 0 {
 		wideevent.FromContext(ctx).Int("alert.run_list_failures", listFailures).Err("alert.run_list_error", firstListError)
 	}
