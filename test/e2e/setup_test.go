@@ -17,7 +17,6 @@ import (
 	"github.com/go-cryo/cryo/internal/backupjob"
 	"github.com/go-cryo/cryo/internal/executor"
 	"github.com/go-cryo/cryo/internal/repository"
-	"github.com/go-cryo/cryo/internal/repositoryhost"
 	"github.com/go-cryo/cryo/internal/scheduler"
 	"github.com/go-cryo/cryo/internal/server"
 	"github.com/go-cryo/cryo/internal/settings"
@@ -41,7 +40,7 @@ var (
 	testNamespace      string
 	clientSet          kubernetes.Interface
 	dynamicClient      dynamic.Interface
-	hostProvider       repositoryhost.Provider
+	hosts              *repository.HostRepository
 	resticRepositories *repository.ResticRepositoryRepository
 	bjProvider         backupjob.Provider
 	settProvider       settings.Provider
@@ -99,11 +98,14 @@ func TestMain(m *testing.M) {
 	}
 
 	// Create providers
-	hostProvider = repositoryhost.NewKubernetesProvider(cs, testNamespace)
+	hosts, err = repository.NewHostRepository(&repository.HostRepositoryOptions{ClientSet: cs, Namespace: testNamespace})
+	if err != nil {
+		fatal(ctx, "Failed to create host repository: %v\n", err)
+	}
 	resticRepositories, err = repository.NewResticRepositoryRepository(&repository.ResticRepositoryRepositoryOptions{
 		ClientSet: cs,
 		Namespace: testNamespace,
-		Hosts:     hostProvider,
+		Hosts:     hosts,
 	})
 	if err != nil {
 		fatal(ctx, "Failed to create restic repository repository: %v\n", err)
@@ -143,7 +145,7 @@ func TestMain(m *testing.M) {
 		Emitter:            wideevent.EmitterFunc(func(*wideevent.Event) {}),
 		Health:             probes,
 		MetricsRegisterer:  prometheus.NewRegistry(),
-		HostProvider:       hostProvider,
+		HostProvider:       hosts,
 		RepositoryProvider: resticRepositories,
 		BackupJobProvider:  bjProvider,
 		Scheduler:          sched,

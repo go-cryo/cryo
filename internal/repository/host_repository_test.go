@@ -1,4 +1,4 @@
-package repositoryhost
+package repository
 
 import (
 	"context"
@@ -9,13 +9,13 @@ import (
 	"k8s.io/client-go/kubernetes/fake"
 )
 
-func TestKubernetesProvider_CRUD(t *testing.T) {
-	clientset := fake.NewSimpleClientset()
-	provider := NewKubernetesProvider(clientset, "test-ns")
+func TestHostRepositoryCRUD(t *testing.T) {
+	clientset := fake.NewClientset()
+	hosts := newTestHosts(t, clientset, "test-ns")
 	ctx := context.Background()
 
 	// Create
-	host, err := provider.Create(ctx, &model.CreateHostInput{
+	host, err := hosts.Create(ctx, &model.CreateHostInput{
 		Name:               "my-s3",
 		Namespace:          "test-ns",
 		BaseURL:            "s3:https://bucket.s3.amazonaws.com",
@@ -40,16 +40,16 @@ func TestKubernetesProvider_CRUD(t *testing.T) {
 	}
 
 	// List
-	hosts, err := provider.List(ctx)
+	found, err := hosts.List(ctx)
 	if err != nil {
 		t.Fatalf("List error: %v", err)
 	}
-	if len(hosts) != 1 {
-		t.Fatalf("expected 1 host, got %d", len(hosts))
+	if len(found) != 1 {
+		t.Fatalf("expected 1 host, got %d", len(found))
 	}
 
 	// Get
-	host, err = provider.Get(ctx, "test-ns", "my-s3")
+	host, err = hosts.Get(ctx, "test-ns", "my-s3")
 	if err != nil {
 		t.Fatalf("Get error: %v", err)
 	}
@@ -64,7 +64,7 @@ func TestKubernetesProvider_CRUD(t *testing.T) {
 	}
 
 	// Update
-	host, err = provider.Update(ctx, "test-ns", "my-s3", &model.UpdateHostInput{
+	host, err = hosts.Update(ctx, "test-ns", "my-s3", &model.UpdateHostInput{
 		BaseURL: "s3:https://new-bucket.s3.amazonaws.com",
 	})
 	if err != nil {
@@ -79,41 +79,41 @@ func TestKubernetesProvider_CRUD(t *testing.T) {
 	}
 
 	// Delete
-	err = provider.Delete(ctx, "test-ns", "my-s3")
+	err = hosts.Delete(ctx, "test-ns", "my-s3")
 	if err != nil {
 		t.Fatalf("Delete error: %v", err)
 	}
-	hosts, err = provider.List(ctx)
+	found, err = hosts.List(ctx)
 	if err != nil {
 		t.Fatalf("List after delete error: %v", err)
 	}
-	if len(hosts) != 0 {
-		t.Errorf("expected 0 hosts after delete, got %d", len(hosts))
+	if len(found) != 0 {
+		t.Errorf("expected 0 hosts after delete, got %d", len(found))
 	}
 }
 
-func TestKubernetesProvider_NamespaceFallback(t *testing.T) {
-	clientset := fake.NewSimpleClientset()
+func TestHostRepositoryNamespaceFallback(t *testing.T) {
+	clientset := fake.NewClientset()
 
-	// Provider with namespace "provider-ns"
-	provider := NewKubernetesProvider(clientset, "provider-ns")
+	// Provider with namespace "hosts-ns"
+	hosts := newTestHosts(t, clientset, "hosts-ns")
 	ctx := context.Background()
 
-	// Create with empty namespace — should fall back to provider namespace
-	host, err := provider.Create(ctx, &model.CreateHostInput{
+	// Create with empty namespace — should fall back to hosts namespace
+	host, err := hosts.Create(ctx, &model.CreateHostInput{
 		Name:    "fallback-host",
 		BaseURL: "rest:https://backup.example.com",
 	})
 	if err != nil {
 		t.Fatalf("Create error: %v", err)
 	}
-	if host.Namespace != "provider-ns" {
-		t.Errorf("expected namespace provider-ns, got %s", host.Namespace)
+	if host.Namespace != "hosts-ns" {
+		t.Errorf("expected namespace hosts-ns, got %s", host.Namespace)
 	}
 
 	// Provider with empty namespace — should fall back to "default"
-	provider2 := NewKubernetesProvider(clientset, "")
-	host2, err := provider2.Create(ctx, &model.CreateHostInput{
+	defaultHosts := newTestHosts(t, clientset, "")
+	host2, err := defaultHosts.Create(ctx, &model.CreateHostInput{
 		Name:    "default-host",
 		BaseURL: "/local/path",
 	})
@@ -125,12 +125,12 @@ func TestKubernetesProvider_NamespaceFallback(t *testing.T) {
 	}
 }
 
-func TestKubernetesProvider_SecretLabels(t *testing.T) {
-	clientset := fake.NewSimpleClientset()
-	provider := NewKubernetesProvider(clientset, "test-ns")
+func TestHostRepositorySecretLabels(t *testing.T) {
+	clientset := fake.NewClientset()
+	hosts := newTestHosts(t, clientset, "test-ns")
 	ctx := context.Background()
 
-	_, err := provider.Create(ctx, &model.CreateHostInput{
+	_, err := hosts.Create(ctx, &model.CreateHostInput{
 		Name:    "label-test",
 		BaseURL: "s3:https://bucket.s3.amazonaws.com",
 	})
@@ -153,9 +153,9 @@ func TestKubernetesProvider_SecretLabels(t *testing.T) {
 	}
 }
 
-func TestKubernetesProvider_HostTypes(t *testing.T) {
-	clientset := fake.NewSimpleClientset()
-	provider := NewKubernetesProvider(clientset, "test-ns")
+func TestHostRepositoryHostTypes(t *testing.T) {
+	clientset := fake.NewClientset()
+	hosts := newTestHosts(t, clientset, "test-ns")
 	ctx := context.Background()
 
 	tests := []struct {
@@ -169,16 +169,25 @@ func TestKubernetesProvider_HostTypes(t *testing.T) {
 		{"local-host", "/local/backup/path", model.BackendTypeLocal},
 	}
 
-	for _, tt := range tests {
-		host, err := provider.Create(ctx, &model.CreateHostInput{
-			Name:    tt.name,
-			BaseURL: tt.baseURL,
+	for _, test := range tests {
+		host, err := hosts.Create(ctx, &model.CreateHostInput{
+			Name:    test.name,
+			BaseURL: test.baseURL,
 		})
 		if err != nil {
-			t.Fatalf("Create %s error: %v", tt.name, err)
+			t.Fatalf("Create %s error: %v", test.name, err)
 		}
-		if host.Type != tt.wantType {
-			t.Errorf("%s: expected type %s, got %s", tt.name, tt.wantType, host.Type)
+		if host.Type != test.wantType {
+			t.Errorf("%s: expected type %s, got %s", test.name, test.wantType, host.Type)
 		}
 	}
+}
+
+func newTestHosts(t *testing.T, clientset *fake.Clientset, namespace string) *HostRepository {
+	t.Helper()
+	hosts, err := NewHostRepository(&HostRepositoryOptions{ClientSet: clientset, Namespace: namespace})
+	if err != nil {
+		t.Fatalf("NewHostRepository: %v", err)
+	}
+	return hosts
 }

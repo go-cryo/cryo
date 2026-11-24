@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/go-cryo/cryo/internal/model"
-	"github.com/go-cryo/cryo/internal/repositoryhost"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -50,7 +49,7 @@ func TestResticRepositoryRepositoryCRUD(t *testing.T) {
 		"AWS_SECRET_ACCESS_KEY": []byte("secret-key"),
 	})
 
-	hostProvider := repositoryhost.NewKubernetesProvider(clientset, "test-ns")
+	hostProvider := newTestHosts(t, clientset, "test-ns")
 	resticRepositories := newTestResticRepositories(t, clientset, hostProvider)
 
 	// Create
@@ -139,7 +138,7 @@ func TestResticRepositoryRepositoryHostResolution(t *testing.T) {
 		"AWS_DEFAULT_REGION":    []byte("eu-west-1"),
 	})
 
-	hostProvider := repositoryhost.NewKubernetesProvider(clientset, "test-ns")
+	hostProvider := newTestHosts(t, clientset, "test-ns")
 	resticRepositories := newTestResticRepositories(t, clientset, hostProvider)
 
 	resticRepository, err := resticRepositories.Create(ctx, &model.CreateResticRepositoryInput{
@@ -201,7 +200,7 @@ func TestResticRepositoryRepositoryLegacyFormat(t *testing.T) {
 		t.Fatalf("create legacy secret: %v", err)
 	}
 
-	hostProvider := repositoryhost.NewKubernetesProvider(clientset, "test-ns")
+	hostProvider := newTestHosts(t, clientset, "test-ns")
 	resticRepositories := newTestResticRepositories(t, clientset, hostProvider)
 
 	resticRepository, err := resticRepositories.Get(ctx, "test-ns", "legacy-resticRepository")
@@ -234,7 +233,7 @@ func TestResticRepositoryRepositorySFTPUrl(t *testing.T) {
 	// SFTP host with trailing colon
 	createHostSecret(t, clientset, "sftp-host", "sftp:user@host:", nil)
 
-	hostProvider := repositoryhost.NewKubernetesProvider(clientset, "test-ns")
+	hostProvider := newTestHosts(t, clientset, "test-ns")
 	resticRepositories := newTestResticRepositories(t, clientset, hostProvider)
 
 	resticRepository, err := resticRepositories.Create(ctx, &model.CreateResticRepositoryInput{
@@ -284,7 +283,7 @@ func TestResticRepositoryRepositorySecretLabels(t *testing.T) {
 
 	createHostSecret(t, clientset, "label-host", "s3:https://bucket.s3.amazonaws.com", nil)
 
-	hostProvider := repositoryhost.NewKubernetesProvider(clientset, "test-ns")
+	hostProvider := newTestHosts(t, clientset, "test-ns")
 	resticRepositories := newTestResticRepositories(t, clientset, hostProvider)
 
 	_, err := resticRepositories.Create(ctx, &model.CreateResticRepositoryInput{
@@ -328,7 +327,7 @@ func newTestResticRepositories(t *testing.T, clientset *fake.Clientset, hosts ho
 func TestResticRepositoryRepositoryUpdateConflict(t *testing.T) {
 	clientset := fake.NewClientset()
 	createHostSecret(t, clientset, "my-host", "s3:https://bucket.example.com", nil)
-	resticRepositories := newTestResticRepositories(t, clientset, repositoryhost.NewKubernetesProvider(clientset, "test-ns"))
+	resticRepositories := newTestResticRepositories(t, clientset, newTestHosts(t, clientset, "test-ns"))
 	ctx := context.Background()
 	if _, err := resticRepositories.Create(ctx, &model.CreateResticRepositoryInput{
 		Name: "my-repo", Namespace: "test-ns", HostRef: "test-ns/my-host", Path: "data", ResticPassword: "pass",
@@ -348,7 +347,7 @@ func TestResticRepositoryRepositoryUpdateConflict(t *testing.T) {
 
 func TestResticRepositoryRepositoryGetMissing(t *testing.T) {
 	clientset := fake.NewClientset()
-	resticRepositories := newTestResticRepositories(t, clientset, repositoryhost.NewKubernetesProvider(clientset, "test-ns"))
+	resticRepositories := newTestResticRepositories(t, clientset, newTestHosts(t, clientset, "test-ns"))
 	if _, err := resticRepositories.Get(context.Background(), "test-ns", "missing"); !errors.Is(err, model.ErrNotFound) {
 		t.Fatalf("Get error = %v, want model.ErrNotFound", err)
 	}

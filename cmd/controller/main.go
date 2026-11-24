@@ -29,7 +29,6 @@ import (
 	"github.com/go-cryo/cryo/internal/executor"
 	"github.com/go-cryo/cryo/internal/kubernetes"
 	"github.com/go-cryo/cryo/internal/repository"
-	"github.com/go-cryo/cryo/internal/repositoryhost"
 	"github.com/go-cryo/cryo/internal/restic"
 	"github.com/go-cryo/cryo/internal/scheduler"
 	"github.com/go-cryo/cryo/internal/server"
@@ -88,7 +87,7 @@ type Configuration struct {
 
 // providers are the Kubernetes-backed stores and the restic wrapper the controller works with.
 type providers struct {
-	host       repositoryhost.Provider
+	host       *repository.HostRepository
 	repository *repository.ResticRepositoryRepository
 	backupJob  backupjob.Provider
 	settings   settings.Provider
@@ -343,17 +342,20 @@ func newEmitter(configuration *Configuration) (wideevent.Emitter, error) {
 }
 
 func newProviders(kubernetesClient *kubernetes.Client, namespace string) (*providers, error) {
-	hostProvider := repositoryhost.NewKubernetesProvider(kubernetesClient.ClientSet, namespace)
+	hosts, err := repository.NewHostRepository(&repository.HostRepositoryOptions{ClientSet: kubernetesClient.ClientSet, Namespace: namespace})
+	if err != nil {
+		return nil, fmt.Errorf("create host repository: %w", err)
+	}
 	resticRepositories, err := repository.NewResticRepositoryRepository(&repository.ResticRepositoryRepositoryOptions{
 		ClientSet: kubernetesClient.ClientSet,
 		Namespace: namespace,
-		Hosts:     hostProvider,
+		Hosts:     hosts,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("create restic repository repository: %w", err)
 	}
 	return &providers{
-		host:       hostProvider,
+		host:       hosts,
 		repository: resticRepositories,
 		backupJob:  backupjob.NewKubernetesProvider(kubernetesClient.ClientSet, namespace),
 		settings:   settings.NewKubernetesProvider(kubernetesClient.ClientSet, namespace),

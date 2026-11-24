@@ -13,7 +13,6 @@ import (
 	"github.com/go-cryo/cryo/internal/backupjob"
 	"github.com/go-cryo/cryo/internal/event"
 	"github.com/go-cryo/cryo/internal/executor"
-	"github.com/go-cryo/cryo/internal/repositoryhost"
 	"github.com/go-cryo/cryo/internal/restic"
 	"github.com/go-cryo/cryo/internal/scheduler"
 	"github.com/go-cryo/cryo/internal/settings"
@@ -37,7 +36,7 @@ type ServerOptions struct {
 	DrainDelay         time.Duration         // between the end of Run's context and the shutdown
 	Health             *health.Health        // liveness and readiness probes; required
 	MetricsRegisterer  prometheus.Registerer // receives the request metrics; required
-	HostProvider       repositoryhost.Provider
+	HostProvider       HostStore
 	RepositoryProvider ResticRepositoryStore
 	ResticService      *restic.Service
 	BackupJobProvider  backupjob.Provider
@@ -52,7 +51,7 @@ type Server struct {
 	Options            *ServerOptions
 	Engine             *gin.Engine
 	HttpServer         *http.Server
-	HostProvider       repositoryhost.Provider
+	HostProvider       HostStore
 	RepositoryProvider ResticRepositoryStore
 	ResticService      *restic.Service
 	BackupJobProvider  backupjob.Provider

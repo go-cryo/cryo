@@ -1,7 +1,6 @@
 package repository
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -69,7 +68,9 @@ func (r *ResticRepositoryRepository) List(ctx context.Context) ([]*model.ResticR
 		resticRepository, err := r.resolve(ctx, &secrets.Items[index])
 		if err != nil {
 			skipped++
-			firstError = cmp.Or(firstError, err)
+			if firstError == nil {
+				firstError = err
+			}
 			continue
 		}
 		repositories = append(repositories, resticRepository)
