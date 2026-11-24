@@ -62,8 +62,8 @@ func TestE2E_HealthAndVersion(t *testing.T) {
 		}
 		var body map[string]string
 		json.NewDecoder(resp.Body).Decode(&body)
-		if body["version"] != "test" {
-			t.Fatalf("expected version 'test', got %q", body["version"])
+		if body["version"] == "" {
+			t.Fatal("expected the build's version, got none")
 		}
 	})
 }

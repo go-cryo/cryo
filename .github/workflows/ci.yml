@@ -82,12 +82,24 @@ jobs:
       - name: Apply storage classes
         run: kubectl apply -f hack/storage-class.yml
 
+      # The suite runs this binary as the controller process (just e2e-build without coverage)
+      - name: Build controller binary
+        run: go build -o sandbox/e2e-build/controller ./cmd/controller
+
       - name: Run E2E tests
-        run: go test -v -tags=e2e -count=1 -timeout=15m ./test/e2e/...
+        run: go test -v -tags=e2e -count=1 -timeout=20m ./test/e2e/...
         env:
           CRYO_PSQL_IMAGE: localhost:5001/cryo-psql:test
           CRYO_S3_IMAGE: localhost:5001/cryo-s3:test
           CRYO_PVC_IMAGE: localhost:5001/cryo-pvc:test
+
+      - name: Upload controller logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-controller-logs
+          path: sandbox/e2e-build/*.log
+          if-no-files-found: ignore
 
   # Playwright UI e2e: deploys the controller in-cluster with BasicAuth and
   # drives the full backup lifecycle through the browser against RustFS.

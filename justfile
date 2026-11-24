@@ -57,9 +57,17 @@ test *flags:
     grep -v -E '{{ coverage_excluded }}' sandbox/unit.raw.cover > sandbox/unit.cover
     go tool cover -func=sandbox/unit.cover | awk '/^total:/ { print "coverage " $3 }'
 
-# Go end-to-end tests against the local cluster + RustFS with auth (needs `just cluster-up`)
-test-e2e:
-    go test -v -tags=e2e -count=1 -timeout=15m ./test/e2e/...
+# Build the controller binary the Go e2e suite runs, with coverage instrumentation
+e2e-build:
+    mkdir -p sandbox/e2e-build
+    go build -cover -coverpkg=./internal/...,./cmd/... -o sandbox/e2e-build/controller ./cmd/controller
+
+# Go end-to-end tests: the built controller against the local cluster + RustFS (needs `just cluster-up`)
+test-e2e: e2e-build
+    rm -rf sandbox/e2e-build/coverage && mkdir -p sandbox/e2e-build/coverage
+    GOCOVERDIR="$PWD/sandbox/e2e-build/coverage" go test -v -tags=e2e -count=1 -timeout=20m ./test/e2e/...
+    go tool covdata textfmt -i=sandbox/e2e-build/coverage -o sandbox/e2e.cover
+    go tool cover -func=sandbox/e2e.cover | awk '/^total:/ { print "controller coverage " $3 }'
 
 # Playwright UI end-to-end tests (deploys the controller in-cluster, needs `just cluster-up`)
 test-ui:

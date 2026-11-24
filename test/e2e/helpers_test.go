@@ -121,7 +121,7 @@ func seedRustFS(ctx context.Context) error {
 						{
 							Name: "setup",
 							// The cryo S3 backup image ships mc (MinIO no longer publishes it).
-							Image:   envOrDefault("CRYO_S3_IMAGE", "localhost:5001/cryo-s3:test"),
+							Image:   s3Image(),
 							Command: []string{"/bin/sh", "-c"},
 							Args: []string{
 								"until mc alias set rfs http://rustfs:9000 rustfsadmin rustfsadmin; do echo waiting for rustfs; sleep 2; done && " +
