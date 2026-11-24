@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"time"
 
 	"github.com/go-cryo/cryo/internal/client/restic"
 	"github.com/go-cryo/cryo/internal/model"
@@ -24,8 +25,20 @@ type ResticRepositoryService struct {
 	restic       resticClient
 	emitter      wideevent.Emitter
 	mutex        sync.Mutex
-	initialized  map[string]bool // namespace/name -> restic opened or created the repository at its current URL
+	initialized  map[string]bool        // namespace/name -> restic opened or created the repository at its current URL
+	retries      map[string]*time.Timer // namespace/name -> the pending retry of a failed initialization
+	retryDelay   time.Duration          // before the first retry; it doubles up to maximumInitializeRetryDelay
+	timeout      time.Duration          // of one initialization attempt
 }
+
+const (
+	// initializeTimeout bounds one initialization: restic retries an unreachable backend for minutes,
+	// and the informer runs the initializations of all repositories one after another.
+	initializeTimeout = 30 * time.Second
+	// firstInitializeRetryDelay and maximumInitializeRetryDelay space the retries of a failed initialization.
+	firstInitializeRetryDelay   = time.Minute
+	maximumInitializeRetryDelay = 30 * time.Minute
+)
 
 // NewResticRepositoryService builds the service from options.
 func NewResticRepositoryService(options *ResticRepositoryServiceOptions) (*ResticRepositoryService, error) {
@@ -33,7 +46,8 @@ func NewResticRepositoryService(options *ResticRepositoryServiceOptions) (*Resti
 		return nil, errors.New("restic repository service: Repositories, Restic and Emitter are required")
 	}
 	return &ResticRepositoryService{
-		repositories: options.Repositories, restic: options.Restic, emitter: options.Emitter, initialized: map[string]bool{},
+		repositories: options.Repositories, restic: options.Restic, emitter: options.Emitter,
+		initialized: map[string]bool{}, retries: map[string]*time.Timer{}, retryDelay: firstInitializeRetryDelay, timeout: initializeTimeout,
 	}, nil
 }
 
@@ -142,19 +156,60 @@ func (s *ResticRepositoryService) isInitialized(namespace, name string) bool {
 }
 
 // Initialize is the unit of work for one repository event (LOG-001): restic init when nothing exists
-// at the repository's URL yet. Its outcome goes to its repository.initialize event.
+// at the repository's URL yet. Its outcome goes to its repository.initialize event. One attempt takes at
+// most initializeTimeout; a failed one is retried later with a growing delay until one succeeds, the
+// repository is gone or its next event starts over.
 func (s *ResticRepositoryService) Initialize(ctx context.Context, namespace, name string) {
+	s.initialize(ctx, namespace, name, 0)
+}
+
+func (s *ResticRepositoryService) initialize(ctx context.Context, namespace, name string, attempt int) {
 	event := wideevent.Begin(s.emitter, "repository.initialize").
 		String("repository.namespace", namespace).
-		String("repository.name", name)
+		String("repository.name", name).
+		Int("repository.attempt", attempt+1)
 	defer event.Emit()
+	s.cancelRetry(namespace, name)
 	s.setInitialized(namespace, name, false) // the event may be a URL change
-	if err := s.ensureInitialized(wideevent.NewContext(ctx, event), namespace, name); err != nil {
-		event.Failure(err)
+	attemptContext, cancel := context.WithTimeout(ctx, s.timeout)
+	defer cancel()
+	err := s.ensureInitialized(wideevent.NewContext(attemptContext, event), namespace, name)
+	if err == nil {
+		s.setInitialized(namespace, name, true)
+		event.Success()
 		return
 	}
-	s.setInitialized(namespace, name, true)
-	event.Success()
+	if errors.Is(attemptContext.Err(), context.DeadlineExceeded) {
+		event.Duration("repository.timeout", s.timeout)
+	}
+	event.Failure(err)
+	if !errors.Is(err, model.ErrNotFound) { // a deleted repository needs no retry
+		event.Duration("repository.retry_in", s.scheduleRetry(namespace, name, attempt+1))
+	}
+}
+
+// scheduleRetry starts the next attempt after a delay that doubles with every attempt, and answers it.
+func (s *ResticRepositoryService) scheduleRetry(namespace, name string, attempt int) time.Duration {
+	delay := s.retryDelay << min(attempt-1, 5)
+	delay = min(delay, maximumInitializeRetryDelay)
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	key := namespace + "/" + name
+	if pending := s.retries[key]; pending != nil {
+		pending.Stop()
+	}
+	s.retries[key] = time.AfterFunc(delay, func() { s.initialize(context.Background(), namespace, name, attempt) })
+	return delay
+}
+
+func (s *ResticRepositoryService) cancelRetry(namespace, name string) {
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	key := namespace + "/" + name
+	if pending := s.retries[key]; pending != nil {
+		pending.Stop()
+		delete(s.retries, key)
+	}
 }
 
 // ensureInitialized probes the repository with restic cat config and runs restic init only when nothing

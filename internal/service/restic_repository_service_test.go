@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/go-cryo/cryo/internal/client/restic"
 	"github.com/go-cryo/cryo/internal/model"
@@ -227,5 +228,75 @@ func TestResticRepositoryServiceUpdateWaitsForTheNextInitialization(t *testing.T
 	client.readError = fmt.Errorf("%w: exit status 10", restic.ErrRepositoryMissing)
 	if _, err := resticRepositories.Snapshots(ctx, "ops", "nightly"); !errors.Is(err, model.ErrInProgress) {
 		t.Errorf("Snapshots at the new path before its initialization = %v, want ErrInProgress", err)
+	}
+}
+
+// blockingRestic blocks every probe until its context ends, as restic does against an unreachable
+// backend, for the first blocked probes; later probes find the repository ready.
+type blockingRestic struct {
+	fakeRestic
+	mutex   sync.Mutex
+	blocked int
+}
+
+func (b *blockingRestic) Probe(ctx context.Context, repository *model.ResticRepository) (restic.ProbeResult, error) {
+	b.mutex.Lock()
+	block := b.blocked > 0
+	b.blocked--
+	b.mutex.Unlock()
+	if !block {
+		return restic.ProbeReady, nil
+	}
+	<-ctx.Done()
+	return "", fmt.Errorf("restic cat config: signal: killed: %w", ctx.Err())
+}
+
+func TestResticRepositoryServiceInitializeTimesOutAndRetries(t *testing.T) {
+	repositories := newTestRepositories(t)
+	repositories.createHostAndRepository(t)
+	events := &eventRecorder{}
+	client := &blockingRestic{blocked: 2}
+	resticRepositories, err := NewResticRepositoryService(&ResticRepositoryServiceOptions{
+		Repositories: repositories.resticRepositories, Restic: client, Emitter: events,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resticRepositories.timeout = 20 * time.Millisecond
+	resticRepositories.retryDelay = 10 * time.Millisecond
+
+	started := time.Now()
+	resticRepositories.Initialize(context.Background(), "ops", "nightly")
+	if elapsed := time.Since(started); elapsed > 5*time.Second {
+		t.Fatalf("Initialize took %v against a backend that never answers", elapsed)
+	}
+	first := events.last(t)
+	if first[wideevent.KeyOutcome] != wideevent.OutcomeFailure || first["repository"].(map[string]any)["timeout"] == nil {
+		t.Errorf("first attempt %v, want a failure that records the timeout", first)
+	}
+
+	deadline := time.Now().Add(5 * time.Second)
+	for !resticRepositories.isInitialized("ops", "nightly") {
+		if time.Now().After(deadline) {
+			t.Fatal("the repository was never initialized after the backend came back")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	events.mutex.Lock()
+	attempts := len(events.events)
+	events.mutex.Unlock()
+	if attempts != 3 {
+		t.Errorf("%d attempts, want 2 that timed out and 1 that succeeded", attempts)
+	}
+}
+
+func TestResticRepositoryServiceDoesNotRetryAGoneRepository(t *testing.T) {
+	events := &eventRecorder{}
+	resticRepositories := newTestResticRepositoryService(t, newTestRepositories(t), &fakeRestic{probe: restic.ProbeReady}, events)
+	resticRepositories.retryDelay = time.Millisecond
+	resticRepositories.Initialize(context.Background(), "ops", "gone")
+	time.Sleep(50 * time.Millisecond)
+	if fields := events.only(t); fields["repository"].(map[string]any)["retry_in"] != nil {
+		t.Errorf("event %v schedules a retry for a repository that does not exist", fields)
 	}
 }
