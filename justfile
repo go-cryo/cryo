@@ -81,9 +81,25 @@ test-all: (test "-count=1" "-shuffle=on") test-e2e test-ui
 ui-install:
     cd ui && bun install --frozen-lockfile
 
-# Build the UI
-ui-check: ui-install
-    cd ui && bun run build
+# The UI gates: type-check, ui-lint, contrast, then the production build (ui/dist, embedded by the image)
+ui-check: ui-install ui-lint ui-contrast
+    cd ui && bun run check && bun run build
+
+# The design contract's mechanical rules (govengers/ui ui-lint) on the pieces and pages
+ui-lint:
+    cd ui && bun scripts/ui-lint.ts src/ui src/pages
+
+# Contrast of every token pair in the preset, light and dark
+ui-contrast:
+    cd ui && bun scripts/contrast.ts
+
+# Development: the Go server on :8080 (DEV=true) and Vite on :9000 proxying /api and /auth to it; open :9000
+dev: ui-install
+    #!/usr/bin/env bash
+    set -euo pipefail
+    trap 'kill 0' EXIT
+    DEV=true go run ./cmd/controller &
+    cd ui && bun run dev
 
 # Everything CI runs without a cluster; lint covers the code changed since main until the old packages are rewritten
 check: (lint "--new-from-rev=main") generate-check test vulncheck ui-check
