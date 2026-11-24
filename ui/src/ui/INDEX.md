@@ -13,6 +13,7 @@ The pieces this project copied from govengers/ui (copy-piece stamps each file wi
 | theme | module | 9fe8ba1 | dark mode, light mode, theme toggle |
 | tokens | module | 9fe8ba1 | design tokens (the only knob) |
 | Badge | primitive | 9fe8ba1 | badge, status label, count |
+| Brand | primitive | - | cryo logo and name (project piece, not copied) |
 | Button | primitive | 9fe8ba1 | button, action, submit |
 | Card | primitive | 9fe8ba1 | card, panel, surface |
 | Dialog | primitive | 9fe8ba1 | dialog, modal, confirm |
