@@ -14,10 +14,14 @@ import (
 	wideevent "github.com/govengers/wide-event-logger"
 	"github.com/prometheus/client_golang/prometheus"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 )
 
-// defaultStagingSize is the staging volume of a psql or s3 job without stagingSize.
-const defaultStagingSize = "1Gi"
+// The staging volume of a psql or s3 worker: its name in the pod and its size without stagingSize.
+const (
+	stagingVolumeName  = "staging"
+	defaultStagingSize = "1Gi"
+)
 
 // BackupRunServiceOptions configures a BackupRunService.
 type BackupRunServiceOptions struct {
@@ -133,7 +137,8 @@ func (s *BackupRunService) execute(ctx context.Context, job *model.BackupJob, ru
 	}
 }
 
-// runStaged creates the staging PVC, runs the worker on it and deletes the PVC whatever the outcome.
+// runStaged runs the worker on its staging volume. A PVC is created first and deleted whatever the
+// outcome; an emptyDir goes with the worker's pod.
 func (s *BackupRunService) runStaged(ctx context.Context, job *model.BackupJob, runName string) error {
 	resticRepository, err := s.resolveRepository(ctx, job)
 	if err != nil {
@@ -144,8 +149,13 @@ func (s *BackupRunService) runStaged(ctx context.Context, job *model.BackupJob, 
 		return err
 	}
 	settings := s.currentSettings(ctx)
+	event := wideevent.FromContext(ctx).String("backup.staging_volume", string(staged.volume)).String("backup.staging_size", staged.size.String())
+	if staged.volume == model.StagingVolumeEmptyDir {
+		return s.workloads.RunWorkerJob(ctx, stagedWorkerJob(job, runName, staged, "", settings))
+	}
+
 	claim := stagingClaim(job, runName, staged, settings)
-	wideevent.FromContext(ctx).String("backup.staging_size", claim.Size).String("backup.staging_storage_class", claim.StorageClassName)
+	event.String("backup.staging_storage_class", claim.StorageClassName)
 	if err := s.workloads.CreateStagingClaim(ctx, claim); err != nil {
 		return fmt.Errorf("creating staging PVC: %w", err)
 	}
@@ -194,9 +204,19 @@ func (s *BackupRunService) currentSettings(ctx context.Context) *model.Settings 
 type stagedRun struct {
 	image            string
 	env              []corev1.EnvVar
-	size             string // empty means defaultStagingSize
-	storageClassName string // empty means the settings' default storage class
-	tempDirectory    string // under /staging, passed as TEMP_DIR
+	volume           model.StagingVolume // never empty
+	size             resource.Quantity   // the PVC's size or the emptyDir's sizeLimit
+	storageClassName string              // of the PVC; empty means the settings' default storage class
+	tempDirectory    string              // under /staging, passed as TEMP_DIR
+}
+
+// stagingSize is the job's stagingSize, else defaultStagingSize.
+func stagingSize(size string) (resource.Quantity, error) {
+	quantity, err := resource.ParseQuantity(cmp.Or(size, defaultStagingSize))
+	if err != nil {
+		return resource.Quantity{}, fmt.Errorf("parsing stagingSize %q: %w", size, err)
+	}
+	return quantity, nil
 }
 
 // postgresWorker is the worker of a psql job: pg_dump into the staging volume, then restic.
@@ -208,13 +228,18 @@ func postgresWorker(job *model.BackupJob, resticRepository *model.ResticReposito
 	if postgres.CredentialSecretRef == "" {
 		return nil, errors.New("psql credentialSecretRef is required")
 	}
+	size, err := stagingSize(postgres.StagingSize)
+	if err != nil {
+		return nil, err
+	}
 	env := repositoryEnv(resticRepository)
 	env = append(env, postgresEnv(postgres.CredentialSecretRef)...)
 	env = append(env, retentionEnv(job.Retention)...)
 	return &stagedRun{
 		image:            image,
 		env:              env,
-		size:             postgres.StagingSize,
+		volume:           postgres.StagingVolume.OrDefault(),
+		size:             size,
 		storageClassName: postgres.StagingStorageClassName,
 		tempDirectory:    "/staging/psql-backup",
 	}, nil
@@ -225,6 +250,10 @@ func s3Worker(job *model.BackupJob, resticRepository *model.ResticRepository, im
 	bucket := job.S3
 	if bucket == nil {
 		return nil, errors.New("s3 config is required for s3 backup job")
+	}
+	size, err := stagingSize(bucket.StagingSize)
+	if err != nil {
+		return nil, err
 	}
 	env := repositoryEnv(resticRepository)
 	env = append(env,
@@ -241,24 +270,35 @@ func s3Worker(job *model.BackupJob, resticRepository *model.ResticRepository, im
 	return &stagedRun{
 		image:            image,
 		env:              env,
-		size:             bucket.StagingSize,
+		volume:           bucket.StagingVolume.OrDefault(),
+		size:             size,
 		storageClassName: bucket.StagingStorageClassName,
 		tempDirectory:    "/staging/s3-backup",
 	}, nil
 }
 
-// stagingClaim is the staging PVC of a run: the job's size and class, else the defaults.
+// stagingClaim is the staging PVC of a run: the job's class, else the settings' default.
 func stagingClaim(job *model.BackupJob, runName string, staged *stagedRun, settings *model.Settings) *workload.StagingClaim {
 	return &workload.StagingClaim{
 		Namespace:        job.Namespace,
 		Name:             runName + "-staging",
-		Size:             cmp.Or(staged.size, defaultStagingSize),
+		Size:             staged.size.String(),
 		StorageClassName: cmp.Or(staged.storageClassName, settings.DefaultStorageClassName),
 	}
 }
 
-// stagedWorkerJob is the worker Job of a staged run with the staging PVC mounted at /staging.
+// stagedWorkerJob is the worker Job of a staged run with its staging volume mounted at /staging: the
+// PVC claimName, or an emptyDir with the size as its sizeLimit. For the emptyDir the container requests
+// that much ephemeral storage, so the pod only lands on a node with the room; the sizeLimit is the
+// bound, there is no ephemeral-storage limit.
 func stagedWorkerJob(job *model.BackupJob, runName string, staged *stagedRun, claimName string, settings *model.Settings) *workload.WorkerJob {
+	source := corev1.VolumeSource{PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: claimName}}
+	var resources corev1.ResourceRequirements
+	if staged.volume == model.StagingVolumeEmptyDir {
+		sizeLimit := staged.size
+		source = corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{SizeLimit: &sizeLimit}}
+		resources.Requests = corev1.ResourceList{corev1.ResourceEphemeralStorage: staged.size}
+	}
 	return &workload.WorkerJob{
 		Namespace:     job.Namespace,
 		Name:          runName,
@@ -266,11 +306,9 @@ func stagedWorkerJob(job *model.BackupJob, runName string, staged *stagedRun, cl
 		Image:         staged.image,
 		TTLSeconds:    settings.JobTTLSeconds,
 		Env:           append(staged.env, corev1.EnvVar{Name: "TEMP_DIR", Value: staged.tempDirectory}),
-		Volumes: []corev1.Volume{{
-			Name:         "staging",
-			VolumeSource: corev1.VolumeSource{PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: claimName}},
-		}},
-		VolumeMounts: []corev1.VolumeMount{{Name: "staging", MountPath: "/staging"}},
+		Volumes:       []corev1.Volume{{Name: stagingVolumeName, VolumeSource: source}},
+		VolumeMounts:  []corev1.VolumeMount{{Name: stagingVolumeName, MountPath: "/staging"}},
+		Resources:     resources,
 	}
 }
 

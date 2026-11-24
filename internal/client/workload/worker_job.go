@@ -40,6 +40,7 @@ type WorkerJob struct {
 	Env           []corev1.EnvVar
 	Volumes       []corev1.Volume
 	VolumeMounts  []corev1.VolumeMount
+	Resources     corev1.ResourceRequirements // of the worker container, such as an ephemeral-storage request
 }
 
 // RunWorkerJob runs the worker Job to completion and deletes its pods. On
@@ -81,6 +82,7 @@ func newWorkerJob(worker *WorkerJob) *batchv1.Job {
 						ImagePullPolicy: corev1.PullAlways,
 						Env:             worker.Env,
 						VolumeMounts:    worker.VolumeMounts,
+						Resources:       worker.Resources,
 					}},
 					Volumes: worker.Volumes,
 				},

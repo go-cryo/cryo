@@ -54,7 +54,7 @@ func TestPostgresWorker(t *testing.T) {
 	if reference := env["AWS_ACCESS_KEY_ID"].ValueFrom.SecretKeyRef; reference.Name != "storage" {
 		t.Errorf("AWS_ACCESS_KEY_ID from Secret %s, want the host Secret", reference.Name)
 	}
-	if env["KEEP_DAILY"].Value != "7" || staged.size != "5Gi" || staged.tempDirectory != "/staging/psql-backup" {
+	if env["KEEP_DAILY"].Value != "7" || staged.size.String() != "5Gi" || staged.tempDirectory != "/staging/psql-backup" {
 		t.Errorf("staged run %+v", staged)
 	}
 
@@ -89,19 +89,45 @@ func TestS3Worker(t *testing.T) {
 	if _, found := env["KEEP_LAST"]; found {
 		t.Error("a job without retention set KEEP_LAST")
 	}
+	if staged.volume != model.StagingVolumePVC || staged.size.String() != defaultStagingSize {
+		t.Errorf("staging %s %s, want a pvc of the default size", staged.volume, staged.size.String())
+	}
 }
 
 func TestStagingClaim(t *testing.T) {
 	job := &model.BackupJob{Name: "db", Namespace: "ops"}
 	settings := &model.Settings{DefaultStorageClassName: "standard"}
 
-	claim := stagingClaim(job, "run", &stagedRun{}, settings)
-	if claim.Name != "run-staging" || claim.Size != defaultStagingSize || claim.StorageClassName != "standard" {
+	claim := stagingClaim(job, "run", &stagedRun{size: resource.MustParse("1Gi")}, settings)
+	if claim.Name != "run-staging" || claim.Size != "1Gi" || claim.StorageClassName != "standard" {
 		t.Errorf("default staging claim %+v", claim)
 	}
-	claim = stagingClaim(job, "run", &stagedRun{size: "20Gi", storageClassName: "fast"}, settings)
+	claim = stagingClaim(job, "run", &stagedRun{size: resource.MustParse("20Gi"), storageClassName: "fast"}, settings)
 	if claim.Size != "20Gi" || claim.StorageClassName != "fast" {
 		t.Errorf("configured staging claim %+v", claim)
+	}
+}
+
+func TestStagedWorkerJob(t *testing.T) {
+	job := &model.BackupJob{Name: "bucket", Namespace: "ops"}
+	settings := model.DefaultSettings()
+
+	worker := stagedWorkerJob(job, "run", &stagedRun{volume: model.StagingVolumePVC, size: resource.MustParse("20Gi")}, "run-staging", settings)
+	if claim := worker.Volumes[0].PersistentVolumeClaim; claim == nil || claim.ClaimName != "run-staging" || len(worker.Resources.Requests) != 0 {
+		t.Errorf("pvc staging: volume %+v, resources %+v", worker.Volumes[0], worker.Resources)
+	}
+
+	worker = stagedWorkerJob(job, "run", &stagedRun{volume: model.StagingVolumeEmptyDir, size: resource.MustParse("20Gi")}, "", settings)
+	emptyDir := worker.Volumes[0].EmptyDir
+	if emptyDir == nil || emptyDir.SizeLimit.String() != "20Gi" || worker.Volumes[0].PersistentVolumeClaim != nil {
+		t.Fatalf("emptyDir staging volume %+v", worker.Volumes[0])
+	}
+	request := worker.Resources.Requests[corev1.ResourceEphemeralStorage]
+	if request.String() != "20Gi" || len(worker.Resources.Limits) != 0 {
+		t.Errorf("emptyDir resources %+v, want an ephemeral-storage request of 20Gi and no limit", worker.Resources)
+	}
+	if worker.VolumeMounts[0].MountPath != "/staging" {
+		t.Errorf("mount %+v", worker.VolumeMounts[0])
 	}
 }
 
@@ -237,6 +263,52 @@ func TestBackupRunServiceExecuteSucceeds(t *testing.T) {
 	}
 	if len(fixture.failedRuns) != 0 {
 		t.Errorf("OnRunFailed called for a successful run")
+	}
+}
+
+func TestBackupRunServiceExecuteWithEmptyDirCreatesNoClaim(t *testing.T) {
+	fixture := newRunFixture(t, batchv1.JobComplete)
+	job := *testS3Job
+	job.S3 = &model.S3Config{Endpoint: "http://s3:9000", Bucket: "data", StagingVolume: model.StagingVolumeEmptyDir, StagingSize: "20Gi"}
+	ctx := context.Background()
+
+	if _, err := fixture.service.Execute(ctx, &job, "cryo-s3-bucket-1"); err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	for _, action := range fixture.clientSet.Actions() {
+		if action.GetResource().Resource == "persistentvolumeclaims" {
+			t.Errorf("emptyDir staging touched a PVC: %s", action.GetVerb())
+		}
+	}
+	worker, err := fixture.clientSet.BatchV1().Jobs("ops").Get(ctx, "cryo-s3-bucket-1", metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if volume := worker.Spec.Template.Spec.Volumes[0]; volume.EmptyDir == nil || volume.EmptyDir.SizeLimit.String() != "20Gi" {
+		t.Errorf("worker staging volume %+v, want an emptyDir with sizeLimit 20Gi", volume)
+	}
+	if request := worker.Spec.Template.Spec.Containers[0].Resources.Requests[corev1.ResourceEphemeralStorage]; request.String() != "20Gi" {
+		t.Errorf("worker container requests %s ephemeral storage, want 20Gi", request.String())
+	}
+	if fields := fixture.events.only(t); fields["backup"].(map[string]any)["staging_volume"] != "emptyDir" {
+		t.Errorf("event %v, want backup.staging_volume emptyDir", fields)
+	}
+}
+
+func TestBackupRunServiceExecuteWithPVCStagingCreatesAndDeletesTheClaim(t *testing.T) {
+	fixture := newRunFixture(t, batchv1.JobComplete)
+
+	if _, err := fixture.service.Execute(context.Background(), testS3Job, "cryo-s3-bucket-1"); err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	var verbs []string
+	for _, action := range fixture.clientSet.Actions() {
+		if action.GetResource().Resource == "persistentvolumeclaims" {
+			verbs = append(verbs, action.GetVerb())
+		}
+	}
+	if strings.Join(verbs, ",") != "create,delete" {
+		t.Errorf("PVC actions %v, want create then delete", verbs)
 	}
 }
 
