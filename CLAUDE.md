@@ -140,6 +140,7 @@ Backup jobs are stored as **Kubernetes ConfigMaps** with label `go-cryo.github.c
 - `psql`: `hostname`, `port`, `username`, `database`, `passwordSecretRef`
 - `s3`: `endpoint`, `bucket`, `credentialsSecretRef`
 - `pvc`: `claimName`, `volumeSnapshotClassName`, `snapshotRetention`, `stagingStorageClassName`
+- `psql` and `s3` staging: `stagingVolume` (`pvc`, the default, or `emptyDir`), `stagingSize` (the PVC size or the emptyDir `sizeLimit`, default `1Gi`), `stagingStorageClassName` (pvc only; combined with `emptyDir` the config is invalid). An emptyDir that outgrows its `sizeLimit` fails the run with `staging volume exceeded sizeLimit <size>` and no retry. Large buckets should keep PVC staging because emptyDir consumes node ephemeral storage.
 
 ### UI Structure (`ui/src/`)
 
