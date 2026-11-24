@@ -165,6 +165,11 @@ func TestMain(m *testing.M) {
 		fatal(ctx, "Failed to create restic repository service: %v\n", err)
 	}
 
+	settingsService, err := service.NewSettingsService(&service.SettingsServiceOptions{Settings: settingsRepository})
+	if err != nil {
+		fatal(ctx, "Failed to create settings service: %v\n", err)
+	}
+
 	// Create server with all components wired
 	probes, err := health.New(nil)
 	if err != nil {
@@ -184,7 +189,7 @@ func TestMain(m *testing.M) {
 		BackupJobProvider:  backupJobs,
 		Scheduler:          sched,
 		RunStore:           backupRuns,
-		SettingsProvider:   settingsRepository,
+		SettingsProvider:   settingsService,
 	})
 	if err != nil {
 		fatal(ctx, "Failed to create server: %v\n", err)

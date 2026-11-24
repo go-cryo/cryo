@@ -465,6 +465,7 @@ func watchChanges(watches *kubernetes.Informers, services *serviceLayer, backupS
 type serviceLayer struct {
 	hosts        *service.HostService
 	repositories *service.ResticRepositoryService
+	settings     *service.SettingsService
 }
 
 func newServices(stores *providers, emitter wideevent.Emitter) (*serviceLayer, error) {
@@ -480,7 +481,11 @@ func newServices(stores *providers, emitter wideevent.Emitter) (*serviceLayer, e
 	if err != nil {
 		return nil, fmt.Errorf("create restic repository service: %w", err)
 	}
-	return &serviceLayer{hosts: hosts, repositories: resticRepositories}, nil
+	settings, err := service.NewSettingsService(&service.SettingsServiceOptions{Settings: stores.settings})
+	if err != nil {
+		return nil, fmt.Errorf("create settings service: %w", err)
+	}
+	return &serviceLayer{hosts: hosts, repositories: resticRepositories, settings: settings}, nil
 }
 
 func newServer(
@@ -507,7 +512,7 @@ func newServer(
 		BackupJobProvider:  stores.backupJob,
 		Scheduler:          backupScheduler,
 		RunStore:           stores.runStore,
-		SettingsProvider:   stores.settings,
+		SettingsProvider:   services.settings,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("create server: %w", err)
