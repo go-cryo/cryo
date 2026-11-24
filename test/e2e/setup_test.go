@@ -21,7 +21,9 @@ import (
 	"github.com/go-cryo/cryo/internal/scheduler"
 	"github.com/go-cryo/cryo/internal/server"
 	"github.com/go-cryo/cryo/internal/settings"
+	"github.com/govengers/telemetry/health"
 	wideevent "github.com/govengers/wide-event-logger"
+	"github.com/prometheus/client_golang/prometheus"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/dynamic"
@@ -121,6 +123,10 @@ func TestMain(m *testing.M) {
 	sched.Start()
 
 	// Create server with all components wired
+	probes, err := health.New(nil)
+	if err != nil {
+		fatal(ctx, "Failed to create health probes: %v\n", err)
+	}
 	srv, err := server.NewServer(&server.ServerOptions{
 		ServiceVersion:     "test",
 		DevMode:            false,
@@ -129,6 +135,8 @@ func TestMain(m *testing.M) {
 		HealthEndpoint:     "/health",
 		StaticHosting:      false,
 		Emitter:            wideevent.EmitterFunc(func(*wideevent.Event) {}),
+		Health:             probes,
+		MetricsRegisterer:  prometheus.NewRegistry(),
 		HostProvider:       hostProvider,
 		RepositoryProvider: repoProvider,
 		BackupJobProvider:  bjProvider,

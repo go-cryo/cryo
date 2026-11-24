@@ -19,8 +19,11 @@ import (
 	"github.com/go-cryo/cryo/internal/scheduler"
 	"github.com/go-cryo/cryo/internal/settings"
 	"github.com/go-cryo/cryo/internal/web"
+	telemetrygin "github.com/govengers/telemetry/ginadapter"
+	"github.com/govengers/telemetry/health"
 	wideevent "github.com/govengers/wide-event-logger"
 	"github.com/govengers/wide-event-logger/ginadapter"
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/rs/zerolog/log"
 )
 
@@ -32,9 +35,11 @@ type ServerOptions struct {
 	StaticHosting      bool
 	UiProxyUrl         string
 	HealthEndpoint     string
-	Emitter            wideevent.Emitter // receives the wide event of every request; required
-	LogUIRequests      bool              // keeps the events of UI asset requests (ACCESS_LOGS=ui)
-	DrainDelay         time.Duration     // between the end of Run's context and the shutdown
+	Emitter            wideevent.Emitter     // receives the wide event of every request; required
+	LogUIRequests      bool                  // keeps the events of UI asset requests (ACCESS_LOGS=ui)
+	DrainDelay         time.Duration         // between the end of Run's context and the shutdown
+	Health             *health.Health        // liveness and readiness probes; required
+	MetricsRegisterer  prometheus.Registerer // receives the request metrics; required
 	HostProvider       repositoryhost.Provider
 	RepositoryProvider repository.Provider
 	ResticService      *restic.Service
@@ -62,8 +67,8 @@ type Server struct {
 }
 
 func NewServer(options *ServerOptions) (*Server, error) {
-	if options == nil || options.Emitter == nil {
-		return nil, errors.New("server options with an Emitter are required")
+	if options == nil || options.Emitter == nil || options.Health == nil || options.MetricsRegisterer == nil {
+		return nil, errors.New("server options with Emitter, Health and MetricsRegisterer are required")
 	}
 
 	server := &Server{
@@ -89,9 +94,13 @@ func NewServer(options *ServerOptions) (*Server, error) {
 	if err != nil {
 		return nil, fmt.Errorf("create wide event middleware: %w", err)
 	}
+	requestMetrics, err := telemetrygin.NewMetricsMiddleware(metricsOptions(options))
+	if err != nil {
+		return nil, fmt.Errorf("create request metrics middleware: %w", err)
+	}
 
 	server.Engine = engine
-	server.Engine.Use(recovery(), wideEvents)
+	server.Engine.Use(recovery(), wideEvents, requestMetrics)
 	server.HttpServer = newHTTPServer(options.Port, engine)
 
 	if server.Options.DevMode {
@@ -109,7 +118,7 @@ func NewServer(options *ServerOptions) (*Server, error) {
 
 func (s *Server) RegisterRoutes() error {
 	// Public routes — always accessible without auth
-	s.registerHealthRoute()
+	s.registerHealthRoutes()
 	s.registerVersionRoute()
 	s.registerAuthInfoRoute()
 
@@ -162,7 +171,7 @@ func (s *Server) combinedAuth() gin.HandlerFunc {
 
 	publicPaths := []string{
 		s.Options.HealthEndpoint,
-		s.Options.ApiBaseUrl + s.Options.HealthEndpoint,
+		legacyHealthRoute(s.Options),
 		s.Options.ApiBaseUrl + "/version",
 		s.Options.ApiBaseUrl + "/auth/info",
 		s.Options.ApiBaseUrl + "/auth/login",

@@ -1,6 +1,7 @@
 package kubernetes
 
 import (
+	"context"
 	"os"
 
 	"github.com/rs/zerolog/log"
@@ -79,6 +80,12 @@ func NewClient(options *ClientOptions) (*Client, error) {
 	clusterClient.TestConnection()
 
 	return clusterClient, nil
+}
+
+// Ping asks the apiserver for its version: a cheap call that every client may make, for the readiness
+// probe.
+func (c *Client) Ping(ctx context.Context) error {
+	return c.ClientSet.Discovery().RESTClient().Get().AbsPath("/version").Do(ctx).Error()
 }
 
 func (c *Client) TestConnection() (bool, error) {

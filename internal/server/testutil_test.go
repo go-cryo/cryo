@@ -13,7 +13,9 @@ import (
 	"github.com/go-cryo/cryo/internal/repository"
 	"github.com/go-cryo/cryo/internal/repositoryhost"
 	"github.com/go-cryo/cryo/internal/settings"
+	"github.com/govengers/telemetry/health"
 	wideevent "github.com/govengers/wide-event-logger"
+	"github.com/prometheus/client_golang/prometheus"
 )
 
 func init() {
@@ -257,6 +259,15 @@ func (m *mockSettingsProvider) Update(_ context.Context, req *settings.UpdateSet
 
 var discardEvents = wideevent.EmitterFunc(func(*wideevent.Event) {})
 
+func newTestProbes(t *testing.T) *health.Health {
+	t.Helper()
+	probes, err := health.New(nil)
+	if err != nil {
+		t.Fatalf("health.New: %v", err)
+	}
+	return probes
+}
+
 type testServer struct {
 	router           *gin.Engine
 	hostProvider     *mockHostProvider
@@ -280,6 +291,8 @@ func setupTestServer(t *testing.T) *testServer {
 		ApiBaseUrl:     "/api/v1",
 		StaticHosting:  false,
 		Emitter:        discardEvents,
+		Health:         newTestProbes(t),
+		MetricsRegisterer: prometheus.NewRegistry(),
 		HealthEndpoint: "/health",
 		HostProvider:   hp,
 		RepositoryProvider: rp,
@@ -293,7 +306,7 @@ func setupTestServer(t *testing.T) *testServer {
 	// Register only the API routes we need for testing, avoiding
 	// event.RegisterWebsocketManager and web.RegisterUI which have
 	// side effects (goroutines, embedded FS) unsuitable for unit tests.
-	srv.registerHealthRoute()
+	srv.registerHealthRoutes()
 	srv.registerVersionRoute()
 	apiGroup := srv.Engine.Group("/api/v1")
 	srv.registerHostRoutes(apiGroup)
@@ -383,6 +396,8 @@ func setupTestServerNoScheduler(t *testing.T) *testServer {
 		ApiBaseUrl:         "/api/v1",
 		StaticHosting:      false,
 		Emitter:            discardEvents,
+		Health:             newTestProbes(t),
+		MetricsRegisterer:  prometheus.NewRegistry(),
 		HealthEndpoint:     "/health",
 		HostProvider:       hp,
 		RepositoryProvider: rp,

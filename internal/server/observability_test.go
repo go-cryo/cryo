@@ -9,6 +9,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	wideevent "github.com/govengers/wide-event-logger"
+	"github.com/prometheus/client_golang/prometheus"
 )
 
 // eventRecorder collects the emitted wide events.
@@ -34,10 +35,12 @@ func newObservedServer(t *testing.T, logUIRequests bool) (*Server, *eventRecorde
 	t.Helper()
 	recorder := &eventRecorder{}
 	srv, err := NewServer(&ServerOptions{
-		ApiBaseUrl:     "/api/v1",
-		HealthEndpoint: "/health",
-		Emitter:        recorder,
-		LogUIRequests:  logUIRequests,
+		ApiBaseUrl:        "/api/v1",
+		HealthEndpoint:    "/health",
+		Emitter:           recorder,
+		LogUIRequests:     logUIRequests,
+		Health:            newTestProbes(t),
+		MetricsRegisterer: prometheus.NewRegistry(),
 	})
 	if err != nil {
 		t.Fatalf("NewServer: %v", err)

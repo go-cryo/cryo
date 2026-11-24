@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"os/signal"
 	"runtime/debug"
@@ -13,7 +14,10 @@ import (
 	"time"
 
 	"github.com/govengers/config/v2"
+	"github.com/govengers/telemetry"
+	"github.com/govengers/telemetry/health"
 	wideevent "github.com/govengers/wide-event-logger"
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 	"github.com/rs/zerolog/pkgerrors"
@@ -41,6 +45,8 @@ const (
 	oidcCallbackPath = "/auth/oidc/callback"
 	// drainDelay keeps serving after SIGTERM until endpoints and load balancers dropped the pod.
 	drainDelay = 5 * time.Second
+	// metricsShutdownTimeout bounds the metrics server's shutdown after the API server drained.
+	metricsShutdownTimeout = 5 * time.Second
 )
 
 // Configuration holds every environment value, loaded and validated once at startup (CFG-001, CFG-006).
@@ -49,6 +55,7 @@ type Configuration struct {
 	LogLevel            string
 	AccessLogs          []string
 	Port                int
+	MetricsPort         int
 	APIBaseURL          string
 	HealthEndpoint      string
 	DevMode             bool
@@ -107,10 +114,6 @@ func run() error {
 	}
 	config.Print()
 	setupLogging(configuration)
-	emitter, err := newEmitter(configuration)
-	if err != nil {
-		return err
-	}
 
 	kubernetesClient, err := kubernetes.NewClient(&kubernetes.ClientOptions{
 		Namespace:      configuration.TargetNamespace,
@@ -120,6 +123,10 @@ func run() error {
 		return fmt.Errorf("create kubernetes client: %w", err)
 	}
 	stores := newProviders(kubernetesClient, configuration.TargetNamespace)
+	signals, err := newObservability(configuration, kubernetesClient)
+	if err != nil {
+		return err
+	}
 
 	backupExecutor, err := newExecutor(configuration, kubernetesClient, stores)
 	if err != nil {
@@ -136,21 +143,37 @@ func run() error {
 	}
 	backupScheduler.Start()
 
-	apiServer, err := newServer(configuration, emitter, kubernetesClient, stores, backupScheduler)
+	apiServer, err := newServer(configuration, signals, kubernetesClient, stores, backupScheduler)
 	if err != nil {
 		return err
 	}
-	return serveUntilShutdown(ctx, apiServer, backupScheduler)
+	return serveUntilShutdown(ctx, apiServer, signals.metricsServer, backupScheduler)
 }
 
-// serveUntilShutdown serves until SIGTERM, then drains the API server and stops the scheduler. Backups
-// that already started keep their Kubernetes Jobs.
-func serveUntilShutdown(ctx context.Context, apiServer *server.Server, backupScheduler *scheduler.Scheduler) error {
+// serveUntilShutdown serves the API and the metrics until SIGTERM, then drains the API server, stops
+// the scheduler and the metrics server. Backups that already started keep their Kubernetes Jobs.
+func serveUntilShutdown(ctx context.Context, apiServer *server.Server, metricsServer *http.Server, backupScheduler *scheduler.Scheduler) error {
+	serverContext, stopServer := context.WithCancel(ctx)
+	defer stopServer()
+	metricsErrors := make(chan error, 1)
+	go func() {
+		metricsErrors <- recovering(metricsServer.ListenAndServe)()
+		stopServer() // a metrics listener that fails takes the API server down with it
+	}()
+
 	log.Info().Msg("controller started")
-	serveError := apiServer.Run(ctx)
+	serveError := apiServer.Run(serverContext)
 	backupScheduler.Stop()
+
+	shutdownContext, cancel := context.WithTimeout(context.WithoutCancel(ctx), metricsShutdownTimeout)
+	defer cancel()
+	shutdownError := metricsServer.Shutdown(shutdownContext)
+	metricsError := <-metricsErrors
+	if errors.Is(metricsError, http.ErrServerClosed) {
+		metricsError = nil
+	}
 	log.Info().Msg("controller stopped")
-	return serveError
+	return errors.Join(serveError, shutdownError, metricsError)
 }
 
 func loadConfiguration() (*Configuration, error) {
@@ -172,6 +195,7 @@ func configurationValues(configuration *Configuration) []config.Value {
 		config.String("LOG_LEVEL").NotEmpty().Default("info").Into(&configuration.LogLevel),
 		config.StringArray("ACCESS_LOGS").Default([]string{}).Into(&configuration.AccessLogs),
 		config.Int("PORT").Default(8080).Into(&configuration.Port),
+		config.Int("METRICS_PORT").Default(9090).Into(&configuration.MetricsPort),
 		config.String("API_BASE_URL").Default(apiBaseURL).Into(&configuration.APIBaseURL),
 		config.String("HEALTH_ENDPOINT").Default("/health").Into(&configuration.HealthEndpoint),
 		config.Bool("DEV").Default(false).Into(&configuration.DevMode),
@@ -269,6 +293,42 @@ func setupLogging(configuration *Configuration) {
 		logger = logger.Output(zerolog.ConsoleWriter{Out: os.Stdout, TimeFormat: timeLayout})
 	}
 	log.Logger = logger.With().Caller().Logger()
+}
+
+// observability holds what the controller reports through: the wide event emitter, the metrics
+// registry with its internal server, and the health probes.
+type observability struct {
+	emitter       wideevent.Emitter
+	registry      *prometheus.Registry
+	metricsServer *http.Server
+	probes        *health.Health
+}
+
+// newObservability builds the emitter, the metrics registry and server on METRICS_PORT (MET-001,
+// MET-002), and the probes, whose readiness needs the apiserver (LAY-004).
+func newObservability(configuration *Configuration, kubernetesClient *kubernetes.Client) (*observability, error) {
+	emitter, err := newEmitter(configuration)
+	if err != nil {
+		return nil, err
+	}
+	registry := telemetry.NewRegistry()
+	metricsServer, err := telemetry.NewMetricsServer(&telemetry.MetricsServerOptions{
+		Registry: registry,
+		Address:  fmt.Sprintf(":%d", configuration.MetricsPort),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("create metrics server: %w", err)
+	}
+	probes, err := health.New(&health.Options{
+		Checks: map[string]health.Check{"kubernetes": kubernetesClient.Ping},
+		OnCheckFailure: func(name string, err error) {
+			wideevent.Begin(emitter, "readiness.check").String("check", name).Failure(err).Emit()
+		},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("create health probes: %w", err)
+	}
+	return &observability{emitter: emitter, registry: registry, metricsServer: metricsServer, probes: probes}, nil
 }
 
 // newEmitter writes wide events as JSON lines, or as readable blocks in development (LOG-013).
@@ -401,7 +461,7 @@ func initializeRepository(ctx context.Context, stores *providers, namespace, nam
 
 func newServer(
 	configuration *Configuration,
-	emitter wideevent.Emitter,
+	signals *observability,
 	kubernetesClient *kubernetes.Client,
 	stores *providers,
 	backupScheduler *scheduler.Scheduler,
@@ -410,8 +470,10 @@ func newServer(
 		ServiceVersion:     version,
 		DevMode:            configuration.DevMode,
 		Port:               configuration.Port,
-		Emitter:            emitter,
+		Emitter:            signals.emitter,
 		DrainDelay:         drainDelay,
+		Health:             signals.probes,
+		MetricsRegisterer:  signals.registry,
 		LogUIRequests:      slices.Contains(configuration.AccessLogs, "ui"),
 		ApiBaseUrl:         configuration.APIBaseURL,
 		HealthEndpoint:     configuration.HealthEndpoint,

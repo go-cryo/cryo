@@ -28,9 +28,9 @@ func newHTTPServer(port int, handler http.Handler) *http.Server {
 	}
 }
 
-// Run serves until ctx ends, then waits DrainDelay so load balancers stop routing to the process, and
-// shuts down: in-flight requests finish within shutdownTimeout (LAY-003). It returns early when the
-// listener fails.
+// Run serves until ctx ends, then fails readiness and waits DrainDelay so load balancers stop routing to
+// the process, and shuts down: in-flight requests finish within shutdownTimeout (LAY-003). It returns
+// early when the listener fails.
 func (s *Server) Run(ctx context.Context) error {
 	serveErrors := make(chan error, 1)
 	go func() { serveErrors <- recovering(s.HttpServer.ListenAndServe)() }()
@@ -41,6 +41,7 @@ func (s *Server) Run(ctx context.Context) error {
 	case <-ctx.Done():
 	}
 
+	s.Options.Health.SetDraining()
 	time.Sleep(s.Options.DrainDelay)
 	shutdownContext, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
 	defer cancel()

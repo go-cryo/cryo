@@ -4,6 +4,7 @@ package e2e
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -31,6 +32,23 @@ func TestE2E_HealthAndVersion(t *testing.T) {
 		json.NewDecoder(resp.Body).Decode(&body)
 		if body["status"] != "ok" {
 			t.Fatalf("expected status ok, got %q", body["status"])
+		}
+	})
+
+	t.Run("liveness and readiness answer without a session", func(t *testing.T) {
+		for _, route := range []string{"/api/health", "/api/ready"} {
+			req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, serverURL+route, nil)
+			if err != nil {
+				t.Fatalf("build request: %v", err)
+			}
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatalf("GET %s failed: %v", route, err)
+			}
+			_ = resp.Body.Close()
+			if resp.StatusCode != http.StatusOK {
+				t.Fatalf("GET %s: expected 200, got %d", route, resp.StatusCode)
+			}
 		}
 	})
 
