@@ -109,6 +109,11 @@ func (a *Authentication) Run(ctx context.Context) error {
 	return nil
 }
 
+// OIDCReady reports whether the OIDC login serves: discovery succeeded. It is false without OIDC.
+func (a *Authentication) OIDCReady() bool {
+	return a.oidc != nil && a.oidc.ready()
+}
+
 // Routes are GET /auth/info (public), GET /auth/me (behind the Guard) and the providers' login and logout
 // routes. Register them on the router root.
 func (a *Authentication) Routes() []auth.Route {

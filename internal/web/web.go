@@ -48,8 +48,8 @@ func GetEmbeddedFileHandler() gin.HandlerFunc {
 	}
 
 	return gin.HandlerFunc(func(c *gin.Context) {
-		// Skip API, websocket, and auth routes
-		if strings.HasPrefix(c.Request.URL.Path, "/api/") || strings.HasPrefix(c.Request.URL.Path, "/ws") || strings.HasPrefix(c.Request.URL.Path, "/auth/") {
+		// Skip the API (socket included) and the auth routes
+		if strings.HasPrefix(c.Request.URL.Path, "/api/") || strings.HasPrefix(c.Request.URL.Path, "/auth/") {
 			c.Next()
 			return
 		}

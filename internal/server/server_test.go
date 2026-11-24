@@ -1,0 +1,242 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/gorilla/websocket"
+	"github.com/govengers/auth/authorization"
+	"github.com/govengers/livewire"
+	"github.com/govengers/telemetry/health"
+	wideevent "github.com/govengers/wide-event-logger"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/testutil"
+	"github.com/stretchr/testify/require"
+	"k8s.io/client-go/kubernetes/fake"
+
+	"github.com/go-cryo/cryo/internal/authentication"
+	"github.com/go-cryo/cryo/internal/livewireadapter"
+	"github.com/go-cryo/cryo/internal/repository"
+)
+
+func TestMain(m *testing.M) {
+	gin.SetMode(gin.TestMode)
+	os.Exit(m.Run())
+}
+
+// eventRecorder collects the emitted wide events.
+type eventRecorder struct {
+	mutex  sync.Mutex
+	events []*wideevent.Event
+}
+
+func (r *eventRecorder) Emit(we *wideevent.Event) {
+	r.mutex.Lock()
+	defer r.mutex.Unlock()
+	r.events = append(r.events, we)
+}
+
+func (r *eventRecorder) recorded() []*wideevent.Event {
+	r.mutex.Lock()
+	defer r.mutex.Unlock()
+	return append([]*wideevent.Event(nil), r.events...)
+}
+
+type item struct {
+	ID string `json:"id"`
+}
+
+// testServer is the production router through NewServer on a one-list API, behind the password login
+// without any user: every guarded request is refused.
+type testServer struct {
+	*Server
+	events   *eventRecorder
+	registry *prometheus.Registry
+}
+
+func newTestServer(t *testing.T, logUIRequests bool) *testServer {
+	t.Helper()
+	declarations, err := livewire.NewRegistry(&livewire.RegistryOptions{BasePath: "/api/v1"})
+	require.NoError(t, err)
+	require.NoError(t, declarations.Add(livewire.NewList("items", "/items", &livewire.ListOptions[item, livewire.NoParameters]{
+		Read: authorization.IsUser(),
+		Load: func(context.Context, *livewire.NoParameters) ([]item, error) { return []item{{ID: "one"}}, nil },
+	})))
+	users, err := repository.NewUserRepository(&repository.UserRepositoryOptions{ClientSet: fake.NewClientset(), Namespace: "cryo"})
+	require.NoError(t, err)
+	authenticator, err := authentication.New(&authentication.Options{
+		PasswordEnabled: true,
+		Users:           users,
+		EncryptionKey:   []byte("0123456789abcdef0123456789abcdef"),
+		InsecureCookie:  true,
+	})
+	require.NoError(t, err)
+	engine, err := livewire.NewEngine(&livewire.EngineOptions{
+		Registry: declarations, IdentitySource: authenticator, Transactor: livewireadapter.NewTransactor(), SameHostOnly: true,
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = engine.Close(context.Background()) })
+	probes, err := health.New(nil)
+	require.NoError(t, err)
+	recorder := &eventRecorder{}
+	registry := prometheus.NewRegistry()
+	srv, err := NewServer(&Options{
+		ServiceVersion:    "test",
+		HealthEndpoint:    "/health",
+		Emitter:           recorder,
+		LogUIRequests:     logUIRequests,
+		Health:            probes,
+		MetricsRegisterer: registry,
+		Engine:            engine,
+		Authentication:    authenticator,
+	})
+	require.NoError(t, err)
+	return &testServer{Server: srv, events: recorder, registry: registry}
+}
+
+func (s *testServer) serve(target string) *httptest.ResponseRecorder {
+	response := httptest.NewRecorder()
+	s.Engine.ServeHTTP(response, httptest.NewRequestWithContext(context.Background(), http.MethodGet, target, nil))
+	return response
+}
+
+func requestField(we *wideevent.Event, key string) any {
+	request, _ := we.FieldsMap()["request"].(map[string]any)
+	return request[key]
+}
+
+func TestGuardedAPIAnswers401AndProbesAnswerWithoutSession(t *testing.T) {
+	t.Parallel()
+	srv := newTestServer(t, false)
+
+	response := srv.serve("/api/v1/items")
+	require.Equal(t, http.StatusUnauthorized, response.Code)
+	var body livewire.ErrorBody
+	require.NoError(t, json.Unmarshal(response.Body.Bytes(), &body))
+	require.Equal(t, livewire.CodeUnauthenticated, body.Code)
+
+	for _, route := range []string{"/api/health", "/api/ready", "/api/v1/health"} {
+		require.Equal(t, http.StatusOK, srv.serve(route).Code, route)
+	}
+	require.Contains(t, srv.serve("/api/v1/health").Body.String(), `"status":"ok"`)
+	require.Len(t, srv.events.recorded(), 1, "only the refused request is an event, the probes are none")
+	require.Equal(t, 1, testutil.CollectAndCount(srv.registry, "cryo_http_requests_total"), "the probes are not measured")
+
+	require.Equal(t, http.StatusOK, srv.serve("/auth/info").Code)
+	version := srv.serve("/api/v1/version")
+	require.Equal(t, http.StatusOK, version.Code)
+	require.JSONEq(t, `{"version":"test"}`, version.Body.String())
+}
+
+func TestSocketWithoutSessionCloses4401(t *testing.T) {
+	t.Parallel()
+	srv := newTestServer(t, false)
+	httpServer := httptest.NewServer(srv.Engine)
+	t.Cleanup(httpServer.Close)
+
+	url := "ws" + strings.TrimPrefix(httpServer.URL, "http") + "/api/v1/socket"
+	connection, response, err := websocket.DefaultDialer.DialContext(t.Context(), url, http.Header{"Origin": {httpServer.URL}})
+	require.NoError(t, err, "the upgrade is outside the guard")
+	defer response.Body.Close()
+	defer connection.Close()
+	require.NoError(t, connection.SetReadDeadline(time.Now().Add(5*time.Second)))
+	_, _, err = connection.ReadMessage()
+	var closed *websocket.CloseError
+	require.True(t, errors.As(err, &closed), "%v", err)
+	require.Equal(t, 4401, closed.Code)
+}
+
+func TestRequestEventRedactsQueryValuesButPath(t *testing.T) {
+	t.Parallel()
+	srv := newTestServer(t, false)
+
+	srv.serve("/api/v1/items?path=/data&code=oauth-code")
+
+	events := srv.events.recorded()
+	require.Len(t, events, 1)
+	require.Equal(t, "code=redacted&path=%2Fdata", requestField(events[0], "query"))
+}
+
+func TestUIRequestEventsNeedLogUIRequests(t *testing.T) {
+	t.Parallel()
+	for _, logUIRequests := range []bool{false, true} {
+		srv := newTestServer(t, logUIRequests)
+
+		srv.serve("/assets/app.js")
+		srv.serve("/api/v1/items")
+
+		want := 1
+		if logUIRequests {
+			want = 2
+		}
+		require.Len(t, srv.events.recorded(), want, "LogUIRequests=%v", logUIRequests)
+	}
+}
+
+func TestPanicAnswers500WithTheErrorBodyAndIsRecorded(t *testing.T) {
+	t.Parallel()
+	srv := newTestServer(t, false)
+	srv.Engine.GET("/api/v1/panic", func(*gin.Context) { panic("boom") })
+
+	response := srv.serve("/api/v1/panic")
+	require.Equal(t, http.StatusInternalServerError, response.Code)
+	require.NotContains(t, response.Body.String(), "boom")
+	require.Contains(t, response.Body.String(), `"code":"internal"`)
+	events := srv.events.recorded()
+	require.Len(t, events, 1)
+	require.True(t, events[0].HasError())
+}
+
+func TestRunFailsReadinessWhileDraining(t *testing.T) {
+	t.Parallel()
+	srv := newTestServer(t, false)
+	srv.HTTPServer.Addr = "127.0.0.1:0"
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	require.NoError(t, srv.Run(ctx))
+	require.Equal(t, http.StatusServiceUnavailable, srv.serve("/api/ready").Code)
+}
+
+func TestLongReadsOutliveTheWriteTimeout(t *testing.T) {
+	t.Parallel()
+	slow := func(ginContext *gin.Context) {
+		time.Sleep(200 * time.Millisecond)
+		ginContext.String(http.StatusOK, "done")
+	}
+	engine := gin.New()
+	engine.Use(liftWriteDeadline("/api/v1"))
+	engine.GET("/api/v1"+longReads[0], slow)
+	engine.GET("/api/v1/repositories/:namespace/:name", slow)
+	testServer := httptest.NewUnstartedServer(engine)
+	testServer.Config.WriteTimeout = 50 * time.Millisecond
+	testServer.Start()
+	defer testServer.Close()
+
+	get := func(path string) (string, error) {
+		request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, testServer.URL+path, nil)
+		require.NoError(t, err)
+		response, err := testServer.Client().Do(request)
+		if err != nil {
+			return "", err
+		}
+		defer response.Body.Close()
+		body, err := io.ReadAll(response.Body)
+		return string(body), err
+	}
+	body, err := get("/api/v1/repositories/cryo/backups/check")
+	require.NoError(t, err)
+	require.Equal(t, "done", body)
+	_, err = get("/api/v1/repositories/cryo/backups")
+	require.Error(t, err, "every other route keeps the write timeout")
+}

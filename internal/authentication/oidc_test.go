@@ -307,9 +307,12 @@ func TestOIDCRoutesAnswer503UntilDiscoverySucceeds(t *testing.T) {
 	if status, _ := server.do(t, http.MethodGet, oidcLoginPath, ""); status != http.StatusServiceUnavailable {
 		t.Fatalf("login while the issuer is down: %d, want 503", status)
 	}
+	if authentication.OIDCReady() {
+		t.Fatal("OIDCReady while the issuer is down")
+	}
 
 	issuer.status.Store(0)
-	waitFor(t, func() bool { return authentication.oidc.handlers.Load() != nil })
+	waitFor(t, authentication.OIDCReady)
 	if status, _ := server.do(t, http.MethodGet, oidcLoginPath, ""); status != http.StatusFound {
 		t.Fatalf("login after the issuer recovered: %d, want 302 to the issuer", status)
 	}

@@ -33,7 +33,7 @@ func newHTTPServer(port int, handler http.Handler) *http.Server {
 // early when the listener fails.
 func (s *Server) Run(ctx context.Context) error {
 	serveErrors := make(chan error, 1)
-	go func() { serveErrors <- Recovering(s.HttpServer.ListenAndServe)() }()
+	go func() { serveErrors <- Recovering(s.HTTPServer.ListenAndServe)() }()
 
 	select {
 	case err := <-serveErrors:
@@ -45,8 +45,8 @@ func (s *Server) Run(ctx context.Context) error {
 	time.Sleep(s.Options.DrainDelay)
 	shutdownContext, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
 	defer cancel()
-	if err := s.HttpServer.Shutdown(shutdownContext); err != nil {
-		return errors.Join(fmt.Errorf("shut down http server: %w", err), s.HttpServer.Close())
+	if err := s.HTTPServer.Shutdown(shutdownContext); err != nil {
+		return errors.Join(fmt.Errorf("shut down http server: %w", err), s.HTTPServer.Close())
 	}
 	return nil
 }

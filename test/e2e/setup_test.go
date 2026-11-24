@@ -13,12 +13,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-cryo/cryo/internal/auth"
+	"github.com/go-cryo/cryo/internal/authentication"
 	"github.com/go-cryo/cryo/internal/client/restic"
 	"github.com/go-cryo/cryo/internal/client/workload"
+	"github.com/go-cryo/cryo/internal/controller"
+	"github.com/go-cryo/cryo/internal/livewireadapter"
 	"github.com/go-cryo/cryo/internal/repository"
 	"github.com/go-cryo/cryo/internal/server"
 	"github.com/go-cryo/cryo/internal/service"
+	"github.com/govengers/livewire"
 	"github.com/govengers/telemetry/health"
 	wideevent "github.com/govengers/wide-event-logger"
 	"github.com/prometheus/client_golang/prometheus"
@@ -184,49 +187,64 @@ func TestMain(m *testing.M) {
 		fatal(ctx, "Failed to create backup job service: %v\n", err)
 	}
 
-	// Create server with all components wired
+	// The API as the controller serves it, behind the password login. InsecureCookie keeps the session
+	// cookie without Secure: the cookie jar sends no Secure cookie to the plain-http test server.
+	users, err := repository.NewUserRepository(&repository.UserRepositoryOptions{ClientSet: cs, Namespace: testNamespace})
+	if err != nil {
+		fatal(ctx, "Failed to create user repository: %v\n", err)
+	}
+	if _, err := authentication.EnsureAdmin(ctx, users, adminUsername, adminSecretName); err != nil {
+		fatal(ctx, "Failed to create the admin: %v\n", err)
+	}
+	sessionKeys, err := repository.NewSessionKeyRepository(&repository.SessionKeyRepositoryOptions{ClientSet: cs, Namespace: testNamespace, SecretName: sessionSecretName})
+	if err != nil {
+		fatal(ctx, "Failed to create session key repository: %v\n", err)
+	}
+	encryptionKey, err := sessionKeys.EncryptionKey(ctx)
+	if err != nil {
+		fatal(ctx, "Failed to read the session key: %v\n", err)
+	}
+	authenticator, err := authentication.New(&authentication.Options{
+		PasswordEnabled: true,
+		Users:           users,
+		EncryptionKey:   encryptionKey,
+		InsecureCookie:  true,
+	})
+	if err != nil {
+		fatal(ctx, "Failed to create authentication: %v\n", err)
+	}
+	registry, err := controller.Declare(&controller.Options{
+		Hosts: hostService, Repositories: resticRepositoryService, BackupJobs: backupJobService, Settings: settingsService,
+	})
+	if err != nil {
+		fatal(ctx, "Failed to declare the API: %v\n", err)
+	}
+	engine, err := livewire.NewEngine(&livewire.EngineOptions{
+		Registry:         registry,
+		IdentitySource:   authenticator,
+		Transactor:       livewireadapter.NewTransactor(),
+		IdempotencyStore: livewireadapter.NewIdempotencyStore(),
+		SameHostOnly:     true,
+	})
+	if err != nil {
+		fatal(ctx, "Failed to create the livewire engine: %v\n", err)
+	}
 	probes, err := health.New(nil)
 	if err != nil {
 		fatal(ctx, "Failed to create health probes: %v\n", err)
 	}
-	srv, err := server.NewServer(&server.ServerOptions{
-		ServiceVersion:     "test",
-		DevMode:            false,
-		Port:               0,
-		ApiBaseUrl:         "/api/v1",
-		HealthEndpoint:     "/health",
-		Emitter:            wideevent.EmitterFunc(func(*wideevent.Event) {}),
-		Health:             probes,
-		MetricsRegisterer:  prometheus.NewRegistry(),
-		HostProvider:       hostService,
-		RepositoryProvider: resticRepositoryService,
-		BackupJobProvider:  backupJobService,
-		SettingsProvider:   settingsService,
+	srv, err := server.NewServer(&server.Options{
+		ServiceVersion:    "test",
+		HealthEndpoint:    "/health",
+		Emitter:           wideevent.EmitterFunc(func(*wideevent.Event) {}),
+		Health:            probes,
+		MetricsRegisterer: prometheus.NewRegistry(),
+		Engine:            engine,
+		Authentication:    authenticator,
 	})
 	if err != nil {
 		fatal(ctx, "Failed to create server: %v\n", err)
 	}
-
-	// Enable BasicAuth so the suite exercises the auth-protected API surface
-	// exactly as production does. DevMode=true on the handler keeps the session
-	// cookie non-Secure so it survives the plain-HTTP httptest server.
-	sessionKeys, err := auth.EnsureSessionKeys(cs, testNamespace, sessionSecretName)
-	if err != nil {
-		fatal(ctx, "Failed to ensure session keys: %v\n", err)
-	}
-	basicAuthHandler, err := auth.NewBasicAuthHandler(srv.Engine, cs, testNamespace, &auth.BasicAuthHandlerOptions{
-		AdminUsername:   adminUsername,
-		AdminSecretName: adminSecretName,
-		SessionKeys:     sessionKeys,
-		DevMode:         true,
-		ApiBaseUrl:      "/api/v1",
-	})
-	if err != nil {
-		fatal(ctx, "Failed to set up basic auth: %v\n", err)
-	}
-	srv.BasicAuthHandler = basicAuthHandler
-
-	srv.RegisterRoutes()
 
 	testHTTPServer = httptest.NewServer(srv.Engine)
 	serverURL = testHTTPServer.URL

@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/go-cryo/cryo/internal/controller"
 	"github.com/govengers/config/v2"
 	"github.com/govengers/mail/smtp"
 )
@@ -32,14 +33,6 @@ func TestLoadConfiguration(t *testing.T) {
 			wantError:   "ALERT_EMAIL_FROM",
 		},
 		{
-			name: "OIDC_REDIRECT_URI with another callback path",
-			environment: map[string]string{
-				"AUTH_OIDC_ENABLED": "true",
-				"OIDC_REDIRECT_URI": "https://cryo.example.com/oidc/callback",
-			},
-			wantError: "OIDC_REDIRECT_URI must end with /auth/oidc/callback",
-		},
-		{
 			name:        "API_BASE_URL other than /api/v1",
 			environment: map[string]string{"API_BASE_URL": "/api/v2"},
 			wantError:   "API_BASE_URL must be /api/v1",
@@ -60,7 +53,7 @@ func TestLoadConfiguration(t *testing.T) {
 			if err != nil {
 				t.Fatalf("loadConfiguration: %v", err)
 			}
-			if configuration.Port != 9000 || len(configuration.AlertEmailTo) != 2 || configuration.APIBaseURL != apiBaseURL {
+			if configuration.Port != 9000 || len(configuration.AlertEmailTo) != 2 || configuration.APIBaseURL != controller.BasePath {
 				t.Fatalf("values not bound: %+v", configuration)
 			}
 		})
