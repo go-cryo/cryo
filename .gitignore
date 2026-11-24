@@ -2,8 +2,7 @@ hack/csi-driver-host-path/
 sandbox/
 bin/
 tmp/
-controller
-!cmd/controller
+/controller
 
 .env
 
