@@ -309,42 +309,56 @@ func postJSON(ctx context.Context, client *http.Client, url string, body io.Read
 }
 
 // waitForBackupRunSucceeded polls the runs API until the run runName of the job reaches Succeeded.
-func waitForBackupRunSucceeded(tb testing.TB, namespace, name, runName string, timeout time.Duration) {
+func waitForBackupRunSucceeded(tb testing.TB, jobName, runName string, timeout time.Duration) {
+	tb.Helper()
+	run := waitForBackupRunFinished(tb, jobName, runName, timeout)
+	if run.Status != model.BackupRunStatusSucceeded {
+		tb.Fatalf("backup run %s failed: %s", run.Name, run.Message)
+	}
+}
+
+// waitForBackupRunFinished polls the runs API until the run runName of the job is Succeeded or Failed.
+func waitForBackupRunFinished(tb testing.TB, jobName, runName string, timeout time.Duration) controller.BackupRunItem {
 	tb.Helper()
 	deadline := time.Now().Add(timeout)
-	ticker := time.NewTicker(5 * time.Second)
-	defer ticker.Stop()
-
-	for {
-		if time.Now().After(deadline) {
-			tb.Fatalf("timeout waiting for backup run %s/%s to succeed", namespace, name)
-		}
-
-		runsURL := fmt.Sprintf("%s/api/v1/backupjobs/%s/%s/runs", serverURL, namespace, name)
-		resp, err := authClient.Get(runsURL)
-		if err != nil {
-			<-ticker.C
-			continue
-		}
-
-		var runs livewire.ListResponse[controller.BackupRunItem]
-		json.NewDecoder(resp.Body).Decode(&runs)
-		resp.Body.Close()
-
-		for _, run := range runs.Items {
-			if run.Name != runName {
-				continue
-			}
-			if run.Status == model.BackupRunStatusSucceeded {
-				return
-			}
-			if run.Status == model.BackupRunStatusFailed {
-				tb.Fatalf("backup run %s failed: %s", run.Name, run.Message)
+	for time.Now().Before(deadline) {
+		for _, run := range listRuns(tb, jobName) {
+			if run.Name == runName && run.Status != model.BackupRunStatusRunning {
+				return run
 			}
 		}
-
-		<-ticker.C
+		time.Sleep(3 * time.Second)
 	}
+	tb.Fatalf("timeout waiting for backup run %s of %s to finish", runName, jobName)
+	return controller.BackupRunItem{}
+}
+
+// assertRunListed fails the test unless the runs API lists runName of the job with status.
+func assertRunListed(tb testing.TB, jobName, runName string, status model.BackupRunStatus) {
+	tb.Helper()
+	for _, run := range listRuns(tb, jobName) {
+		if run.Name == runName {
+			if run.Status != status {
+				tb.Fatalf("runs list %s as %s, want %s", runName, run.Status, status)
+			}
+			return
+		}
+	}
+	tb.Fatalf("runs of %s do not list %s", jobName, runName)
+}
+
+// listRuns reads the runs of the job in the test namespace.
+func listRuns(tb testing.TB, jobName string) []controller.BackupRunItem {
+	tb.Helper()
+	status, answer := get(tb, authClient, fmt.Sprintf("%s/api/v1/backupjobs/%s/%s/runs", serverURL, testNamespace, jobName))
+	if status != http.StatusOK {
+		tb.Fatalf("GET runs of %s: status %d: %s", jobName, status, answer)
+	}
+	var runs livewire.ListResponse[controller.BackupRunItem]
+	if err := json.Unmarshal(answer, &runs); err != nil {
+		tb.Fatalf("decoding runs of %s: %v", jobName, err)
+	}
+	return runs.Items
 }
 
 // deleteResource issues a DELETE request for a named API resource.
