@@ -1,6 +1,7 @@
 package server
 
 import (
+	"errors"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -112,17 +113,9 @@ func (s *Server) checkRepositoryHandler() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		namespace := c.Param("namespace")
 		name := c.Param("name")
-		repo, err := s.RepositoryProvider.Get(c.Request.Context(), namespace, name)
+		status, err := s.RepositoryProvider.Check(c.Request.Context(), namespace, name)
 		if err != nil {
-			log.Error().Err(err).Str("namespace", namespace).Str("name", name).Msg("failed to get repository")
-			c.JSON(http.StatusNotFound, gin.H{"error": "repository not found"})
-			return
-		}
-
-		status, err := s.ResticService.Check(c.Request.Context(), repo)
-		if err != nil {
-			log.Error().Err(err).Str("repository", name).Msg("failed to check repository")
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to check repository"})
+			resticError(c, err, "failed to check repository")
 			return
 		}
 		c.JSON(http.StatusOK, status)
@@ -133,17 +126,9 @@ func (s *Server) listSnapshotsHandler() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		namespace := c.Param("namespace")
 		name := c.Param("name")
-		repo, err := s.RepositoryProvider.Get(c.Request.Context(), namespace, name)
+		snapshots, err := s.RepositoryProvider.Snapshots(c.Request.Context(), namespace, name)
 		if err != nil {
-			log.Error().Err(err).Str("namespace", namespace).Str("name", name).Msg("failed to get repository")
-			c.JSON(http.StatusNotFound, gin.H{"error": "repository not found"})
-			return
-		}
-
-		snapshots, err := s.ResticService.Snapshots(c.Request.Context(), repo)
-		if err != nil {
-			log.Error().Err(err).Str("repository", name).Msg("failed to list snapshots")
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to list snapshots"})
+			resticError(c, err, "failed to list snapshots")
 			return
 		}
 		c.JSON(http.StatusOK, snapshots)
@@ -156,20 +141,21 @@ func (s *Server) browseSnapshotHandler() gin.HandlerFunc {
 		name := c.Param("name")
 		snapshotID := c.Param("snapshotId")
 		browsePath := c.DefaultQuery("path", "/")
-
-		repo, err := s.RepositoryProvider.Get(c.Request.Context(), namespace, name)
+		result, err := s.RepositoryProvider.Browse(c.Request.Context(), namespace, name, snapshotID, browsePath)
 		if err != nil {
-			log.Error().Err(err).Str("namespace", namespace).Str("name", name).Msg("failed to get repository")
-			c.JSON(http.StatusNotFound, gin.H{"error": "repository not found"})
-			return
-		}
-
-		result, err := s.ResticService.Browse(c.Request.Context(), repo, snapshotID, browsePath)
-		if err != nil {
-			log.Error().Err(err).Str("repository", name).Str("snapshot", snapshotID).Msg("failed to browse snapshot")
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to browse snapshot"})
+			resticError(c, err, "failed to browse snapshot")
 			return
 		}
 		c.JSON(http.StatusOK, result)
 	}
+}
+
+// resticError answers 404 for an unknown repository and 500 with message for a failed restic command.
+func resticError(c *gin.Context, err error, message string) {
+	if errors.Is(err, model.ErrNotFound) {
+		c.JSON(http.StatusNotFound, gin.H{"error": "repository not found"})
+		return
+	}
+	log.Error().Err(err).Str("namespace", c.Param("namespace")).Str("name", c.Param("name")).Msg(message)
+	c.JSON(http.StatusInternalServerError, gin.H{"error": message})
 }

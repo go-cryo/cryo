@@ -34,7 +34,6 @@ type ServerOptions struct {
 	MetricsRegisterer  prometheus.Registerer // receives the request metrics; required
 	HostProvider       HostStore
 	RepositoryProvider ResticRepositoryStore
-	ResticService      ResticClient
 	BackupJobProvider  BackupJobStore
 	Scheduler          *scheduler.Scheduler
 	RunStore           BackupRunStore
@@ -49,7 +48,6 @@ type Server struct {
 	HttpServer         *http.Server
 	HostProvider       HostStore
 	RepositoryProvider ResticRepositoryStore
-	ResticService      ResticClient
 	BackupJobProvider  BackupJobStore
 	Scheduler          *scheduler.Scheduler
 	RunStore           BackupRunStore
@@ -67,7 +65,6 @@ func NewServer(options *ServerOptions) (*Server, error) {
 		Options:            options,
 		HostProvider:       options.HostProvider,
 		RepositoryProvider: options.RepositoryProvider,
-		ResticService:      options.ResticService,
 		BackupJobProvider:  options.BackupJobProvider,
 		Scheduler:          options.Scheduler,
 		RunStore:           options.RunStore,

@@ -160,6 +160,27 @@ func (m *mockRepoProvider) Delete(_ context.Context, namespace, name string) err
 	return nil
 }
 
+func (m *mockRepoProvider) Check(_ context.Context, namespace, name string) (*model.RepositoryStatus, error) {
+	if _, ok := m.repos[namespace+"/"+name]; !ok {
+		return nil, model.ErrNotFound
+	}
+	return &model.RepositoryStatus{OK: true}, nil
+}
+
+func (m *mockRepoProvider) Snapshots(_ context.Context, namespace, name string) ([]*model.Snapshot, error) {
+	if _, ok := m.repos[namespace+"/"+name]; !ok {
+		return nil, model.ErrNotFound
+	}
+	return []*model.Snapshot{}, nil
+}
+
+func (m *mockRepoProvider) Browse(_ context.Context, namespace, name, snapshotID, directory string) (*model.SnapshotDirectory, error) {
+	if _, ok := m.repos[namespace+"/"+name]; !ok {
+		return nil, model.ErrNotFound
+	}
+	return &model.SnapshotDirectory{SnapshotID: snapshotID, Path: directory}, nil
+}
+
 // --- Mock BackupJob Provider ---
 
 type mockBackupJobProvider struct {

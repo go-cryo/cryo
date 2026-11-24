@@ -134,18 +134,18 @@ func run() error {
 	}
 	backupScheduler := scheduler.NewScheduler(stores.backupJob, backupExecutor)
 	startAlerting(ctx, configuration, stores, backupExecutor)
+	services, err := newServices(stores, emitter)
+	if err != nil {
+		return err
+	}
 
 	// The informers' first list schedules every job and probes every repository.
-	if err := watchChanges(watches, emitter, stores, backupScheduler); err != nil {
+	if err := watchChanges(watches, services, backupScheduler); err != nil {
 		return err
 	}
 	watches.Start(ctx)
 	backupScheduler.Start()
 
-	services, err := newServices(stores)
-	if err != nil {
-		return err
-	}
 	apiServer, err := newServer(configuration, signals, kubernetesClient, stores, services, backupScheduler)
 	if err != nil {
 		return err
@@ -447,7 +447,7 @@ func startAlerting(ctx context.Context, configuration *Configuration, stores *pr
 // watchChanges keeps the schedule and the repositories in step with the cluster: a backup job
 // ConfigMap that appears or changes is (re)scheduled, one that goes is unscheduled, and a repository
 // that appears or changes is initialized when restic finds nothing there.
-func watchChanges(watches *kubernetes.Informers, emitter wideevent.Emitter, stores *providers, backupScheduler *scheduler.Scheduler) error {
+func watchChanges(watches *kubernetes.Informers, services *serviceLayer, backupScheduler *scheduler.Scheduler) error {
 	syncJob := func(namespace, name string) { backupScheduler.SyncJob(context.Background(), namespace, name) }
 	err := watches.Watch(kubernetes.ResourceBackupJobs, kubernetes.Handlers{
 		OnAdd:    syncJob,
@@ -457,58 +457,30 @@ func watchChanges(watches *kubernetes.Informers, emitter wideevent.Emitter, stor
 	if err != nil {
 		return err
 	}
-	initialize := func(namespace, name string) { initializeRepository(emitter, stores, namespace, name) }
+	initialize := func(namespace, name string) { services.repositories.Initialize(context.Background(), namespace, name) }
 	return watches.Watch(kubernetes.ResourceRepositories, kubernetes.Handlers{OnAdd: initialize, OnUpdate: initialize})
-}
-
-// initializeRepository is the unit of work for one repository event: restic init when the repository
-// does not exist yet (LOG-001).
-func initializeRepository(emitter wideevent.Emitter, stores *providers, namespace, name string) {
-	event := wideevent.Begin(emitter, "repository.initialize").
-		String("repository.namespace", namespace).
-		String("repository.name", name)
-	defer event.Emit()
-	if err := ensureInitialized(wideevent.NewContext(context.Background(), event), stores, namespace, name); err != nil {
-		event.Failure(err)
-		return
-	}
-	event.Success()
-}
-
-// ensureInitialized probes the repository with restic cat config and runs restic init only when nothing
-// is there. It never runs restic check: that loads the whole index and ran the controller out of
-// memory on large repositories.
-func ensureInitialized(ctx context.Context, stores *providers, namespace, name string) error {
-	resticRepository, err := stores.repository.Get(ctx, namespace, name)
-	if err != nil {
-		return fmt.Errorf("resolve repository: %w", err)
-	}
-	probe, err := stores.restic.Probe(ctx, resticRepository)
-	if err != nil {
-		return err
-	}
-	wideevent.FromContext(ctx).String("restic.probe", string(probe))
-	switch probe {
-	case restic.ProbeMissing:
-		return stores.restic.Init(ctx, resticRepository)
-	case restic.ProbeWrongPassword:
-		return errors.New("a repository exists at the URL, but its password does not open it")
-	default:
-		return nil
-	}
 }
 
 // serviceLayer is the business logic the controllers call.
 type serviceLayer struct {
-	hosts *service.HostService
+	hosts        *service.HostService
+	repositories *service.ResticRepositoryService
 }
 
-func newServices(stores *providers) (*serviceLayer, error) {
+func newServices(stores *providers, emitter wideevent.Emitter) (*serviceLayer, error) {
 	hosts, err := service.NewHostService(&service.HostServiceOptions{Hosts: stores.host, Repositories: stores.repository})
 	if err != nil {
 		return nil, fmt.Errorf("create host service: %w", err)
 	}
-	return &serviceLayer{hosts: hosts}, nil
+	resticRepositories, err := service.NewResticRepositoryService(&service.ResticRepositoryServiceOptions{
+		Repositories: stores.repository,
+		Restic:       stores.restic,
+		Emitter:      emitter,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("create restic repository service: %w", err)
+	}
+	return &serviceLayer{hosts: hosts, repositories: resticRepositories}, nil
 }
 
 func newServer(
@@ -531,8 +503,7 @@ func newServer(
 		ApiBaseUrl:         configuration.APIBaseURL,
 		HealthEndpoint:     configuration.HealthEndpoint,
 		HostProvider:       services.hosts,
-		RepositoryProvider: stores.repository,
-		ResticService:      stores.restic,
+		RepositoryProvider: services.repositories,
 		BackupJobProvider:  stores.backupJob,
 		Scheduler:          backupScheduler,
 		RunStore:           stores.runStore,

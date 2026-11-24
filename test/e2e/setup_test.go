@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/go-cryo/cryo/internal/auth"
+	"github.com/go-cryo/cryo/internal/client/restic"
 	"github.com/go-cryo/cryo/internal/client/workload"
 	"github.com/go-cryo/cryo/internal/executor"
 	"github.com/go-cryo/cryo/internal/repository"
@@ -155,6 +156,15 @@ func TestMain(m *testing.M) {
 		fatal(ctx, "Failed to create host service: %v\n", err)
 	}
 
+	resticRepositoryService, err := service.NewResticRepositoryService(&service.ResticRepositoryServiceOptions{
+		Repositories: resticRepositories,
+		Restic:       restic.New(),
+		Emitter:      wideevent.EmitterFunc(func(*wideevent.Event) {}),
+	})
+	if err != nil {
+		fatal(ctx, "Failed to create restic repository service: %v\n", err)
+	}
+
 	// Create server with all components wired
 	probes, err := health.New(nil)
 	if err != nil {
@@ -170,7 +180,7 @@ func TestMain(m *testing.M) {
 		Health:             probes,
 		MetricsRegisterer:  prometheus.NewRegistry(),
 		HostProvider:       hostService,
-		RepositoryProvider: resticRepositories,
+		RepositoryProvider: resticRepositoryService,
 		BackupJobProvider:  backupJobs,
 		Scheduler:          sched,
 		RunStore:           backupRuns,

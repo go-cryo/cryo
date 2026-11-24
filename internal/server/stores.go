@@ -9,13 +9,16 @@ import (
 // The stores the controllers read and write, declared where they are consumed (DES-004); the repository
 // layer implements them.
 
-// ResticRepositoryStore keeps the restic repositories.
+// ResticRepositoryStore keeps the restic repositories and runs restic against them.
 type ResticRepositoryStore interface {
 	List(ctx context.Context) ([]*model.ResticRepository, error)
 	Get(ctx context.Context, namespace, name string) (*model.ResticRepository, error)
 	Create(ctx context.Context, input *model.CreateResticRepositoryInput) (*model.ResticRepository, error)
 	Update(ctx context.Context, namespace, name string, input *model.UpdateResticRepositoryInput) (*model.ResticRepository, error)
 	Delete(ctx context.Context, namespace, name string) error
+	Check(ctx context.Context, namespace, name string) (*model.RepositoryStatus, error)
+	Snapshots(ctx context.Context, namespace, name string) ([]*model.Snapshot, error)
+	Browse(ctx context.Context, namespace, name, snapshotID, directory string) (*model.SnapshotDirectory, error)
 }
 
 // HostStore keeps the repository hosts.
@@ -46,11 +49,4 @@ type BackupRunStore interface {
 type SettingsStore interface {
 	Get(ctx context.Context) (*model.Settings, error)
 	Update(ctx context.Context, input *model.UpdateSettingsInput) (*model.Settings, error)
-}
-
-// ResticClient runs the restic commands behind the repository endpoints.
-type ResticClient interface {
-	Check(ctx context.Context, repository *model.ResticRepository) (*model.RepositoryStatus, error)
-	Snapshots(ctx context.Context, repository *model.ResticRepository) ([]*model.Snapshot, error)
-	Browse(ctx context.Context, repository *model.ResticRepository, snapshotID, directory string) (*model.SnapshotDirectory, error)
 }

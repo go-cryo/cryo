@@ -197,3 +197,13 @@ func TestDeleteRepository_Success(t *testing.T) {
 		t.Fatal("repository was not deleted from provider")
 	}
 }
+
+func TestResticRoutes(t *testing.T) {
+	ts := setupTestServer(t)
+	seedRepo(ts, "default", "my-repo", "default/minio", "/backups")
+
+	for _, path := range []string{"/check", "/snapshots", "/snapshots/abc/browse?path=/etc"} {
+		assertStatus(t, ts.do("GET", "/api/v1/repositories/default/my-repo"+path), http.StatusOK)
+		assertStatus(t, ts.do("GET", "/api/v1/repositories/default/gone"+path), http.StatusNotFound)
+	}
+}
