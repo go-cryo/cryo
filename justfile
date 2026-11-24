@@ -81,9 +81,9 @@ test-all: (test "-count=1" "-shuffle=on") test-e2e test-ui
 ui-install:
     cd ui && bun install --frozen-lockfile
 
-# The UI gates: type-check, ui-lint, contrast, then the production build (ui/dist, embedded by the image)
+# The UI gates: type-check, ui-lint, contrast, unit tests, then the production build (ui/dist, embedded by the image)
 ui-check: ui-install ui-lint ui-contrast
-    cd ui && bun run check && bun run build
+    cd ui && bun run check && bun test && bun run build
 
 # The design contract's mechanical rules (govengers/ui ui-lint) on the pieces and pages
 ui-lint:
