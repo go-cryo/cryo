@@ -23,8 +23,8 @@ func TestListBackupJobs_Empty(t *testing.T) {
 
 func TestListBackupJobs_Populated(t *testing.T) {
 	ts := setupTestServer(t)
-	seedBackupJob(ts, "default", "db-backup", model.BackupJobTypePostgres, "0 2 * * *", "default/repo1")
-	seedBackupJob(ts, "default", "pvc-backup", model.BackupJobTypePVC, "0 3 * * *", "default/repo2")
+	seedBackupJob(ts, &model.BackupJob{Namespace: "default", Name: "db-backup", Type: model.BackupJobTypePostgres, Schedule: "0 2 * * *", RepositoryRef: "default/repo1"})
+	seedBackupJob(ts, &model.BackupJob{Namespace: "default", Name: "pvc-backup", Type: model.BackupJobTypePVC, Schedule: "0 3 * * *", RepositoryRef: "default/repo2"})
 
 	w := ts.do("GET", "/api/v1/backupjobs")
 	assertStatus(t, w, http.StatusOK)
@@ -38,7 +38,7 @@ func TestListBackupJobs_Populated(t *testing.T) {
 
 func TestGetBackupJob_Found(t *testing.T) {
 	ts := setupTestServer(t)
-	seedBackupJob(ts, "default", "db-backup", model.BackupJobTypePostgres, "0 2 * * *", "default/repo1")
+	seedBackupJob(ts, &model.BackupJob{Namespace: "default", Name: "db-backup", Type: model.BackupJobTypePostgres, Schedule: "0 2 * * *", RepositoryRef: "default/repo1"})
 
 	w := ts.do("GET", "/api/v1/backupjobs/default/db-backup")
 	assertStatus(t, w, http.StatusOK)
@@ -159,7 +159,7 @@ func TestCreateBackupJob_InvalidBody(t *testing.T) {
 
 func TestUpdateBackupJob_Success(t *testing.T) {
 	ts := setupTestServer(t)
-	seedBackupJob(ts, "default", "db-backup", model.BackupJobTypePostgres, "0 2 * * *", "default/repo1")
+	seedBackupJob(ts, &model.BackupJob{Namespace: "default", Name: "db-backup", Type: model.BackupJobTypePostgres, Schedule: "0 2 * * *", RepositoryRef: "default/repo1"})
 
 	body := map[string]interface{}{
 		"schedule": "0 4 * * *",
@@ -176,7 +176,7 @@ func TestUpdateBackupJob_Success(t *testing.T) {
 
 func TestUpdateBackupJob_InvalidBody(t *testing.T) {
 	ts := setupTestServer(t)
-	seedBackupJob(ts, "default", "db-backup", model.BackupJobTypePostgres, "0 2 * * *", "default/repo1")
+	seedBackupJob(ts, &model.BackupJob{Namespace: "default", Name: "db-backup", Type: model.BackupJobTypePostgres, Schedule: "0 2 * * *", RepositoryRef: "default/repo1"})
 
 	req := httptest.NewRequest("PUT", "/api/v1/backupjobs/default/db-backup", bytes.NewBufferString(`nope`))
 	req.Header.Set("Content-Type", "application/json")
@@ -188,7 +188,7 @@ func TestUpdateBackupJob_InvalidBody(t *testing.T) {
 
 func TestDeleteBackupJob_Success(t *testing.T) {
 	ts := setupTestServer(t)
-	seedBackupJob(ts, "default", "db-backup", model.BackupJobTypePostgres, "0 2 * * *", "default/repo1")
+	seedBackupJob(ts, &model.BackupJob{Namespace: "default", Name: "db-backup", Type: model.BackupJobTypePostgres, Schedule: "0 2 * * *", RepositoryRef: "default/repo1"})
 
 	w := ts.do("DELETE", "/api/v1/backupjobs/default/db-backup")
 	assertStatus(t, w, http.StatusNoContent)
@@ -200,7 +200,7 @@ func TestDeleteBackupJob_Success(t *testing.T) {
 
 func TestTriggerBackupJob_NoScheduler(t *testing.T) {
 	ts := setupTestServerNoScheduler(t)
-	seedBackupJob(ts, "default", "db-backup", model.BackupJobTypePostgres, "0 2 * * *", "default/repo1")
+	seedBackupJob(ts, &model.BackupJob{Namespace: "default", Name: "db-backup", Type: model.BackupJobTypePostgres, Schedule: "0 2 * * *", RepositoryRef: "default/repo1"})
 
 	w := ts.doJSON("POST", "/api/v1/backupjobs/default/db-backup/trigger", nil)
 	assertStatus(t, w, http.StatusServiceUnavailable)
@@ -208,7 +208,7 @@ func TestTriggerBackupJob_NoScheduler(t *testing.T) {
 
 func TestListBackupRuns_NoRunStore(t *testing.T) {
 	ts := setupTestServerNoScheduler(t)
-	seedBackupJob(ts, "default", "db-backup", model.BackupJobTypePostgres, "0 2 * * *", "default/repo1")
+	seedBackupJob(ts, &model.BackupJob{Namespace: "default", Name: "db-backup", Type: model.BackupJobTypePostgres, Schedule: "0 2 * * *", RepositoryRef: "default/repo1"})
 
 	w := ts.do("GET", "/api/v1/backupjobs/default/db-backup/runs")
 	assertStatus(t, w, http.StatusServiceUnavailable)

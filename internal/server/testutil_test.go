@@ -51,14 +51,14 @@ func (m *mockHostProvider) Create(_ context.Context, req *model.CreateHostInput)
 	if ns == "" {
 		ns = "default"
 	}
-	h := &model.Host{
+	host := &model.Host{
 		Name:      req.Name,
 		Namespace: ns,
 		BaseURL:   req.BaseURL,
 		Type:      model.InferBackendType(req.BaseURL),
 	}
-	m.hosts[ns+"/"+req.Name] = h
-	return h, nil
+	m.hosts[ns+"/"+req.Name] = host
+	return host, nil
 }
 
 func (m *mockHostProvider) Update(_ context.Context, namespace, name string, req *model.UpdateHostInput) (*model.Host, error) {
@@ -115,14 +115,14 @@ func (m *mockRepoProvider) Create(_ context.Context, req *model.CreateResticRepo
 	if ns == "" {
 		ns = "default"
 	}
-	r := &model.ResticRepository{
+	resticRepository := &model.ResticRepository{
 		Name:      req.Name,
 		Namespace: ns,
 		HostRef:   req.HostRef,
 		Path:      req.Path,
 	}
-	m.repos[ns+"/"+req.Name] = r
-	return r, nil
+	m.repos[ns+"/"+req.Name] = resticRepository
+	return resticRepository, nil
 }
 
 func (m *mockRepoProvider) Update(_ context.Context, namespace, name string, req *model.UpdateResticRepositoryInput) (*model.ResticRepository, error) {
@@ -181,7 +181,7 @@ func (m *mockBackupJobProvider) Create(_ context.Context, req *model.CreateBacku
 	if ns == "" {
 		ns = "default"
 	}
-	j := &model.BackupJob{
+	job := &model.BackupJob{
 		Name:          req.Name,
 		Namespace:     ns,
 		Type:          req.Type,
@@ -194,8 +194,8 @@ func (m *mockBackupJobProvider) Create(_ context.Context, req *model.CreateBacku
 		S3:            req.S3,
 		PVC:           req.PVC,
 	}
-	m.jobs[ns+"/"+req.Name] = j
-	return j, nil
+	m.jobs[ns+"/"+req.Name] = job
+	return job, nil
 }
 
 func (m *mockBackupJobProvider) Update(_ context.Context, namespace, name string, req *model.UpdateBackupJobInput) (*model.BackupJob, error) {
@@ -366,14 +366,8 @@ func seedRepo(ts *testServer, namespace, name, hostRef, path string) {
 	}
 }
 
-func seedBackupJob(ts *testServer, namespace, name string, jobType model.BackupJobType, schedule, repoRef string) {
-	ts.backupProvider.jobs[namespace+"/"+name] = &model.BackupJob{
-		Name:          name,
-		Namespace:     namespace,
-		Type:          jobType,
-		Schedule:      schedule,
-		RepositoryRef: repoRef,
-	}
+func seedBackupJob(ts *testServer, job *model.BackupJob) {
+	ts.backupProvider.jobs[job.Namespace+"/"+job.Name] = job
 }
 
 // setupTestServerNoScheduler creates a server with Scheduler and RunStore set to nil.

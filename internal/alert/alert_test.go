@@ -184,18 +184,18 @@ func TestCheckOverdue_AlertsOnceAndRetriesFailedSends(t *testing.T) {
 	cs := fake.NewSimpleClientset(cm, succeeded)
 
 	srv := newFakeSMTP(t)
-	a := NewAlerter(srv.mailer(), "[cryo]", newBackupJobs(t, cs), newBackupRuns(t, cs), 6*time.Hour)
+	alerter := NewAlerter(srv.mailer(), "[cryo]", newBackupJobs(t, cs), newBackupRuns(t, cs), 6*time.Hour)
 	now := at("2026-09-23 12:00")
 
 	srv.reject = true
-	a.checkOverdue(context.Background(), now)
+	alerter.checkOverdue(context.Background(), now)
 	if len(srv.sent()) != 0 {
 		t.Fatal("rejected mail should not count as sent")
 	}
 
 	srv.reject = false
-	a.checkOverdue(context.Background(), now)
-	a.checkOverdue(context.Background(), now.Add(15*time.Minute))
+	alerter.checkOverdue(context.Background(), now)
+	alerter.checkOverdue(context.Background(), now.Add(15*time.Minute))
 	msgs := srv.sent()
 	if len(msgs) != 1 {
 		t.Fatalf("got %d mails, want exactly 1 (retry after rejection, then no repeat)", len(msgs))
@@ -205,7 +205,7 @@ func TestCheckOverdue_AlertsOnceAndRetriesFailedSends(t *testing.T) {
 	}
 
 	// The next day's due time is a new incident and alerts again.
-	a.checkOverdue(context.Background(), now.Add(24*time.Hour))
+	alerter.checkOverdue(context.Background(), now.Add(24*time.Hour))
 	if len(srv.sent()) != 2 {
 		t.Errorf("got %d mails, want a second alert for the next missed run", len(srv.sent()))
 	}

@@ -15,12 +15,12 @@ func TestGetSettings(t *testing.T) {
 	w := ts.do("GET", "/api/v1/settings")
 	assertStatus(t, w, http.StatusOK)
 
-	var s model.Settings
-	decodeJSON(t, w, &s)
+	var settings model.Settings
+	decodeJSON(t, w, &settings)
 
 	// Default settings from model.DefaultSettings()
-	if s.JobTTLSeconds != 604800 {
-		t.Fatalf("expected default jobTTLSeconds=604800, got %d", s.JobTTLSeconds)
+	if settings.JobTTLSeconds != 604800 {
+		t.Fatalf("expected default jobTTLSeconds=604800, got %d", settings.JobTTLSeconds)
 	}
 }
 
@@ -40,32 +40,32 @@ func TestUpdateSettings(t *testing.T) {
 	w := ts.doJSON("PUT", "/api/v1/settings", body)
 	assertStatus(t, w, http.StatusOK)
 
-	var s model.Settings
-	decodeJSON(t, w, &s)
-	if s.JobTTLSeconds != 3600 {
-		t.Fatalf("expected jobTTLSeconds=3600, got %d", s.JobTTLSeconds)
+	var settings model.Settings
+	decodeJSON(t, w, &settings)
+	if settings.JobTTLSeconds != 3600 {
+		t.Fatalf("expected jobTTLSeconds=3600, got %d", settings.JobTTLSeconds)
 	}
-	if s.DefaultStorageClassName != "standard" {
-		t.Fatalf("expected defaultStorageClassName='standard', got %q", s.DefaultStorageClassName)
+	if settings.DefaultStorageClassName != "standard" {
+		t.Fatalf("expected defaultStorageClassName='standard', got %q", settings.DefaultStorageClassName)
 	}
-	if s.DefaultRetention == nil {
+	if settings.DefaultRetention == nil {
 		t.Fatal("expected defaultRetention to be set")
 	}
-	if s.DefaultRetention.KeepLast != 5 {
-		t.Fatalf("expected keepLast=5, got %d", s.DefaultRetention.KeepLast)
+	if settings.DefaultRetention.KeepLast != 5 {
+		t.Fatalf("expected keepLast=5, got %d", settings.DefaultRetention.KeepLast)
 	}
-	if s.DefaultRetention.KeepDaily != 7 {
-		t.Fatalf("expected keepDaily=7, got %d", s.DefaultRetention.KeepDaily)
+	if settings.DefaultRetention.KeepDaily != 7 {
+		t.Fatalf("expected keepDaily=7, got %d", settings.DefaultRetention.KeepDaily)
 	}
 
 	// Verify the update persisted by doing a GET
 	w2 := ts.do("GET", "/api/v1/settings")
 	assertStatus(t, w2, http.StatusOK)
 
-	var s2 model.Settings
-	decodeJSON(t, w2, &s2)
-	if s2.JobTTLSeconds != 3600 {
-		t.Fatalf("expected persisted jobTTLSeconds=3600, got %d", s2.JobTTLSeconds)
+	var reread model.Settings
+	decodeJSON(t, w2, &reread)
+	if reread.JobTTLSeconds != 3600 {
+		t.Fatalf("expected persisted jobTTLSeconds=3600, got %d", reread.JobTTLSeconds)
 	}
 }
 
@@ -90,13 +90,13 @@ func TestUpdateSettings_PartialUpdate(t *testing.T) {
 	w := ts.doJSON("PUT", "/api/v1/settings", body)
 	assertStatus(t, w, http.StatusOK)
 
-	var s model.Settings
-	decodeJSON(t, w, &s)
-	if s.JobTTLSeconds != 1800 {
-		t.Fatalf("expected jobTTLSeconds=1800, got %d", s.JobTTLSeconds)
+	var settings model.Settings
+	decodeJSON(t, w, &settings)
+	if settings.JobTTLSeconds != 1800 {
+		t.Fatalf("expected jobTTLSeconds=1800, got %d", settings.JobTTLSeconds)
 	}
 	// Other fields should retain defaults
-	if s.DefaultStorageClassName != "" {
-		t.Fatalf("expected empty defaultStorageClassName, got %q", s.DefaultStorageClassName)
+	if settings.DefaultStorageClassName != "" {
+		t.Fatalf("expected empty defaultStorageClassName, got %q", settings.DefaultStorageClassName)
 	}
 }
