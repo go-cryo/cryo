@@ -12,10 +12,14 @@ import (
 	"net/http/cookiejar"
 	"os"
 	"os/exec"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/go-cryo/cryo/internal/controller"
 	"github.com/go-cryo/cryo/internal/model"
+	"github.com/google/uuid"
+	"github.com/govengers/livewire"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -232,16 +236,49 @@ func seedTestPVC(ctx context.Context) error {
 	return waitForJobComplete(ctx, "pvc-setup", 3*time.Minute)
 }
 
-// waitForBackupRunSucceeded polls the runs API until a run reaches Succeeded status.
-func waitForBackupRunSucceeded(t testing.TB, namespace, name string, timeout time.Duration) {
-	t.Helper()
+// triggerBackup starts a run of the job and answers the run the trigger names: running, under the name
+// its worker Job carries.
+func triggerBackup(tb testing.TB, jobName string) controller.BackupRunItem {
+	tb.Helper()
+	triggerURL := fmt.Sprintf("%s/api/v1/backupjobs/%s/%s/trigger", serverURL, testNamespace, jobName)
+	resp, err := postJSON(tb.Context(), authClient, triggerURL, nil)
+	if err != nil {
+		tb.Fatalf("triggering backup: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusAccepted {
+		tb.Fatalf("expected 202 for trigger, got %d", resp.StatusCode)
+	}
+	var run controller.BackupRunItem
+	if err := json.NewDecoder(resp.Body).Decode(&run); err != nil {
+		tb.Fatalf("decoding the triggered run: %v", err)
+	}
+	if run.JobName != jobName || run.Status != model.BackupRunStatusRunning || run.Name == "" {
+		tb.Fatalf("trigger answered %+v, want the running run of %s", run, jobName)
+	}
+	return run
+}
+
+// postJSON posts body as JSON with ctx.
+func postJSON(ctx context.Context, client *http.Client, url string, body io.Reader) (*http.Response, error) {
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, url, body)
+	if err != nil {
+		return nil, err
+	}
+	request.Header.Set("Content-Type", "application/json")
+	return client.Do(request)
+}
+
+// waitForBackupRunSucceeded polls the runs API until the run runName of the job reaches Succeeded.
+func waitForBackupRunSucceeded(tb testing.TB, namespace, name, runName string, timeout time.Duration) {
+	tb.Helper()
 	deadline := time.Now().Add(timeout)
 	ticker := time.NewTicker(5 * time.Second)
 	defer ticker.Stop()
 
 	for {
 		if time.Now().After(deadline) {
-			t.Fatalf("timeout waiting for backup run %s/%s to succeed", namespace, name)
+			tb.Fatalf("timeout waiting for backup run %s/%s to succeed", namespace, name)
 		}
 
 		runsURL := fmt.Sprintf("%s/api/v1/backupjobs/%s/%s/runs", serverURL, namespace, name)
@@ -251,16 +288,19 @@ func waitForBackupRunSucceeded(t testing.TB, namespace, name string, timeout tim
 			continue
 		}
 
-		var runs []*model.BackupRun
+		var runs livewire.ListResponse[controller.BackupRunItem]
 		json.NewDecoder(resp.Body).Decode(&runs)
 		resp.Body.Close()
 
-		for _, run := range runs {
+		for _, run := range runs.Items {
+			if run.Name != runName {
+				continue
+			}
 			if run.Status == model.BackupRunStatusSucceeded {
 				return
 			}
 			if run.Status == model.BackupRunStatusFailed {
-				t.Fatalf("backup run %s failed: %s", run.Name, run.Message)
+				tb.Fatalf("backup run %s failed: %s", run.Name, run.Message)
 			}
 		}
 
@@ -293,10 +333,10 @@ func loginAdmin(ctx context.Context) (*http.Client, error) {
 	if err != nil {
 		return nil, fmt.Errorf("creating cookie jar: %w", err)
 	}
-	client := &http.Client{Jar: jar}
+	client := &http.Client{Jar: jar, Transport: idempotentWrites{next: http.DefaultTransport}}
 
 	body, _ := json.Marshal(map[string]string{"identifier": username, "password": password})
-	resp, err := client.Post(serverURL+"/api/v1/auth/login", "application/json", bytes.NewReader(body))
+	resp, err := postJSON(ctx, client, serverURL+"/auth/password/login", bytes.NewReader(body))
 	if err != nil {
 		return nil, fmt.Errorf("posting login: %w", err)
 	}
@@ -306,6 +346,19 @@ func loginAdmin(ctx context.Context) (*http.Client, error) {
 		return nil, fmt.Errorf("login failed: status %d: %s", resp.StatusCode, string(respBody))
 	}
 	return client, nil
+}
+
+// idempotentWrites sends every API write with an Idempotency-Key, as the generated clients do.
+type idempotentWrites struct {
+	next http.RoundTripper
+}
+
+func (w idempotentWrites) RoundTrip(request *http.Request) (*http.Response, error) {
+	if request.Method != http.MethodGet && strings.HasPrefix(request.URL.Path, "/api/") {
+		request = request.Clone(request.Context())
+		request.Header.Set("Idempotency-Key", uuid.NewString())
+	}
+	return w.next.RoundTrip(request)
 }
 
 // envOrDefault returns the value of the named environment variable or the default value.

@@ -14,7 +14,11 @@ import (
 
 // TestE2E_Auth_Info verifies the public auth-info endpoint reports BasicAuth on.
 func TestE2E_Auth_Info(t *testing.T) {
-	resp, err := http.Get(serverURL + "/api/v1/auth/info")
+	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, serverURL+"/auth/info", nil)
+	if err != nil {
+		t.Fatalf("request: %v", err)
+	}
+	resp, err := http.DefaultClient.Do(request)
 	if err != nil {
 		t.Fatalf("GET /auth/info: %v", err)
 	}
@@ -23,12 +27,12 @@ func TestE2E_Auth_Info(t *testing.T) {
 		t.Fatalf("expected 200, got %d", resp.StatusCode)
 	}
 	var info struct {
-		BasicEnabled bool `json:"basicEnabled"`
-		OidcEnabled  bool `json:"oidcEnabled"`
+		PasswordEnabled bool `json:"passwordEnabled"`
+		OIDCEnabled     bool `json:"oidcEnabled"`
 	}
 	json.NewDecoder(resp.Body).Decode(&info)
-	if !info.BasicEnabled {
-		t.Fatal("expected basicEnabled=true")
+	if !info.PasswordEnabled {
+		t.Fatal("expected passwordEnabled=true")
 	}
 }
 
@@ -58,7 +62,7 @@ func TestE2E_Auth_ProtectedRequiresSession(t *testing.T) {
 		"identifier": string(secret.Data["USERNAME"]),
 		"password":   string(secret.Data["PASSWORD"]),
 	})
-	resp, err = client.Post(serverURL+"/api/v1/auth/login", "application/json", bytes.NewReader(body))
+	resp, err = postJSON(t.Context(), client, serverURL+"/auth/password/login", bytes.NewReader(body))
 	if err != nil {
 		t.Fatalf("login: %v", err)
 	}
@@ -78,11 +82,14 @@ func TestE2E_Auth_ProtectedRequiresSession(t *testing.T) {
 	}
 
 	// After logout the same client is rejected again.
-	resp, err = client.Post(serverURL+"/api/v1/auth/logout", "application/json", nil)
+	resp, err = postJSON(t.Context(), client, serverURL+"/auth/password/logout", nil)
 	if err != nil {
 		t.Fatalf("logout: %v", err)
 	}
 	resp.Body.Close()
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("expected 204 on logout, got %d", resp.StatusCode)
+	}
 
 	resp, err = client.Get(serverURL + "/api/v1/hosts")
 	if err != nil {

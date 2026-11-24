@@ -11,7 +11,9 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/go-cryo/cryo/internal/controller"
 	"github.com/go-cryo/cryo/internal/model"
+	"github.com/govengers/livewire"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -70,7 +72,7 @@ func TestE2E_HostCRUD(t *testing.T) {
 	hostName := "e2e-test-host"
 
 	// Create
-	createReq := model.CreateHostInput{
+	createReq := controller.CreateHostPayload{
 		Name:      hostName,
 		Namespace: testNamespace,
 		BaseURL:   "s3:https://s3.example.com/bucket",
@@ -85,7 +87,7 @@ func TestE2E_HostCRUD(t *testing.T) {
 		respBody, _ := io.ReadAll(resp.Body)
 		t.Fatalf("expected 201, got %d: %s", resp.StatusCode, string(respBody))
 	}
-	var createdHost model.Host
+	var createdHost controller.HostItem
 	json.NewDecoder(resp.Body).Decode(&createdHost)
 	if createdHost.Name != hostName {
 		t.Fatalf("expected name %q, got %q", hostName, createdHost.Name)
@@ -103,10 +105,10 @@ func TestE2E_HostCRUD(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("expected 200, got %d", resp.StatusCode)
 	}
-	var hosts []*model.Host
+	var hosts livewire.ListResponse[controller.HostItem]
 	json.NewDecoder(resp.Body).Decode(&hosts)
 	found := false
-	for _, h := range hosts {
+	for _, h := range hosts.Items {
 		if h.Name == hostName && h.Namespace == testNamespace {
 			found = true
 		}
@@ -124,14 +126,14 @@ func TestE2E_HostCRUD(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("expected 200, got %d", resp.StatusCode)
 	}
-	var gotHost model.Host
+	var gotHost controller.HostItem
 	json.NewDecoder(resp.Body).Decode(&gotHost)
 	if gotHost.BaseURL != "s3:https://s3.example.com/bucket" {
 		t.Fatalf("expected baseUrl 's3:https://s3.example.com/bucket', got %q", gotHost.BaseURL)
 	}
 
 	// Update
-	updateReq := model.UpdateHostInput{
+	updateReq := controller.UpdateHostPayload{
 		BaseURL: "s3:https://s3.updated.com/bucket",
 	}
 	body, _ = json.Marshal(updateReq)
@@ -146,7 +148,7 @@ func TestE2E_HostCRUD(t *testing.T) {
 		respBody, _ := io.ReadAll(resp.Body)
 		t.Fatalf("expected 200, got %d: %s", resp.StatusCode, string(respBody))
 	}
-	var updatedHost model.Host
+	var updatedHost controller.HostItem
 	json.NewDecoder(resp.Body).Decode(&updatedHost)
 	if updatedHost.BaseURL != "s3:https://s3.updated.com/bucket" {
 		t.Fatalf("expected updated baseUrl, got %q", updatedHost.BaseURL)
@@ -179,7 +181,7 @@ func TestE2E_RepositoryCRUD(t *testing.T) {
 	repoName := "e2e-test-repo"
 
 	// Create host first
-	createHost := model.CreateHostInput{
+	createHost := controller.CreateHostPayload{
 		Name:      hostName,
 		Namespace: testNamespace,
 		BaseURL:   "s3:https://s3.example.com/bucket",
@@ -195,7 +197,7 @@ func TestE2E_RepositoryCRUD(t *testing.T) {
 	}
 
 	// Create repository
-	createRepo := model.CreateResticRepositoryInput{
+	createRepo := controller.CreateResticRepositoryPayload{
 		Name:           repoName,
 		Namespace:      testNamespace,
 		HostRef:        testNamespace + "/" + hostName,
@@ -212,7 +214,7 @@ func TestE2E_RepositoryCRUD(t *testing.T) {
 		respBody, _ := io.ReadAll(resp.Body)
 		t.Fatalf("expected 201, got %d: %s", resp.StatusCode, string(respBody))
 	}
-	var createdRepo model.ResticRepository
+	var createdRepo controller.ResticRepositoryItem
 	json.NewDecoder(resp.Body).Decode(&createdRepo)
 	if createdRepo.Name != repoName {
 		t.Fatalf("expected name %q, got %q", repoName, createdRepo.Name)
@@ -241,10 +243,10 @@ func TestE2E_RepositoryCRUD(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("expected 200, got %d", resp.StatusCode)
 	}
-	var repos []*model.ResticRepository
+	var repos livewire.ListResponse[controller.ResticRepositoryItem]
 	json.NewDecoder(resp.Body).Decode(&repos)
 	found := false
-	for _, r := range repos {
+	for _, r := range repos.Items {
 		if r.Name == repoName && r.Namespace == testNamespace {
 			found = true
 		}
@@ -254,7 +256,7 @@ func TestE2E_RepositoryCRUD(t *testing.T) {
 	}
 
 	// Update
-	updateRepo := model.UpdateResticRepositoryInput{
+	updateRepo := controller.UpdateResticRepositoryPayload{
 		Path: "backups/updated",
 	}
 	body, _ = json.Marshal(updateRepo)
@@ -269,7 +271,7 @@ func TestE2E_RepositoryCRUD(t *testing.T) {
 		respBody, _ := io.ReadAll(resp.Body)
 		t.Fatalf("expected 200, got %d: %s", resp.StatusCode, string(respBody))
 	}
-	var updatedRepo model.ResticRepository
+	var updatedRepo controller.ResticRepositoryItem
 	json.NewDecoder(resp.Body).Decode(&updatedRepo)
 	expectedURL = "s3:https://s3.example.com/bucket/backups/updated"
 	if updatedRepo.URL != expectedURL {
@@ -302,7 +304,7 @@ func TestE2E_BackupJobCRUD(t *testing.T) {
 	jobName := "e2e-test-job"
 
 	// Create host
-	createHost := model.CreateHostInput{
+	createHost := controller.CreateHostPayload{
 		Name:      hostName,
 		Namespace: testNamespace,
 		BaseURL:   "s3:https://s3.example.com/bucket",
@@ -315,7 +317,7 @@ func TestE2E_BackupJobCRUD(t *testing.T) {
 	resp.Body.Close()
 
 	// Create repository
-	createRepo := model.CreateResticRepositoryInput{
+	createRepo := controller.CreateResticRepositoryPayload{
 		Name:           repoName,
 		Namespace:      testNamespace,
 		HostRef:        testNamespace + "/" + hostName,
@@ -330,13 +332,13 @@ func TestE2E_BackupJobCRUD(t *testing.T) {
 	resp.Body.Close()
 
 	// Create backup job
-	createJob := model.CreateBackupJobInput{
+	createJob := controller.CreateBackupJobPayload{
 		Name:          jobName,
 		Namespace:     testNamespace,
 		Type:          model.BackupJobTypePostgres,
 		Schedule:      "0 2 * * *",
 		RepositoryRef: testNamespace + "/" + repoName,
-		Postgres: &model.PostgresConfig{
+		Postgres: &controller.PostgresConfigPayload{
 			Hostname: "postgres.default.svc",
 			Port:     5432,
 			Username: "backup_user",
@@ -354,7 +356,7 @@ func TestE2E_BackupJobCRUD(t *testing.T) {
 		respBody, _ := io.ReadAll(resp.Body)
 		t.Fatalf("expected 201, got %d: %s", resp.StatusCode, string(respBody))
 	}
-	var createdJob model.BackupJob
+	var createdJob controller.BackupJobItem
 	json.NewDecoder(resp.Body).Decode(&createdJob)
 	if createdJob.Name != jobName {
 		t.Fatalf("expected name %q, got %q", jobName, createdJob.Name)
@@ -386,10 +388,10 @@ func TestE2E_BackupJobCRUD(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("expected 200, got %d", resp.StatusCode)
 	}
-	var jobs []*model.BackupJob
+	var jobs livewire.ListResponse[controller.BackupJobItem]
 	json.NewDecoder(resp.Body).Decode(&jobs)
 	found := false
-	for _, j := range jobs {
+	for _, j := range jobs.Items {
 		if j.Name == jobName && j.Namespace == testNamespace {
 			found = true
 		}
@@ -409,7 +411,7 @@ func TestE2E_BackupJobCRUD(t *testing.T) {
 	}
 
 	// Update schedule
-	updateJob := model.UpdateBackupJobInput{
+	updateJob := controller.UpdateBackupJobPayload{
 		Schedule: "0 3 * * *",
 	}
 	body, _ = json.Marshal(updateJob)
@@ -424,7 +426,7 @@ func TestE2E_BackupJobCRUD(t *testing.T) {
 		respBody, _ := io.ReadAll(resp.Body)
 		t.Fatalf("expected 200, got %d: %s", resp.StatusCode, string(respBody))
 	}
-	var updatedJob model.BackupJob
+	var updatedJob controller.BackupJobItem
 	json.NewDecoder(resp.Body).Decode(&updatedJob)
 	if updatedJob.Schedule != "0 3 * * *" {
 		t.Fatalf("expected schedule '0 3 * * *', got %q", updatedJob.Schedule)
@@ -453,7 +455,7 @@ func TestE2E_HostDeleteBlocked(t *testing.T) {
 	repoName := "e2e-blocked-repo"
 
 	// Create host
-	createHost := model.CreateHostInput{
+	createHost := controller.CreateHostPayload{
 		Name:      hostName,
 		Namespace: testNamespace,
 		BaseURL:   "s3:https://s3.example.com/bucket",
@@ -466,7 +468,7 @@ func TestE2E_HostDeleteBlocked(t *testing.T) {
 	resp.Body.Close()
 
 	// Create repository referencing the host
-	createRepo := model.CreateResticRepositoryInput{
+	createRepo := controller.CreateResticRepositoryPayload{
 		Name:           repoName,
 		Namespace:      testNamespace,
 		HostRef:        testNamespace + "/" + hostName,
@@ -492,8 +494,8 @@ func TestE2E_HostDeleteBlocked(t *testing.T) {
 	}
 	var conflictBody map[string]interface{}
 	json.NewDecoder(resp.Body).Decode(&conflictBody)
-	if conflictBody["error"] == nil {
-		t.Fatal("expected error message in conflict response")
+	if conflictBody["code"] != "conflict" {
+		t.Fatal("expected the conflict code in the error body")
 	}
 
 	// Delete repo first
@@ -530,14 +532,14 @@ func TestE2E_SettingsCRUD(t *testing.T) {
 		respBody, _ := io.ReadAll(resp.Body)
 		t.Fatalf("expected 200, got %d: %s", resp.StatusCode, string(respBody))
 	}
-	var original model.Settings
+	var original controller.SettingsItem
 	json.NewDecoder(resp.Body).Decode(&original)
 
 	// Restore original settings when done so other tests aren't affected
 	t.Cleanup(func() {
 		restoreTTL := original.JobTTLSeconds
 		restoreClass := original.DefaultStorageClassName
-		restoreReq := model.UpdateSettingsInput{
+		restoreReq := controller.UpdateSettingsPayload{
 			DefaultStorageClassName: &restoreClass,
 			JobTTLSeconds:           &restoreTTL,
 		}
@@ -554,7 +556,7 @@ func TestE2E_SettingsCRUD(t *testing.T) {
 	// Update settings
 	newTTL := int32(3600)
 	newClassName := "fast-storage"
-	updateReq := model.UpdateSettingsInput{
+	updateReq := controller.UpdateSettingsPayload{
 		DefaultStorageClassName: &newClassName,
 		JobTTLSeconds:           &newTTL,
 	}
@@ -570,7 +572,7 @@ func TestE2E_SettingsCRUD(t *testing.T) {
 		respBody, _ := io.ReadAll(resp.Body)
 		t.Fatalf("expected 200, got %d: %s", resp.StatusCode, string(respBody))
 	}
-	var updated model.Settings
+	var updated controller.SettingsItem
 	json.NewDecoder(resp.Body).Decode(&updated)
 	if updated.DefaultStorageClassName != "fast-storage" {
 		t.Fatalf("expected defaultStorageClassName 'fast-storage', got %q", updated.DefaultStorageClassName)
@@ -585,7 +587,7 @@ func TestE2E_SettingsCRUD(t *testing.T) {
 		t.Fatalf("GET /settings after update failed: %v", err)
 	}
 	defer resp.Body.Close()
-	var verified model.Settings
+	var verified controller.SettingsItem
 	json.NewDecoder(resp.Body).Decode(&verified)
 	if verified.DefaultStorageClassName != "fast-storage" {
 		t.Fatalf("expected persisted defaultStorageClassName 'fast-storage', got %q", verified.DefaultStorageClassName)
