@@ -225,10 +225,9 @@ func TestEnsureAdminCreatesTheAdminOnce(t *testing.T) {
 
 func TestNewRefusesMissingOptions(t *testing.T) {
 	testCases := map[string]*Options{
-		"no options":           nil,
-		"password, no users":   {PasswordEnabled: true, EncryptionKey: testEncryptionKey()},
-		"password, short key":  {PasswordEnabled: true, Users: newTestUsers(t, fake.NewClientset()), EncryptionKey: []byte("short")},
-		"no provider, no mode": {},
+		"no options":          nil,
+		"password, no users":  {PasswordEnabled: true, EncryptionKey: testEncryptionKey()},
+		"password, short key": {PasswordEnabled: true, Users: newTestUsers(t, fake.NewClientset()), EncryptionKey: []byte("short")},
 	}
 	for name, options := range testCases {
 		t.Run(name, func(t *testing.T) {

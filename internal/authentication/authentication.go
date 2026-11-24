@@ -1,7 +1,7 @@
 // Package authentication wires govengers/auth for cryo: the password login on the users in Kubernetes
 // Secrets, the OIDC login, server-side sessions in memory (cryo runs as one replica), the Guard in front of
-// the API and the public /auth/info the login page reads. Every route it serves is plain HTTP, never
-// livewire.
+// the API and the public /auth/info the login page reads; with both logins off, an anonymous operator.
+// Every route it serves is plain HTTP, never livewire.
 package authentication
 
 import (
@@ -19,6 +19,12 @@ import (
 // cookieName is the session cookie; browsers see __Host-cryo_session while it is Secure.
 const cookieName = "cryo_session"
 
+// anonymousIdentity is who every request acts as while both logins are off: the operator who reaches the
+// controller through a port-forward or an authenticating proxy. Checks such as authorization.IsUser pass.
+func anonymousIdentity() *auth.Identity {
+	return &auth.Identity{Provider: "anonymous", Subject: "operator", Active: true}
+}
+
 // Options configures New.
 type Options struct {
 	PasswordEnabled bool              // AUTH_BASIC_ENABLED: username and password login
@@ -34,16 +40,17 @@ type Options struct {
 type Authentication struct {
 	password *password.Provider // nil without the password login
 	oidc     *lazyOIDC          // nil without the OIDC login
-	guard    *session.Guard
+	guard    *session.Guard     // nil while authentication is off
 }
 
 // New builds the session store, the enabled providers and the Guard. The OIDC provider is built by Run.
+// With both logins off, authentication is off: every request acts as the anonymous operator.
 func New(options *Options) (*Authentication, error) {
 	if options == nil {
 		return nil, errors.New("authentication: options are required")
 	}
 	if !options.PasswordEnabled && options.OIDC == nil {
-		return nil, errors.New("authentication: no login provider is enabled")
+		return &Authentication{}, nil
 	}
 	backend, err := session.NewMemoryBackend(nil)
 	if err != nil {
@@ -117,13 +124,23 @@ func (a *Authentication) Routes() []auth.Route {
 }
 
 // Middleware lets a request with a valid session through with its identity in the context and answers
-// every other one 401 JSON.
+// every other one 401 JSON; while authentication is off, every request goes through as the anonymous
+// operator.
 func (a *Authentication) Middleware(next http.Handler) http.Handler {
+	if a.guard == nil {
+		return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+			next.ServeHTTP(writer, request.WithContext(auth.WithIdentity(request.Context(), anonymousIdentity())))
+		})
+	}
 	return a.guard.RequireAPI()(next)
 }
 
-// Identify re-validates a socket by the cookies of its upgrade request (livewire.IdentitySource).
+// Identify re-validates a socket by the cookies of its upgrade request (livewire.IdentitySource); while
+// authentication is off, it answers the anonymous operator.
 func (a *Authentication) Identify(ctx context.Context, request *http.Request) (*auth.Identity, error) {
+	if a.guard == nil {
+		return anonymousIdentity(), nil
+	}
 	return a.guard.Identify(ctx, request)
 }
 
