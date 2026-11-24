@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/go-cryo/cryo/internal/backupjob"
+	"github.com/go-cryo/cryo/internal/model"
 	"github.com/go-cryo/cryo/internal/repository"
 	"github.com/go-cryo/cryo/internal/settings"
 	"github.com/rs/zerolog/log"
@@ -43,7 +43,7 @@ func NewPVCOrchestrator(clientSet kubernetes.Interface, dynamicClient dynamic.In
 	}
 }
 
-func (o *PVCOrchestrator) Run(ctx context.Context, job *backupjob.BackupJob, jobName string) error {
+func (o *PVCOrchestrator) Run(ctx context.Context, job *model.BackupJob, jobName string) error {
 	pvcCfg := job.PVC
 	namespace := job.Namespace
 
@@ -199,7 +199,7 @@ func (o *PVCOrchestrator) Run(ctx context.Context, job *backupjob.BackupJob, job
 
 // stagingAccessMode returns the access mode for the staging PVC: ReadWriteOnce
 // unless the config asks for another valid mode.
-func stagingAccessMode(cfg *backupjob.PVCConfig) (corev1.PersistentVolumeAccessMode, error) {
+func stagingAccessMode(cfg *model.PVCConfig) (corev1.PersistentVolumeAccessMode, error) {
 	switch mode := corev1.PersistentVolumeAccessMode(cfg.StagingAccessMode); mode {
 	case "":
 		return corev1.ReadWriteOnce, nil

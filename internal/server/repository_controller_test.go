@@ -6,7 +6,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/go-cryo/cryo/internal/repository"
+	"github.com/go-cryo/cryo/internal/model"
 )
 
 func TestListRepositories_Empty(t *testing.T) {
@@ -14,7 +14,7 @@ func TestListRepositories_Empty(t *testing.T) {
 	w := ts.do("GET", "/api/v1/repositories")
 	assertStatus(t, w, http.StatusOK)
 
-	var repos []*repository.Repository
+	var repos []*model.ResticRepository
 	decodeJSON(t, w, &repos)
 	if len(repos) != 0 {
 		t.Fatalf("expected 0 repositories, got %d", len(repos))
@@ -29,7 +29,7 @@ func TestListRepositories_Populated(t *testing.T) {
 	w := ts.do("GET", "/api/v1/repositories")
 	assertStatus(t, w, http.StatusOK)
 
-	var repos []*repository.Repository
+	var repos []*model.ResticRepository
 	decodeJSON(t, w, &repos)
 	if len(repos) != 2 {
 		t.Fatalf("expected 2 repositories, got %d", len(repos))
@@ -43,7 +43,7 @@ func TestGetRepository_Found(t *testing.T) {
 	w := ts.do("GET", "/api/v1/repositories/default/my-repo")
 	assertStatus(t, w, http.StatusOK)
 
-	var repo repository.Repository
+	var repo model.ResticRepository
 	decodeJSON(t, w, &repo)
 	if repo.Name != "my-repo" {
 		t.Fatalf("expected name 'my-repo', got %q", repo.Name)
@@ -74,7 +74,7 @@ func TestCreateRepository_Success(t *testing.T) {
 	w := ts.doJSON("POST", "/api/v1/repositories", body)
 	assertStatus(t, w, http.StatusCreated)
 
-	var repo repository.Repository
+	var repo model.ResticRepository
 	decodeJSON(t, w, &repo)
 	if repo.Name != "my-repo" {
 		t.Fatalf("expected name 'my-repo', got %q", repo.Name)
@@ -158,7 +158,7 @@ func TestUpdateRepository_Success(t *testing.T) {
 	w := ts.doJSON("PUT", "/api/v1/repositories/default/my-repo", body)
 	assertStatus(t, w, http.StatusOK)
 
-	var repo repository.Repository
+	var repo model.ResticRepository
 	decodeJSON(t, w, &repo)
 	if repo.Path != "/new-path" {
 		t.Fatalf("expected updated path '/new-path', got %q", repo.Path)

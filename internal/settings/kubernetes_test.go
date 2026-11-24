@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/go-cryo/cryo/internal/model"
 	"k8s.io/client-go/kubernetes/fake"
 )
 
@@ -51,10 +52,10 @@ func TestKubernetesProvider_Update(t *testing.T) {
 	// Update with new values
 	newStorageClass := "fast-ssd"
 	var newTTL int32 = 86400
-	s, err := provider.Update(ctx, &UpdateSettingsRequest{
+	s, err := provider.Update(ctx, &model.UpdateSettingsInput{
 		DefaultStorageClassName: &newStorageClass,
 		JobTTLSeconds:           &newTTL,
-		DefaultRetention: &RetentionPolicy{
+		DefaultRetention: &model.RetentionPolicy{
 			KeepLast:  5,
 			KeepDaily: 7,
 		},
@@ -105,7 +106,7 @@ func TestKubernetesProvider_JobTTLMinimum(t *testing.T) {
 
 	// Update with JobTTLSeconds = 0
 	var zeroTTL int32 = 0
-	_, err = provider.Update(ctx, &UpdateSettingsRequest{
+	_, err = provider.Update(ctx, &model.UpdateSettingsInput{
 		JobTTLSeconds: &zeroTTL,
 	})
 	if err != nil {
@@ -150,7 +151,7 @@ func TestKubernetesProvider_PartialUpdate(t *testing.T) {
 
 	// Update only storage class
 	sc := "premium"
-	_, err = provider.Update(ctx, &UpdateSettingsRequest{
+	_, err = provider.Update(ctx, &model.UpdateSettingsInput{
 		DefaultStorageClassName: &sc,
 	})
 	if err != nil {

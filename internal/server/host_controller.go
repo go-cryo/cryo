@@ -4,7 +4,7 @@ import (
 	"net/http"
 
 	"github.com/gin-gonic/gin"
-	"github.com/go-cryo/cryo/internal/repositoryhost"
+	"github.com/go-cryo/cryo/internal/model"
 	"github.com/rs/zerolog/log"
 )
 
@@ -18,7 +18,7 @@ func (s *Server) registerHostRoutes(router gin.IRouter) {
 
 func (s *Server) createHostHandler() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		var req repositoryhost.CreateHostRequest
+		var req model.CreateHostInput
 		if err := c.ShouldBindJSON(&req); err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body"})
 			return
@@ -44,13 +44,13 @@ func (s *Server) updateHostHandler() gin.HandlerFunc {
 		namespace := c.Param("namespace")
 		name := c.Param("name")
 
-		var req repositoryhost.UpdateHostRequest
+		var req model.UpdateHostInput
 		if err := c.ShouldBindJSON(&req); err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body"})
 			return
 		}
 
-		if req.BaseURL == "" && req.AwsAccessKeyID == "" && req.AwsSecretAccessKey == "" && req.AwsDefaultRegion == "" {
+		if req.BaseURL == "" && req.AWSAccessKeyID == "" && req.AWSSecretAccessKey == "" && req.AWSDefaultRegion == "" {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "at least one field must be provided"})
 			return
 		}

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/go-cryo/cryo/internal/model"
 	"github.com/go-cryo/cryo/internal/repositoryhost"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -27,7 +28,7 @@ func NewKubernetesProvider(clientSet kubernetes.Interface, namespace string, hos
 	}
 }
 
-func (p *KubernetesProvider) List(ctx context.Context) ([]*Repository, error) {
+func (p *KubernetesProvider) List(ctx context.Context) ([]*model.ResticRepository, error) {
 	secrets, err := p.clientSet.CoreV1().Secrets(p.namespace).List(ctx, metav1.ListOptions{
 		LabelSelector: labelSelector,
 	})
@@ -35,7 +36,7 @@ func (p *KubernetesProvider) List(ctx context.Context) ([]*Repository, error) {
 		return nil, fmt.Errorf("listing repository secrets: %w", err)
 	}
 
-	repos := make([]*Repository, 0, len(secrets.Items))
+	repos := make([]*model.ResticRepository, 0, len(secrets.Items))
 	for _, secret := range secrets.Items {
 		repo, err := p.resolveRepository(ctx, &secret)
 		if err != nil {
@@ -46,7 +47,7 @@ func (p *KubernetesProvider) List(ctx context.Context) ([]*Repository, error) {
 	return repos, nil
 }
 
-func (p *KubernetesProvider) Get(ctx context.Context, namespace, name string) (*Repository, error) {
+func (p *KubernetesProvider) Get(ctx context.Context, namespace, name string) (*model.ResticRepository, error) {
 	ns := namespace
 	if ns == "" {
 		ns = p.namespace
@@ -62,7 +63,7 @@ func (p *KubernetesProvider) Get(ctx context.Context, namespace, name string) (*
 	return p.resolveRepository(ctx, secret)
 }
 
-func (p *KubernetesProvider) Create(ctx context.Context, req *CreateRepositoryRequest) (*Repository, error) {
+func (p *KubernetesProvider) Create(ctx context.Context, req *model.CreateResticRepositoryInput) (*model.ResticRepository, error) {
 	ns := req.Namespace
 	if ns == "" {
 		ns = p.namespace
@@ -111,7 +112,7 @@ func (p *KubernetesProvider) Delete(ctx context.Context, namespace, name string)
 	return nil
 }
 
-func (p *KubernetesProvider) Update(ctx context.Context, namespace, name string, req *UpdateRepositoryRequest) (*Repository, error) {
+func (p *KubernetesProvider) Update(ctx context.Context, namespace, name string, req *model.UpdateResticRepositoryInput) (*model.ResticRepository, error) {
 	ns := namespace
 	if ns == "" {
 		ns = p.namespace
@@ -143,7 +144,7 @@ func (p *KubernetesProvider) Update(ctx context.Context, namespace, name string,
 	return p.resolveRepository(ctx, updated)
 }
 
-func (p *KubernetesProvider) resolveRepository(ctx context.Context, secret *corev1.Secret) (*Repository, error) {
+func (p *KubernetesProvider) resolveRepository(ctx context.Context, secret *corev1.Secret) (*model.ResticRepository, error) {
 	data := make(map[string]string, len(secret.Data))
 	for k, v := range secret.Data {
 		data[k] = string(v)
@@ -162,7 +163,7 @@ func (p *KubernetesProvider) resolveRepository(ctx context.Context, secret *core
 	return nil, fmt.Errorf("secret %s/%s has neither HOST_REF nor RESTIC_REPOSITORY", secret.Namespace, secret.Name)
 }
 
-func (p *KubernetesProvider) resolveViaHost(ctx context.Context, secret *corev1.Secret, data map[string]string) (*Repository, error) {
+func (p *KubernetesProvider) resolveViaHost(ctx context.Context, secret *corev1.Secret, data map[string]string) (*model.ResticRepository, error) {
 	hostRef := data["HOST_REF"]
 	path := data["PATH"]
 	resticPassword := data["RESTIC_PASSWORD"]
@@ -186,35 +187,34 @@ func (p *KubernetesProvider) resolveViaHost(ctx context.Context, secret *corev1.
 	creds["RESTIC_REPOSITORY"] = resolvedURL
 	creds["RESTIC_PASSWORD"] = resticPassword
 
-	return &Repository{
-		Name:                secret.Name,
-		Namespace:           secret.Namespace,
-		Type:                InferRepositoryType(resolvedURL),
-		URL:                 resolvedURL,
-		HostRef:             hostRef,
-		Path:                path,
-		Credentials:         creds,
-		HostSecretName:      parts[1],
-		HostSecretNamespace: parts[0],
+	return &model.ResticRepository{
+		Name:           secret.Name,
+		Namespace:      secret.Namespace,
+		Type:           model.InferBackendType(resolvedURL),
+		URL:            resolvedURL,
+		HostRef:        hostRef,
+		Path:           path,
+		Credentials:    creds,
+		HostSecretName: parts[1],
 	}, nil
 }
 
-func (p *KubernetesProvider) resolveLegacy(secret *corev1.Secret, data map[string]string) (*Repository, error) {
+func (p *KubernetesProvider) resolveLegacy(secret *corev1.Secret, data map[string]string) (*model.ResticRepository, error) {
 	repoURL := data["RESTIC_REPOSITORY"]
 	if repoURL == "" {
 		return nil, fmt.Errorf("secret %s/%s is missing RESTIC_REPOSITORY", secret.Namespace, secret.Name)
 	}
 
-	return &Repository{
+	return &model.ResticRepository{
 		Name:        secret.Name,
 		Namespace:   secret.Namespace,
-		Type:        InferRepositoryType(repoURL),
+		Type:        model.InferBackendType(repoURL),
 		URL:         repoURL,
 		Credentials: data,
 	}, nil
 }
 
-func resolveResticURL(host *repositoryhost.RepositoryHost, path string) string {
+func resolveResticURL(host *model.Host, path string) string {
 	baseURL := strings.TrimRight(host.BaseURL, "/")
 	path = strings.TrimLeft(path, "/")
 
@@ -223,7 +223,7 @@ func resolveResticURL(host *repositoryhost.RepositoryHost, path string) string {
 	}
 
 	switch host.Type {
-	case repositoryhost.HostTypeSFTP:
+	case model.BackendTypeSFTP:
 		if strings.HasSuffix(baseURL, ":") {
 			return baseURL + path
 		}

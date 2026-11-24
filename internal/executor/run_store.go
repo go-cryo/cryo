@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"sync"
 
-	"github.com/go-cryo/cryo/internal/backupjob"
+	"github.com/go-cryo/cryo/internal/model"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -14,18 +14,18 @@ import (
 
 type RunStore struct {
 	mu        sync.RWMutex
-	active    map[string]*backupjob.BackupRun
+	active    map[string]*model.BackupRun
 	clientSet kubernetes.Interface
 }
 
 func NewRunStore(clientSet kubernetes.Interface) *RunStore {
 	return &RunStore{
-		active:    make(map[string]*backupjob.BackupRun),
+		active:    make(map[string]*model.BackupRun),
 		clientSet: clientSet,
 	}
 }
 
-func (s *RunStore) SetActive(run *backupjob.BackupRun) {
+func (s *RunStore) SetActive(run *model.BackupRun) {
 	key := run.Namespace + "/" + run.JobName
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -39,14 +39,14 @@ func (s *RunStore) ClearActive(namespace, name string) {
 	delete(s.active, key)
 }
 
-func (s *RunStore) GetActive(namespace, name string) *backupjob.BackupRun {
+func (s *RunStore) GetActive(namespace, name string) *model.BackupRun {
 	key := namespace + "/" + name
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.active[key]
 }
 
-func (s *RunStore) ListRuns(ctx context.Context, namespace, name string) ([]*backupjob.BackupRun, error) {
+func (s *RunStore) ListRuns(ctx context.Context, namespace, name string) ([]*model.BackupRun, error) {
 	labelSelector := fmt.Sprintf("go-cryo.github.com/backup-job=%s,go-cryo.github.com/backup-job-namespace=%s", name, namespace)
 
 	jobs, err := s.clientSet.BatchV1().Jobs(namespace).List(ctx, metav1.ListOptions{
@@ -56,7 +56,7 @@ func (s *RunStore) ListRuns(ctx context.Context, namespace, name string) ([]*bac
 		return nil, fmt.Errorf("listing jobs for backup job %s/%s: %w", namespace, name, err)
 	}
 
-	runs := make([]*backupjob.BackupRun, 0, len(jobs.Items))
+	runs := make([]*model.BackupRun, 0, len(jobs.Items))
 	for _, job := range jobs.Items {
 		run := jobToBackupRun(&job)
 		runs = append(runs, run)
@@ -65,8 +65,8 @@ func (s *RunStore) ListRuns(ctx context.Context, namespace, name string) ([]*bac
 	return runs, nil
 }
 
-func jobToBackupRun(job *batchv1.Job) *backupjob.BackupRun {
-	run := &backupjob.BackupRun{
+func jobToBackupRun(job *batchv1.Job) *model.BackupRun {
+	run := &model.BackupRun{
 		JobName:   job.Labels["go-cryo.github.com/backup-job"],
 		Namespace: job.Namespace,
 		Name:      job.Name,
@@ -79,13 +79,13 @@ func jobToBackupRun(job *batchv1.Job) *backupjob.BackupRun {
 
 	for _, condition := range job.Status.Conditions {
 		if condition.Type == batchv1.JobComplete && condition.Status == corev1.ConditionTrue {
-			run.Status = backupjob.BackupRunStatusSucceeded
+			run.Status = model.BackupRunStatusSucceeded
 			t := condition.LastTransitionTime.Time
 			run.EndTime = &t
 			return run
 		}
 		if condition.Type == batchv1.JobFailed && condition.Status == corev1.ConditionTrue {
-			run.Status = backupjob.BackupRunStatusFailed
+			run.Status = model.BackupRunStatusFailed
 			run.Message = condition.Message
 			t := condition.LastTransitionTime.Time
 			run.EndTime = &t
@@ -93,6 +93,6 @@ func jobToBackupRun(job *batchv1.Job) *backupjob.BackupRun {
 		}
 	}
 
-	run.Status = backupjob.BackupRunStatusRunning
+	run.Status = model.BackupRunStatusRunning
 	return run
 }

@@ -4,10 +4,11 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/go-cryo/cryo/internal/model"
+	"gopkg.in/yaml.v3"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
-	"gopkg.in/yaml.v3"
 )
 
 const labelSelector = "go-cryo.github.com/config=true"
@@ -24,7 +25,7 @@ func NewKubernetesProvider(clientSet kubernetes.Interface, namespace string) *Ku
 	}
 }
 
-func (p *KubernetesProvider) List(ctx context.Context) ([]*BackupJob, error) {
+func (p *KubernetesProvider) List(ctx context.Context) ([]*model.BackupJob, error) {
 	configMaps, err := p.clientSet.CoreV1().ConfigMaps(p.namespace).List(ctx, metav1.ListOptions{
 		LabelSelector: labelSelector,
 	})
@@ -32,7 +33,7 @@ func (p *KubernetesProvider) List(ctx context.Context) ([]*BackupJob, error) {
 		return nil, fmt.Errorf("listing backup job config maps: %w", err)
 	}
 
-	jobs := make([]*BackupJob, 0, len(configMaps.Items))
+	jobs := make([]*model.BackupJob, 0, len(configMaps.Items))
 	for _, cm := range configMaps.Items {
 		job, err := configMapToBackupJob(&cm)
 		if err != nil {
@@ -43,7 +44,7 @@ func (p *KubernetesProvider) List(ctx context.Context) ([]*BackupJob, error) {
 	return jobs, nil
 }
 
-func (p *KubernetesProvider) Get(ctx context.Context, namespace, name string) (*BackupJob, error) {
+func (p *KubernetesProvider) Get(ctx context.Context, namespace, name string) (*model.BackupJob, error) {
 	ns := namespace
 	if ns == "" {
 		ns = p.namespace
@@ -59,7 +60,7 @@ func (p *KubernetesProvider) Get(ctx context.Context, namespace, name string) (*
 	return configMapToBackupJob(cm)
 }
 
-func (p *KubernetesProvider) Create(ctx context.Context, req *CreateBackupJobRequest) (*BackupJob, error) {
+func (p *KubernetesProvider) Create(ctx context.Context, req *model.CreateBackupJobInput) (*model.BackupJob, error) {
 	ns := req.Namespace
 	if ns == "" {
 		ns = p.namespace
@@ -68,8 +69,8 @@ func (p *KubernetesProvider) Create(ctx context.Context, req *CreateBackupJobReq
 		ns = "default"
 	}
 
-	if req.PSQL != nil {
-		if err := p.ensurePSQLCredentialSecret(ctx, ns, req.Name, req.PSQL); err != nil {
+	if req.Postgres != nil {
+		if err := p.ensurePSQLCredentialSecret(ctx, ns, req.Name, req.Postgres); err != nil {
 			return nil, err
 		}
 	}
@@ -86,7 +87,7 @@ func (p *KubernetesProvider) Create(ctx context.Context, req *CreateBackupJobReq
 		RepositoryRef: req.RepositoryRef,
 		Image:         req.Image,
 		Retention:     req.Retention,
-		PSQL:          req.PSQL,
+		Postgres:      req.Postgres,
 		S3:            req.S3,
 		PVC:           req.PVC,
 	}
@@ -117,7 +118,7 @@ func (p *KubernetesProvider) Create(ctx context.Context, req *CreateBackupJobReq
 	return configMapToBackupJob(created)
 }
 
-func (p *KubernetesProvider) Update(ctx context.Context, namespace, name string, req *UpdateBackupJobRequest) (*BackupJob, error) {
+func (p *KubernetesProvider) Update(ctx context.Context, namespace, name string, req *model.UpdateBackupJobInput) (*model.BackupJob, error) {
 	ns := namespace
 	if ns == "" {
 		ns = p.namespace
@@ -151,11 +152,11 @@ func (p *KubernetesProvider) Update(ctx context.Context, namespace, name string,
 	if req.Retention != nil {
 		cfg.Retention = req.Retention
 	}
-	if req.PSQL != nil {
-		if err := p.ensurePSQLCredentialSecret(ctx, ns, name, req.PSQL); err != nil {
+	if req.Postgres != nil {
+		if err := p.ensurePSQLCredentialSecret(ctx, ns, name, req.Postgres); err != nil {
 			return nil, err
 		}
-		cfg.PSQL = req.PSQL
+		cfg.Postgres = req.Postgres
 	}
 	if req.S3 != nil {
 		if err := p.ensureS3CredentialSecret(ctx, ns, name, req.S3); err != nil {
@@ -196,7 +197,7 @@ func (p *KubernetesProvider) Delete(ctx context.Context, namespace, name string)
 	return nil
 }
 
-func (p *KubernetesProvider) ensurePSQLCredentialSecret(ctx context.Context, namespace, jobName string, cfg *PSQLConfig) error {
+func (p *KubernetesProvider) ensurePSQLCredentialSecret(ctx context.Context, namespace, jobName string, cfg *model.PostgresConfig) error {
 	secretName := jobName + "-psql-credentials"
 	secretData := map[string][]byte{
 		"hostname": []byte(cfg.Hostname),
@@ -246,7 +247,7 @@ func (p *KubernetesProvider) ensurePSQLCredentialSecret(ctx context.Context, nam
 	return nil
 }
 
-func (p *KubernetesProvider) ensureS3CredentialSecret(ctx context.Context, namespace, jobName string, cfg *S3Config) error {
+func (p *KubernetesProvider) ensureS3CredentialSecret(ctx context.Context, namespace, jobName string, cfg *model.S3Config) error {
 	if cfg.AccessKey == "" && cfg.SecretKey == "" {
 		return nil
 	}
@@ -280,13 +281,13 @@ func (p *KubernetesProvider) ensureS3CredentialSecret(ctx context.Context, names
 		}
 	}
 
-	cfg.CredentialsSecretRef = &S3CredentialRef{Name: secretName, AccessKeyKey: "accessKey", SecretKeyKey: "secretKey"}
+	cfg.CredentialsSecretRef = &model.S3CredentialRef{Name: secretName, AccessKeyKey: "accessKey", SecretKeyKey: "secretKey"}
 	cfg.AccessKey = ""
 	cfg.SecretKey = ""
 	return nil
 }
 
-func configMapToBackupJob(cm *corev1.ConfigMap) (*BackupJob, error) {
+func configMapToBackupJob(cm *corev1.ConfigMap) (*model.BackupJob, error) {
 	configData, ok := cm.Data["config"]
 	if !ok || configData == "" {
 		return nil, fmt.Errorf("config map %s/%s missing 'config' data key", cm.Namespace, cm.Name)
@@ -297,7 +298,7 @@ func configMapToBackupJob(cm *corev1.ConfigMap) (*BackupJob, error) {
 		return nil, fmt.Errorf("parsing config from config map %s/%s: %w", cm.Namespace, cm.Name, err)
 	}
 
-	return &BackupJob{
+	return &model.BackupJob{
 		Name:          cm.Name,
 		Namespace:     cm.Namespace,
 		Type:          cfg.Type,
@@ -306,7 +307,7 @@ func configMapToBackupJob(cm *corev1.ConfigMap) (*BackupJob, error) {
 		RepositoryRef: cfg.RepositoryRef,
 		Image:         cfg.Image,
 		Retention:     cfg.Retention,
-		PSQL:          cfg.PSQL,
+		Postgres:      cfg.Postgres,
 		S3:            cfg.S3,
 		PVC:           cfg.PVC,
 		CreatedAt:     cm.CreationTimestamp.Time,

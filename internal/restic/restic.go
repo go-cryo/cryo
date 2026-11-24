@@ -11,7 +11,7 @@ import (
 	"path"
 	"strings"
 
-	"github.com/go-cryo/cryo/internal/repository"
+	"github.com/go-cryo/cryo/internal/model"
 	"github.com/rs/zerolog/log"
 )
 
@@ -21,7 +21,7 @@ func NewService() *Service {
 	return &Service{}
 }
 
-func (s *Service) Init(ctx context.Context, repo *repository.Repository) error {
+func (s *Service) Init(ctx context.Context, repo *model.ResticRepository) error {
 	log.Debug().Str("repository", repo.Name).Msg("initializing restic repository")
 
 	var stderr bytes.Buffer
@@ -36,7 +36,7 @@ func (s *Service) Init(ctx context.Context, repo *repository.Repository) error {
 	return nil
 }
 
-func (s *Service) Check(ctx context.Context, repo *repository.Repository) (*RepositoryStatus, error) {
+func (s *Service) Check(ctx context.Context, repo *model.ResticRepository) (*model.RepositoryStatus, error) {
 	log.Debug().Str("repository", repo.Name).Msg("checking restic repository")
 
 	var stderr bytes.Buffer
@@ -45,16 +45,16 @@ func (s *Service) Check(ctx context.Context, repo *repository.Repository) (*Repo
 	cmd.Stderr = &stderr
 
 	if err := cmd.Run(); err != nil {
-		return &RepositoryStatus{
+		return &model.RepositoryStatus{
 			OK:      false,
 			Message: fmt.Sprintf("%s; exec error: %s", stderr.String(), err.Error()),
 		}, nil
 	}
 
-	return &RepositoryStatus{OK: true}, nil
+	return &model.RepositoryStatus{OK: true}, nil
 }
 
-func (s *Service) ListSnapshots(ctx context.Context, repo *repository.Repository) ([]*Snapshot, error) {
+func (s *Service) ListSnapshots(ctx context.Context, repo *model.ResticRepository) ([]*model.Snapshot, error) {
 	log.Debug().Str("repository", repo.Name).Msg("listing restic snapshots")
 
 	var stdout, stderr bytes.Buffer
@@ -67,7 +67,7 @@ func (s *Service) ListSnapshots(ctx context.Context, repo *repository.Repository
 		return nil, fmt.Errorf("restic snapshots failed: %w; stderr: %s", err, stderr.String())
 	}
 
-	var snapshots []*Snapshot
+	var snapshots []*model.Snapshot
 	if err := json.Unmarshal(stdout.Bytes(), &snapshots); err != nil {
 		return nil, fmt.Errorf("parsing restic snapshots output: %w", err)
 	}
@@ -75,7 +75,7 @@ func (s *Service) ListSnapshots(ctx context.Context, repo *repository.Repository
 	return snapshots, nil
 }
 
-func (s *Service) ListSnapshotFiles(ctx context.Context, repo *repository.Repository, snapshotID string, browsePath string) (*SnapshotBrowseResponse, error) {
+func (s *Service) ListSnapshotFiles(ctx context.Context, repo *model.ResticRepository, snapshotID string, browsePath string) (*model.SnapshotDirectory, error) {
 	log.Debug().Str("repository", repo.Name).Str("snapshot", snapshotID).Str("path", browsePath).Msg("browsing snapshot files")
 
 	// Normalize browse path
@@ -103,7 +103,7 @@ func (s *Service) ListSnapshotFiles(ctx context.Context, repo *repository.Reposi
 	}
 
 	seen := make(map[string]bool)
-	var entries []*SnapshotEntry
+	var entries []*model.SnapshotEntry
 	scanner := bufio.NewScanner(stdout)
 	firstLine := true
 
@@ -139,7 +139,7 @@ func (s *Service) ListSnapshotFiles(ctx context.Context, repo *repository.Reposi
 		}
 		seen[raw.Path] = true
 
-		entries = append(entries, &SnapshotEntry{
+		entries = append(entries, &model.SnapshotEntry{
 			Name:  raw.Name,
 			Type:  raw.Type,
 			Path:  raw.Path,
@@ -152,14 +152,14 @@ func (s *Service) ListSnapshotFiles(ctx context.Context, repo *repository.Reposi
 		return nil, fmt.Errorf("restic ls failed: %w; stderr: %s", err, stderr.String())
 	}
 
-	return &SnapshotBrowseResponse{
+	return &model.SnapshotDirectory{
 		SnapshotID: snapshotID,
 		Path:       browsePath,
 		Entries:    entries,
 	}, nil
 }
 
-func buildEnv(repo *repository.Repository) []string {
+func buildEnv(repo *model.ResticRepository) []string {
 	env := os.Environ()
 	for k, v := range repo.Credentials {
 		env = append(env, fmt.Sprintf("%s=%s", k, v))

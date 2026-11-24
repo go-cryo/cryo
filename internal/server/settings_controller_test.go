@@ -6,7 +6,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/go-cryo/cryo/internal/settings"
+	"github.com/go-cryo/cryo/internal/model"
 )
 
 func TestGetSettings(t *testing.T) {
@@ -15,10 +15,10 @@ func TestGetSettings(t *testing.T) {
 	w := ts.do("GET", "/api/v1/settings")
 	assertStatus(t, w, http.StatusOK)
 
-	var s settings.Settings
+	var s model.Settings
 	decodeJSON(t, w, &s)
 
-	// Default settings from settings.DefaultSettings()
+	// Default settings from model.DefaultSettings()
 	if s.JobTTLSeconds != 604800 {
 		t.Fatalf("expected default jobTTLSeconds=604800, got %d", s.JobTTLSeconds)
 	}
@@ -40,7 +40,7 @@ func TestUpdateSettings(t *testing.T) {
 	w := ts.doJSON("PUT", "/api/v1/settings", body)
 	assertStatus(t, w, http.StatusOK)
 
-	var s settings.Settings
+	var s model.Settings
 	decodeJSON(t, w, &s)
 	if s.JobTTLSeconds != 3600 {
 		t.Fatalf("expected jobTTLSeconds=3600, got %d", s.JobTTLSeconds)
@@ -62,7 +62,7 @@ func TestUpdateSettings(t *testing.T) {
 	w2 := ts.do("GET", "/api/v1/settings")
 	assertStatus(t, w2, http.StatusOK)
 
-	var s2 settings.Settings
+	var s2 model.Settings
 	decodeJSON(t, w2, &s2)
 	if s2.JobTTLSeconds != 3600 {
 		t.Fatalf("expected persisted jobTTLSeconds=3600, got %d", s2.JobTTLSeconds)
@@ -90,7 +90,7 @@ func TestUpdateSettings_PartialUpdate(t *testing.T) {
 	w := ts.doJSON("PUT", "/api/v1/settings", body)
 	assertStatus(t, w, http.StatusOK)
 
-	var s settings.Settings
+	var s model.Settings
 	decodeJSON(t, w, &s)
 	if s.JobTTLSeconds != 1800 {
 		t.Fatalf("expected jobTTLSeconds=1800, got %d", s.JobTTLSeconds)

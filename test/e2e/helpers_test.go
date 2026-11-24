@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-cryo/cryo/internal/backupjob"
+	"github.com/go-cryo/cryo/internal/model"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -251,15 +251,15 @@ func waitForBackupRunSucceeded(t testing.TB, namespace, name string, timeout tim
 			continue
 		}
 
-		var runs []*backupjob.BackupRun
+		var runs []*model.BackupRun
 		json.NewDecoder(resp.Body).Decode(&runs)
 		resp.Body.Close()
 
 		for _, run := range runs {
-			if run.Status == backupjob.BackupRunStatusSucceeded {
+			if run.Status == model.BackupRunStatusSucceeded {
 				return
 			}
-			if run.Status == backupjob.BackupRunStatusFailed {
+			if run.Status == model.BackupRunStatusFailed {
 				t.Fatalf("backup run %s failed: %s", run.Name, run.Message)
 			}
 		}

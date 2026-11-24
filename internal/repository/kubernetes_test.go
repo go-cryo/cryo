@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/go-cryo/cryo/internal/model"
 	"github.com/go-cryo/cryo/internal/repositoryhost"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -48,7 +49,7 @@ func TestKubernetesProvider_CRUD(t *testing.T) {
 	repoProvider := NewKubernetesProvider(clientset, "test-ns", hostProvider)
 
 	// Create
-	repo, err := repoProvider.Create(ctx, &CreateRepositoryRequest{
+	repo, err := repoProvider.Create(ctx, &model.CreateResticRepositoryInput{
 		Name:           "my-repo",
 		Namespace:      "test-ns",
 		HostRef:        "test-ns/my-host",
@@ -64,7 +65,7 @@ func TestKubernetesProvider_CRUD(t *testing.T) {
 	if repo.Namespace != "test-ns" {
 		t.Errorf("expected namespace test-ns, got %s", repo.Namespace)
 	}
-	if repo.Type != RepositoryTypeS3 {
+	if repo.Type != model.BackendTypeS3 {
 		t.Errorf("expected type s3, got %s", repo.Type)
 	}
 	if repo.URL != "s3:https://bucket.s3.amazonaws.com/backups/db" {
@@ -99,7 +100,7 @@ func TestKubernetesProvider_CRUD(t *testing.T) {
 	}
 
 	// Update path
-	repo, err = repoProvider.Update(ctx, "test-ns", "my-repo", &UpdateRepositoryRequest{
+	repo, err = repoProvider.Update(ctx, "test-ns", "my-repo", &model.UpdateResticRepositoryInput{
 		Path: "backups/new-db",
 	})
 	if err != nil {
@@ -136,7 +137,7 @@ func TestKubernetesProvider_HostResolution(t *testing.T) {
 	hostProvider := repositoryhost.NewKubernetesProvider(clientset, "test-ns")
 	repoProvider := NewKubernetesProvider(clientset, "test-ns", hostProvider)
 
-	repo, err := repoProvider.Create(ctx, &CreateRepositoryRequest{
+	repo, err := repoProvider.Create(ctx, &model.CreateResticRepositoryInput{
 		Name:           "resolved-repo",
 		Namespace:      "test-ns",
 		HostRef:        "test-ns/s3-host",
@@ -206,7 +207,7 @@ func TestKubernetesProvider_LegacyFormat(t *testing.T) {
 	if repo.URL != "s3:https://old-bucket.s3.amazonaws.com/backups" {
 		t.Errorf("expected legacy URL, got %s", repo.URL)
 	}
-	if repo.Type != RepositoryTypeS3 {
+	if repo.Type != model.BackendTypeS3 {
 		t.Errorf("expected type s3, got %s", repo.Type)
 	}
 	if repo.Credentials["RESTIC_PASSWORD"] != "legacy-pass" {
@@ -231,7 +232,7 @@ func TestKubernetesProvider_SFTPUrl(t *testing.T) {
 	hostProvider := repositoryhost.NewKubernetesProvider(clientset, "test-ns")
 	repoProvider := NewKubernetesProvider(clientset, "test-ns", hostProvider)
 
-	repo, err := repoProvider.Create(ctx, &CreateRepositoryRequest{
+	repo, err := repoProvider.Create(ctx, &model.CreateResticRepositoryInput{
 		Name:           "sftp-repo",
 		Namespace:      "test-ns",
 		HostRef:        "test-ns/sftp-host",
@@ -247,14 +248,14 @@ func TestKubernetesProvider_SFTPUrl(t *testing.T) {
 	if repo.URL != expectedURL {
 		t.Errorf("expected URL %s, got %s", expectedURL, repo.URL)
 	}
-	if repo.Type != RepositoryTypeSFTP {
+	if repo.Type != model.BackendTypeSFTP {
 		t.Errorf("expected type sftp, got %s", repo.Type)
 	}
 
 	// SFTP host without trailing colon
 	createHostSecret(t, clientset, "test-ns", "sftp-host2", "sftp:user@host", nil)
 
-	repo2, err := repoProvider.Create(ctx, &CreateRepositoryRequest{
+	repo2, err := repoProvider.Create(ctx, &model.CreateResticRepositoryInput{
 		Name:           "sftp-repo2",
 		Namespace:      "test-ns",
 		HostRef:        "test-ns/sftp-host2",
@@ -281,7 +282,7 @@ func TestKubernetesProvider_SecretLabels(t *testing.T) {
 	hostProvider := repositoryhost.NewKubernetesProvider(clientset, "test-ns")
 	repoProvider := NewKubernetesProvider(clientset, "test-ns", hostProvider)
 
-	_, err := repoProvider.Create(ctx, &CreateRepositoryRequest{
+	_, err := repoProvider.Create(ctx, &model.CreateResticRepositoryInput{
 		Name:           "label-repo",
 		Namespace:      "test-ns",
 		HostRef:        "test-ns/label-host",

@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/go-cryo/cryo/internal/model"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes/fake"
 )
@@ -13,13 +14,13 @@ func TestKubernetesProvider_CreatePSQL(t *testing.T) {
 	provider := NewKubernetesProvider(clientset, "test-ns")
 	ctx := context.Background()
 
-	job, err := provider.Create(ctx, &CreateBackupJobRequest{
+	job, err := provider.Create(ctx, &model.CreateBackupJobInput{
 		Name:          "psql-backup",
 		Namespace:     "test-ns",
-		Type:          BackupJobTypePSQL,
+		Type:          model.BackupJobTypePostgres,
 		Schedule:      "0 2 * * *",
 		RepositoryRef: "test-ns/my-repo",
-		PSQL: &PSQLConfig{
+		Postgres: &model.PostgresConfig{
 			Hostname: "postgres.svc",
 			Port:     5432,
 			Username: "admin",
@@ -34,26 +35,26 @@ func TestKubernetesProvider_CreatePSQL(t *testing.T) {
 	if job.Name != "psql-backup" {
 		t.Errorf("expected name psql-backup, got %s", job.Name)
 	}
-	if job.Type != BackupJobTypePSQL {
+	if job.Type != model.BackupJobTypePostgres {
 		t.Errorf("expected type psql, got %s", job.Type)
 	}
 	if job.Schedule != "0 2 * * *" {
 		t.Errorf("expected schedule 0 2 * * *, got %s", job.Schedule)
 	}
-	if job.PSQL == nil {
+	if job.Postgres == nil {
 		t.Fatal("expected PSQL config to be set")
 	}
-	if job.PSQL.Hostname != "postgres.svc" {
-		t.Errorf("expected hostname postgres.svc, got %s", job.PSQL.Hostname)
+	if job.Postgres.Hostname != "postgres.svc" {
+		t.Errorf("expected hostname postgres.svc, got %s", job.Postgres.Hostname)
 	}
 	// Password should be cleared after secret creation
-	if job.PSQL.Password != "" {
-		t.Errorf("expected password to be cleared from config, got %s", job.PSQL.Password)
+	if job.Postgres.Password != "" {
+		t.Errorf("expected password to be cleared from config, got %s", job.Postgres.Password)
 	}
 	// CredentialSecretRef should be set
 	expectedSecretRef := "psql-backup-psql-credentials"
-	if job.PSQL.CredentialSecretRef != expectedSecretRef {
-		t.Errorf("expected credentialSecretRef %s, got %s", expectedSecretRef, job.PSQL.CredentialSecretRef)
+	if job.Postgres.CredentialSecretRef != expectedSecretRef {
+		t.Errorf("expected credentialSecretRef %s, got %s", expectedSecretRef, job.Postgres.CredentialSecretRef)
 	}
 
 	// Verify credential secret was created
@@ -86,13 +87,13 @@ func TestKubernetesProvider_CreateS3(t *testing.T) {
 	provider := NewKubernetesProvider(clientset, "test-ns")
 	ctx := context.Background()
 
-	job, err := provider.Create(ctx, &CreateBackupJobRequest{
+	job, err := provider.Create(ctx, &model.CreateBackupJobInput{
 		Name:          "s3-backup",
 		Namespace:     "test-ns",
-		Type:          BackupJobTypeS3,
+		Type:          model.BackupJobTypeS3,
 		Schedule:      "0 3 * * *",
 		RepositoryRef: "test-ns/my-repo",
-		S3: &S3Config{
+		S3: &model.S3Config{
 			Endpoint:  "s3.amazonaws.com",
 			Bucket:    "my-bucket",
 			AccessKey: "AKID",
@@ -103,7 +104,7 @@ func TestKubernetesProvider_CreateS3(t *testing.T) {
 		t.Fatalf("Create error: %v", err)
 	}
 
-	if job.Type != BackupJobTypeS3 {
+	if job.Type != model.BackupJobTypeS3 {
 		t.Errorf("expected type s3, got %s", job.Type)
 	}
 	if job.S3 == nil {
@@ -139,13 +140,13 @@ func TestKubernetesProvider_CreatePVC(t *testing.T) {
 	provider := NewKubernetesProvider(clientset, "test-ns")
 	ctx := context.Background()
 
-	job, err := provider.Create(ctx, &CreateBackupJobRequest{
+	job, err := provider.Create(ctx, &model.CreateBackupJobInput{
 		Name:          "pvc-backup",
 		Namespace:     "test-ns",
-		Type:          BackupJobTypePVC,
+		Type:          model.BackupJobTypePVC,
 		Schedule:      "0 4 * * *",
 		RepositoryRef: "test-ns/my-repo",
-		PVC: &PVCConfig{
+		PVC: &model.PVCConfig{
 			ClaimName:               "my-pvc",
 			VolumeSnapshotClassName: "csi-snapclass",
 			SnapshotRetention:       3,
@@ -155,7 +156,7 @@ func TestKubernetesProvider_CreatePVC(t *testing.T) {
 		t.Fatalf("Create error: %v", err)
 	}
 
-	if job.Type != BackupJobTypePVC {
+	if job.Type != model.BackupJobTypePVC {
 		t.Errorf("expected type pvc, got %s", job.Type)
 	}
 	if job.PVC == nil {
@@ -178,13 +179,13 @@ func TestKubernetesProvider_Update_PreservesPassword(t *testing.T) {
 	ctx := context.Background()
 
 	// Create with password
-	_, err := provider.Create(ctx, &CreateBackupJobRequest{
+	_, err := provider.Create(ctx, &model.CreateBackupJobInput{
 		Name:          "preserve-pw",
 		Namespace:     "test-ns",
-		Type:          BackupJobTypePSQL,
+		Type:          model.BackupJobTypePostgres,
 		Schedule:      "0 2 * * *",
 		RepositoryRef: "test-ns/my-repo",
-		PSQL: &PSQLConfig{
+		Postgres: &model.PostgresConfig{
 			Hostname: "postgres.svc",
 			Port:     5432,
 			Username: "admin",
@@ -207,8 +208,8 @@ func TestKubernetesProvider_Update_PreservesPassword(t *testing.T) {
 	}
 
 	// Update without password — password should be preserved
-	_, err = provider.Update(ctx, "test-ns", "preserve-pw", &UpdateBackupJobRequest{
-		PSQL: &PSQLConfig{
+	_, err = provider.Update(ctx, "test-ns", "preserve-pw", &model.UpdateBackupJobInput{
+		Postgres: &model.PostgresConfig{
 			Hostname: "new-postgres.svc",
 			Username: "admin",
 			Database: "mydb",
@@ -237,13 +238,13 @@ func TestKubernetesProvider_Delete(t *testing.T) {
 	provider := NewKubernetesProvider(clientset, "test-ns")
 	ctx := context.Background()
 
-	_, err := provider.Create(ctx, &CreateBackupJobRequest{
+	_, err := provider.Create(ctx, &model.CreateBackupJobInput{
 		Name:          "delete-me",
 		Namespace:     "test-ns",
-		Type:          BackupJobTypePVC,
+		Type:          model.BackupJobTypePVC,
 		Schedule:      "0 4 * * *",
 		RepositoryRef: "test-ns/my-repo",
-		PVC: &PVCConfig{
+		PVC: &model.PVCConfig{
 			ClaimName: "pvc1",
 		},
 	})
@@ -274,13 +275,13 @@ func TestKubernetesProvider_Labels(t *testing.T) {
 	provider := NewKubernetesProvider(clientset, "test-ns")
 	ctx := context.Background()
 
-	_, err := provider.Create(ctx, &CreateBackupJobRequest{
+	_, err := provider.Create(ctx, &model.CreateBackupJobInput{
 		Name:          "label-check",
 		Namespace:     "test-ns",
-		Type:          BackupJobTypePVC,
+		Type:          model.BackupJobTypePVC,
 		Schedule:      "0 4 * * *",
 		RepositoryRef: "test-ns/my-repo",
-		PVC: &PVCConfig{
+		PVC: &model.PVCConfig{
 			ClaimName: "pvc1",
 		},
 	})

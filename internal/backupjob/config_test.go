@@ -3,6 +3,8 @@ package backupjob
 import (
 	"strings"
 	"testing"
+
+	"github.com/go-cryo/cryo/internal/model"
 )
 
 func TestParseConfig_ValidPSQL(t *testing.T) {
@@ -20,8 +22,8 @@ psql:
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if cfg.Type != BackupJobTypePSQL {
-		t.Errorf("Type = %q, want %q", cfg.Type, BackupJobTypePSQL)
+	if cfg.Type != model.BackupJobTypePostgres {
+		t.Errorf("Type = %q, want %q", cfg.Type, model.BackupJobTypePostgres)
 	}
 	if cfg.Schedule != "0 2 * * *" {
 		t.Errorf("Schedule = %q, want %q", cfg.Schedule, "0 2 * * *")
@@ -29,14 +31,14 @@ psql:
 	if cfg.RepositoryRef != "default/my-repo" {
 		t.Errorf("RepositoryRef = %q, want %q", cfg.RepositoryRef, "default/my-repo")
 	}
-	if cfg.PSQL == nil {
+	if cfg.Postgres == nil {
 		t.Fatal("PSQL config is nil")
 	}
-	if cfg.PSQL.Hostname != "db.example.com" {
-		t.Errorf("PSQL.Hostname = %q, want %q", cfg.PSQL.Hostname, "db.example.com")
+	if cfg.Postgres.Hostname != "db.example.com" {
+		t.Errorf("PSQL.Hostname = %q, want %q", cfg.Postgres.Hostname, "db.example.com")
 	}
-	if cfg.PSQL.Port != 5432 {
-		t.Errorf("PSQL.Port = %d, want %d", cfg.PSQL.Port, 5432)
+	if cfg.Postgres.Port != 5432 {
+		t.Errorf("PSQL.Port = %d, want %d", cfg.Postgres.Port, 5432)
 	}
 }
 
@@ -53,8 +55,8 @@ s3:
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if cfg.Type != BackupJobTypeS3 {
-		t.Errorf("Type = %q, want %q", cfg.Type, BackupJobTypeS3)
+	if cfg.Type != model.BackupJobTypeS3 {
+		t.Errorf("Type = %q, want %q", cfg.Type, model.BackupJobTypeS3)
 	}
 	if cfg.S3 == nil {
 		t.Fatal("S3 config is nil")
@@ -82,8 +84,8 @@ pvc:
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if cfg.Type != BackupJobTypePVC {
-		t.Errorf("Type = %q, want %q", cfg.Type, BackupJobTypePVC)
+	if cfg.Type != model.BackupJobTypePVC {
+		t.Errorf("Type = %q, want %q", cfg.Type, model.BackupJobTypePVC)
 	}
 	if cfg.PVC == nil {
 		t.Fatal("PVC config is nil")

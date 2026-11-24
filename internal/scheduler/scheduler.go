@@ -6,13 +6,14 @@ import (
 	"time"
 
 	"github.com/go-cryo/cryo/internal/backupjob"
+	"github.com/go-cryo/cryo/internal/model"
 	"github.com/robfig/cron/v3"
 	"github.com/rs/zerolog/log"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 )
 
 type Executor interface {
-	Execute(ctx context.Context, job *backupjob.BackupJob) (*backupjob.BackupRun, error)
+	Execute(ctx context.Context, job *model.BackupJob) (*model.BackupRun, error)
 }
 
 type Scheduler struct {
@@ -139,7 +140,7 @@ func (s *Scheduler) NextRun(namespace, name string) *time.Time {
 	return &next
 }
 
-func (s *Scheduler) scheduleJob(job *backupjob.BackupJob) {
+func (s *Scheduler) scheduleJob(job *model.BackupJob) {
 	key := job.Namespace + "/" + job.Name
 	jobCopy := *job
 

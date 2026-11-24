@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/go-cryo/cryo/internal/model"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
@@ -23,7 +24,7 @@ func NewKubernetesProvider(clientSet kubernetes.Interface, namespace string) *Ku
 	}
 }
 
-func (p *KubernetesProvider) List(ctx context.Context) ([]*RepositoryHost, error) {
+func (p *KubernetesProvider) List(ctx context.Context) ([]*model.Host, error) {
 	secrets, err := p.clientSet.CoreV1().Secrets(p.namespace).List(ctx, metav1.ListOptions{
 		LabelSelector: labelSelector,
 	})
@@ -31,7 +32,7 @@ func (p *KubernetesProvider) List(ctx context.Context) ([]*RepositoryHost, error
 		return nil, fmt.Errorf("listing repository host secrets: %w", err)
 	}
 
-	hosts := make([]*RepositoryHost, 0, len(secrets.Items))
+	hosts := make([]*model.Host, 0, len(secrets.Items))
 	for _, secret := range secrets.Items {
 		host := secretToRepositoryHost(&secret)
 		if host != nil {
@@ -41,7 +42,7 @@ func (p *KubernetesProvider) List(ctx context.Context) ([]*RepositoryHost, error
 	return hosts, nil
 }
 
-func (p *KubernetesProvider) Get(ctx context.Context, namespace, name string) (*RepositoryHost, error) {
+func (p *KubernetesProvider) Get(ctx context.Context, namespace, name string) (*model.Host, error) {
 	ns := namespace
 	if ns == "" {
 		ns = p.namespace
@@ -61,7 +62,7 @@ func (p *KubernetesProvider) Get(ctx context.Context, namespace, name string) (*
 	return host, nil
 }
 
-func (p *KubernetesProvider) Create(ctx context.Context, req *CreateHostRequest) (*RepositoryHost, error) {
+func (p *KubernetesProvider) Create(ctx context.Context, req *model.CreateHostInput) (*model.Host, error) {
 	ns := req.Namespace
 	if ns == "" {
 		ns = p.namespace
@@ -73,14 +74,14 @@ func (p *KubernetesProvider) Create(ctx context.Context, req *CreateHostRequest)
 	data := map[string][]byte{
 		"BASE_URL": []byte(req.BaseURL),
 	}
-	if req.AwsAccessKeyID != "" {
-		data["AWS_ACCESS_KEY_ID"] = []byte(req.AwsAccessKeyID)
+	if req.AWSAccessKeyID != "" {
+		data["AWS_ACCESS_KEY_ID"] = []byte(req.AWSAccessKeyID)
 	}
-	if req.AwsSecretAccessKey != "" {
-		data["AWS_SECRET_ACCESS_KEY"] = []byte(req.AwsSecretAccessKey)
+	if req.AWSSecretAccessKey != "" {
+		data["AWS_SECRET_ACCESS_KEY"] = []byte(req.AWSSecretAccessKey)
 	}
-	if req.AwsDefaultRegion != "" {
-		data["AWS_DEFAULT_REGION"] = []byte(req.AwsDefaultRegion)
+	if req.AWSDefaultRegion != "" {
+		data["AWS_DEFAULT_REGION"] = []byte(req.AWSDefaultRegion)
 	}
 
 	secret := &corev1.Secret{
@@ -103,7 +104,7 @@ func (p *KubernetesProvider) Create(ctx context.Context, req *CreateHostRequest)
 	return secretToRepositoryHost(created), nil
 }
 
-func (p *KubernetesProvider) Update(ctx context.Context, namespace, name string, req *UpdateHostRequest) (*RepositoryHost, error) {
+func (p *KubernetesProvider) Update(ctx context.Context, namespace, name string, req *model.UpdateHostInput) (*model.Host, error) {
 	ns := namespace
 	if ns == "" {
 		ns = p.namespace
@@ -120,14 +121,14 @@ func (p *KubernetesProvider) Update(ctx context.Context, namespace, name string,
 	if req.BaseURL != "" {
 		secret.Data["BASE_URL"] = []byte(req.BaseURL)
 	}
-	if req.AwsAccessKeyID != "" {
-		secret.Data["AWS_ACCESS_KEY_ID"] = []byte(req.AwsAccessKeyID)
+	if req.AWSAccessKeyID != "" {
+		secret.Data["AWS_ACCESS_KEY_ID"] = []byte(req.AWSAccessKeyID)
 	}
-	if req.AwsSecretAccessKey != "" {
-		secret.Data["AWS_SECRET_ACCESS_KEY"] = []byte(req.AwsSecretAccessKey)
+	if req.AWSSecretAccessKey != "" {
+		secret.Data["AWS_SECRET_ACCESS_KEY"] = []byte(req.AWSSecretAccessKey)
 	}
-	if req.AwsDefaultRegion != "" {
-		secret.Data["AWS_DEFAULT_REGION"] = []byte(req.AwsDefaultRegion)
+	if req.AWSDefaultRegion != "" {
+		secret.Data["AWS_DEFAULT_REGION"] = []byte(req.AWSDefaultRegion)
 	}
 
 	updated, err := p.clientSet.CoreV1().Secrets(ns).Update(ctx, secret, metav1.UpdateOptions{})
@@ -152,7 +153,7 @@ func (p *KubernetesProvider) Delete(ctx context.Context, namespace, name string)
 	return nil
 }
 
-func secretToRepositoryHost(secret *corev1.Secret) *RepositoryHost {
+func secretToRepositoryHost(secret *corev1.Secret) *model.Host {
 	data := make(map[string]string, len(secret.Data))
 	for k, v := range secret.Data {
 		data[k] = string(v)
@@ -163,10 +164,10 @@ func secretToRepositoryHost(secret *corev1.Secret) *RepositoryHost {
 		return nil
 	}
 
-	return &RepositoryHost{
+	return &model.Host{
 		Name:        secret.Name,
 		Namespace:   secret.Namespace,
-		Type:        InferHostType(baseURL),
+		Type:        model.InferBackendType(baseURL),
 		BaseURL:     baseURL,
 		Credentials: data,
 	}

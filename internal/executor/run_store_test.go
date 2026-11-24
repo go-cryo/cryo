@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-cryo/cryo/internal/backupjob"
+	"github.com/go-cryo/cryo/internal/model"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -14,11 +14,11 @@ import (
 func TestRunStore_SetAndGetActive(t *testing.T) {
 	store := NewRunStore(fake.NewSimpleClientset())
 
-	run := &backupjob.BackupRun{
+	run := &model.BackupRun{
 		JobName:   "my-backup",
 		Namespace: "default",
 		Name:      "my-backup-12345",
-		Status:    backupjob.BackupRunStatusRunning,
+		Status:    model.BackupRunStatusRunning,
 	}
 
 	store.SetActive(run)
@@ -29,8 +29,8 @@ func TestRunStore_SetAndGetActive(t *testing.T) {
 	if got.Name != "my-backup-12345" {
 		t.Errorf("Name = %q, want %q", got.Name, "my-backup-12345")
 	}
-	if got.Status != backupjob.BackupRunStatusRunning {
-		t.Errorf("Status = %q, want %q", got.Status, backupjob.BackupRunStatusRunning)
+	if got.Status != model.BackupRunStatusRunning {
+		t.Errorf("Status = %q, want %q", got.Status, model.BackupRunStatusRunning)
 	}
 }
 
@@ -46,11 +46,11 @@ func TestRunStore_GetActiveNotFound(t *testing.T) {
 func TestRunStore_ClearActive(t *testing.T) {
 	store := NewRunStore(fake.NewSimpleClientset())
 
-	run := &backupjob.BackupRun{
+	run := &model.BackupRun{
 		JobName:   "my-backup",
 		Namespace: "default",
 		Name:      "my-backup-12345",
-		Status:    backupjob.BackupRunStatusRunning,
+		Status:    model.BackupRunStatusRunning,
 	}
 
 	store.SetActive(run)
@@ -72,17 +72,17 @@ func TestRunStore_ClearActiveNonexistent(t *testing.T) {
 func TestRunStore_OverwriteActive(t *testing.T) {
 	store := NewRunStore(fake.NewSimpleClientset())
 
-	run1 := &backupjob.BackupRun{
+	run1 := &model.BackupRun{
 		JobName:   "my-backup",
 		Namespace: "default",
 		Name:      "my-backup-11111",
-		Status:    backupjob.BackupRunStatusRunning,
+		Status:    model.BackupRunStatusRunning,
 	}
-	run2 := &backupjob.BackupRun{
+	run2 := &model.BackupRun{
 		JobName:   "my-backup",
 		Namespace: "default",
 		Name:      "my-backup-22222",
-		Status:    backupjob.BackupRunStatusRunning,
+		Status:    model.BackupRunStatusRunning,
 	}
 
 	store.SetActive(run1)
@@ -123,8 +123,8 @@ func TestJobToBackupRun_Succeeded(t *testing.T) {
 	}
 
 	run := jobToBackupRun(job)
-	if run.Status != backupjob.BackupRunStatusSucceeded {
-		t.Errorf("Status = %q, want %q", run.Status, backupjob.BackupRunStatusSucceeded)
+	if run.Status != model.BackupRunStatusSucceeded {
+		t.Errorf("Status = %q, want %q", run.Status, model.BackupRunStatusSucceeded)
 	}
 	if run.JobName != "my-backup" {
 		t.Errorf("JobName = %q, want %q", run.JobName, "my-backup")
@@ -170,8 +170,8 @@ func TestJobToBackupRun_Failed(t *testing.T) {
 	}
 
 	run := jobToBackupRun(job)
-	if run.Status != backupjob.BackupRunStatusFailed {
-		t.Errorf("Status = %q, want %q", run.Status, backupjob.BackupRunStatusFailed)
+	if run.Status != model.BackupRunStatusFailed {
+		t.Errorf("Status = %q, want %q", run.Status, model.BackupRunStatusFailed)
 	}
 	if run.Message != "BackoffLimitExceeded" {
 		t.Errorf("Message = %q, want %q", run.Message, "BackoffLimitExceeded")
@@ -199,8 +199,8 @@ func TestJobToBackupRun_Running(t *testing.T) {
 	}
 
 	run := jobToBackupRun(job)
-	if run.Status != backupjob.BackupRunStatusRunning {
-		t.Errorf("Status = %q, want %q", run.Status, backupjob.BackupRunStatusRunning)
+	if run.Status != model.BackupRunStatusRunning {
+		t.Errorf("Status = %q, want %q", run.Status, model.BackupRunStatusRunning)
 	}
 	if run.StartTime == nil {
 		t.Fatal("StartTime should not be nil")
@@ -223,8 +223,8 @@ func TestJobToBackupRun_NoStartTime(t *testing.T) {
 	}
 
 	run := jobToBackupRun(job)
-	if run.Status != backupjob.BackupRunStatusRunning {
-		t.Errorf("Status = %q, want %q", run.Status, backupjob.BackupRunStatusRunning)
+	if run.Status != model.BackupRunStatusRunning {
+		t.Errorf("Status = %q, want %q", run.Status, model.BackupRunStatusRunning)
 	}
 	if run.StartTime != nil {
 		t.Errorf("StartTime should be nil, got %v", run.StartTime)

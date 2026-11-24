@@ -9,6 +9,7 @@ import (
 
 	"github.com/go-cryo/cryo/internal/backupjob"
 	"github.com/go-cryo/cryo/internal/executor"
+	"github.com/go-cryo/cryo/internal/model"
 	"github.com/robfig/cron/v3"
 	"github.com/rs/zerolog/log"
 )
@@ -40,7 +41,7 @@ func NewAlerter(mailer *Mailer, prefix string, jobs backupjob.Provider, runs *ex
 }
 
 // RunFailed is the executor's failure hook; it covers scheduled and manual runs.
-func (a *Alerter) RunFailed(job *backupjob.BackupJob, run *backupjob.BackupRun) {
+func (a *Alerter) RunFailed(job *model.BackupJob, run *model.BackupRun) {
 	key := job.Namespace + "/" + job.Name
 	var b strings.Builder
 	fmt.Fprintf(&b, "Backup job %s failed.\n\n", key)
@@ -156,10 +157,10 @@ func overdueSince(schedule cron.Schedule, created, lastSuccess, now time.Time, a
 	return due, lastSuccess.Before(due)
 }
 
-func lastSuccessfulRun(runs []*backupjob.BackupRun) time.Time {
+func lastSuccessfulRun(runs []*model.BackupRun) time.Time {
 	var last time.Time
 	for _, r := range runs {
-		if r.Status == backupjob.BackupRunStatusSucceeded && r.EndTime != nil && r.EndTime.After(last) {
+		if r.Status == model.BackupRunStatusSucceeded && r.EndTime != nil && r.EndTime.After(last) {
 			last = *r.EndTime
 		}
 	}

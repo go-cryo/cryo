@@ -1,11 +1,8 @@
-package restic
+package model
 
 import "time"
 
-type SnapshotSummary struct {
-	TotalBytesProcessed uint64 `json:"total_bytes_processed"`
-}
-
+// Snapshot is one restic snapshot as restic reports it.
 type Snapshot struct {
 	ID       string           `json:"id"`
 	Time     time.Time        `json:"time"`
@@ -15,11 +12,18 @@ type Snapshot struct {
 	Summary  *SnapshotSummary `json:"summary,omitempty"`
 }
 
+// SnapshotSummary holds the totals restic records with a snapshot.
+type SnapshotSummary struct {
+	TotalBytesProcessed uint64 `json:"total_bytes_processed"`
+}
+
+// RepositoryStatus is the result of a restic check.
 type RepositoryStatus struct {
 	OK      bool   `json:"ok"`
 	Message string `json:"message,omitempty"`
 }
 
+// SnapshotEntry is a file or directory in a snapshot.
 type SnapshotEntry struct {
 	Name  string `json:"name"`
 	Type  string `json:"type"`
@@ -28,7 +32,8 @@ type SnapshotEntry struct {
 	Mtime string `json:"mtime"`
 }
 
-type SnapshotBrowseResponse struct {
+// SnapshotDirectory lists the direct children of one directory of a snapshot.
+type SnapshotDirectory struct {
 	SnapshotID string           `json:"snapshotId"`
 	Path       string           `json:"path"`
 	Entries    []*SnapshotEntry `json:"entries"`

@@ -3,19 +3,20 @@ package backupjob
 import (
 	"fmt"
 
+	"github.com/go-cryo/cryo/internal/model"
 	"gopkg.in/yaml.v3"
 )
 
 type BackupJobConfig struct {
-	Type          BackupJobType    `yaml:"type"`
-	Schedule      string           `yaml:"schedule"`
-	Suspend       bool             `yaml:"suspend,omitempty"`
-	RepositoryRef string           `yaml:"repositoryRef"`
-	Image         string           `yaml:"image,omitempty"`
-	Retention     *RetentionPolicy `yaml:"retention,omitempty"`
-	PSQL          *PSQLConfig      `yaml:"psql,omitempty"`
-	S3            *S3Config        `yaml:"s3,omitempty"`
-	PVC           *PVCConfig       `yaml:"pvc,omitempty"`
+	Type          model.BackupJobType    `yaml:"type"`
+	Schedule      string                 `yaml:"schedule"`
+	Suspend       bool                   `yaml:"suspend,omitempty"`
+	RepositoryRef string                 `yaml:"repositoryRef"`
+	Image         string                 `yaml:"image,omitempty"`
+	Retention     *model.RetentionPolicy `yaml:"retention,omitempty"`
+	Postgres      *model.PostgresConfig  `yaml:"psql,omitempty"`
+	S3            *model.S3Config        `yaml:"s3,omitempty"`
+	PVC           *model.PVCConfig       `yaml:"pvc,omitempty"`
 }
 
 func ParseConfig(data string) (*BackupJobConfig, error) {
@@ -35,15 +36,15 @@ func ParseConfig(data string) (*BackupJobConfig, error) {
 	}
 
 	switch cfg.Type {
-	case BackupJobTypePSQL:
-		if cfg.PSQL == nil {
+	case model.BackupJobTypePostgres:
+		if cfg.Postgres == nil {
 			return nil, fmt.Errorf("backup job type 'psql' requires 'psql' config block")
 		}
-	case BackupJobTypeS3:
+	case model.BackupJobTypeS3:
 		if cfg.S3 == nil {
 			return nil, fmt.Errorf("backup job type 's3' requires 's3' config block")
 		}
-	case BackupJobTypePVC:
+	case model.BackupJobTypePVC:
 		if cfg.PVC == nil {
 			return nil, fmt.Errorf("backup job type 'pvc' requires 'pvc' config block")
 		}

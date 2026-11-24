@@ -6,7 +6,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/go-cryo/cryo/internal/repositoryhost"
+	"github.com/go-cryo/cryo/internal/model"
 )
 
 func TestListHosts_Empty(t *testing.T) {
@@ -15,7 +15,7 @@ func TestListHosts_Empty(t *testing.T) {
 
 	assertStatus(t, w, http.StatusOK)
 
-	var hosts []*repositoryhost.RepositoryHost
+	var hosts []*model.Host
 	decodeJSON(t, w, &hosts)
 	if len(hosts) != 0 {
 		t.Fatalf("expected 0 hosts, got %d", len(hosts))
@@ -30,7 +30,7 @@ func TestListHosts_Populated(t *testing.T) {
 	w := ts.do("GET", "/api/v1/hosts")
 	assertStatus(t, w, http.StatusOK)
 
-	var hosts []*repositoryhost.RepositoryHost
+	var hosts []*model.Host
 	decodeJSON(t, w, &hosts)
 	if len(hosts) != 2 {
 		t.Fatalf("expected 2 hosts, got %d", len(hosts))
@@ -44,7 +44,7 @@ func TestGetHost_Found(t *testing.T) {
 	w := ts.do("GET", "/api/v1/hosts/default/minio")
 	assertStatus(t, w, http.StatusOK)
 
-	var host repositoryhost.RepositoryHost
+	var host model.Host
 	decodeJSON(t, w, &host)
 	if host.Name != "minio" {
 		t.Fatalf("expected host name 'minio', got %q", host.Name)
@@ -73,12 +73,12 @@ func TestCreateHost_Success(t *testing.T) {
 	w := ts.doJSON("POST", "/api/v1/hosts", body)
 	assertStatus(t, w, http.StatusCreated)
 
-	var host repositoryhost.RepositoryHost
+	var host model.Host
 	decodeJSON(t, w, &host)
 	if host.Name != "minio" {
 		t.Fatalf("expected name 'minio', got %q", host.Name)
 	}
-	if host.Type != repositoryhost.HostTypeS3 {
+	if host.Type != model.BackendTypeS3 {
 		t.Fatalf("expected type 's3', got %q", host.Type)
 	}
 
@@ -99,7 +99,7 @@ func TestCreateHost_WithNamespace(t *testing.T) {
 	w := ts.doJSON("POST", "/api/v1/hosts", body)
 	assertStatus(t, w, http.StatusCreated)
 
-	var host repositoryhost.RepositoryHost
+	var host model.Host
 	decodeJSON(t, w, &host)
 	if host.Namespace != "backup" {
 		t.Fatalf("expected namespace 'backup', got %q", host.Namespace)
@@ -147,7 +147,7 @@ func TestUpdateHost_Success(t *testing.T) {
 	w := ts.doJSON("PUT", "/api/v1/hosts/default/minio", body)
 	assertStatus(t, w, http.StatusOK)
 
-	var host repositoryhost.RepositoryHost
+	var host model.Host
 	decodeJSON(t, w, &host)
 	if host.BaseURL != "s3:https://new.example.com" {
 		t.Fatalf("expected updated baseUrl, got %q", host.BaseURL)

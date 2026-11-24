@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-cryo/cryo/internal/backupjob"
+	"github.com/go-cryo/cryo/internal/model"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 )
@@ -17,18 +17,18 @@ import (
 
 type mockExecutor struct {
 	mu       sync.Mutex
-	executed []*backupjob.BackupJob
+	executed []*model.BackupJob
 }
 
-func (m *mockExecutor) Execute(_ context.Context, job *backupjob.BackupJob) (*backupjob.BackupRun, error) {
+func (m *mockExecutor) Execute(_ context.Context, job *model.BackupJob) (*model.BackupRun, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.executed = append(m.executed, job)
-	return &backupjob.BackupRun{
+	return &model.BackupRun{
 		JobName:   job.Name,
 		Namespace: job.Namespace,
 		Name:      "run-1",
-		Status:    backupjob.BackupRunStatusSucceeded,
+		Status:    model.BackupRunStatusSucceeded,
 	}, nil
 }
 
@@ -42,31 +42,31 @@ func (m *mockExecutor) count() int {
 
 type mockProvider struct {
 	mu     sync.Mutex
-	jobs   map[string]*backupjob.BackupJob
+	jobs   map[string]*model.BackupJob
 	getErr error
 }
 
 func newMockProvider() *mockProvider {
-	return &mockProvider{jobs: make(map[string]*backupjob.BackupJob)}
+	return &mockProvider{jobs: make(map[string]*model.BackupJob)}
 }
 
-func (m *mockProvider) addJob(job *backupjob.BackupJob) {
+func (m *mockProvider) addJob(job *model.BackupJob) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.jobs[job.Namespace+"/"+job.Name] = job
 }
 
-func (m *mockProvider) List(_ context.Context) ([]*backupjob.BackupJob, error) {
+func (m *mockProvider) List(_ context.Context) ([]*model.BackupJob, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	result := make([]*backupjob.BackupJob, 0, len(m.jobs))
+	result := make([]*model.BackupJob, 0, len(m.jobs))
 	for _, j := range m.jobs {
 		result = append(result, j)
 	}
 	return result, nil
 }
 
-func (m *mockProvider) Get(_ context.Context, namespace, name string) (*backupjob.BackupJob, error) {
+func (m *mockProvider) Get(_ context.Context, namespace, name string) (*model.BackupJob, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.getErr != nil {
@@ -79,11 +79,11 @@ func (m *mockProvider) Get(_ context.Context, namespace, name string) (*backupjo
 	return job, nil
 }
 
-func (m *mockProvider) Create(_ context.Context, _ *backupjob.CreateBackupJobRequest) (*backupjob.BackupJob, error) {
+func (m *mockProvider) Create(_ context.Context, _ *model.CreateBackupJobInput) (*model.BackupJob, error) {
 	return nil, fmt.Errorf("not implemented")
 }
 
-func (m *mockProvider) Update(_ context.Context, _, _ string, _ *backupjob.UpdateBackupJobRequest) (*backupjob.BackupJob, error) {
+func (m *mockProvider) Update(_ context.Context, _, _ string, _ *model.UpdateBackupJobInput) (*model.BackupJob, error) {
 	return nil, fmt.Errorf("not implemented")
 }
 
@@ -95,11 +95,11 @@ func (m *mockProvider) Delete(_ context.Context, _, _ string) error {
 
 func TestSyncAll_SchedulesNonSuspendedJobs(t *testing.T) {
 	provider := newMockProvider()
-	provider.addJob(&backupjob.BackupJob{
+	provider.addJob(&model.BackupJob{
 		Name: "active-job", Namespace: "default",
 		Schedule: "*/5 * * * *", Suspend: false,
 	})
-	provider.addJob(&backupjob.BackupJob{
+	provider.addJob(&model.BackupJob{
 		Name: "suspended-job", Namespace: "default",
 		Schedule: "*/5 * * * *", Suspend: true,
 	})
@@ -123,11 +123,11 @@ func TestSyncAll_SchedulesNonSuspendedJobs(t *testing.T) {
 
 func TestSyncAll_SkipsSuspended(t *testing.T) {
 	provider := newMockProvider()
-	provider.addJob(&backupjob.BackupJob{
+	provider.addJob(&model.BackupJob{
 		Name: "job-a", Namespace: "ns1",
 		Schedule: "0 * * * *", Suspend: true,
 	})
-	provider.addJob(&backupjob.BackupJob{
+	provider.addJob(&model.BackupJob{
 		Name: "job-b", Namespace: "ns1",
 		Schedule: "0 * * * *", Suspend: true,
 	})
@@ -151,7 +151,7 @@ func TestSyncAll_SkipsSuspended(t *testing.T) {
 
 func TestSyncJob_AddsNewJob(t *testing.T) {
 	provider := newMockProvider()
-	provider.addJob(&backupjob.BackupJob{
+	provider.addJob(&model.BackupJob{
 		Name: "new-job", Namespace: "default",
 		Schedule: "*/10 * * * *", Suspend: false,
 	})
@@ -170,7 +170,7 @@ func TestSyncJob_AddsNewJob(t *testing.T) {
 
 func TestSyncJob_UpdatesExistingJob(t *testing.T) {
 	provider := newMockProvider()
-	provider.addJob(&backupjob.BackupJob{
+	provider.addJob(&model.BackupJob{
 		Name: "update-job", Namespace: "default",
 		Schedule: "*/5 * * * *", Suspend: false,
 	})
@@ -187,7 +187,7 @@ func TestSyncJob_UpdatesExistingJob(t *testing.T) {
 	}
 
 	// Update schedule and sync again
-	provider.addJob(&backupjob.BackupJob{
+	provider.addJob(&model.BackupJob{
 		Name: "update-job", Namespace: "default",
 		Schedule: "*/15 * * * *", Suspend: false,
 	})
@@ -201,7 +201,7 @@ func TestSyncJob_UpdatesExistingJob(t *testing.T) {
 
 func TestSyncJob_RemovesSuspendedJob(t *testing.T) {
 	provider := newMockProvider()
-	provider.addJob(&backupjob.BackupJob{
+	provider.addJob(&model.BackupJob{
 		Name: "toggle-job", Namespace: "default",
 		Schedule: "*/5 * * * *", Suspend: false,
 	})
@@ -217,7 +217,7 @@ func TestSyncJob_RemovesSuspendedJob(t *testing.T) {
 	}
 
 	// Suspend the job
-	provider.addJob(&backupjob.BackupJob{
+	provider.addJob(&model.BackupJob{
 		Name: "toggle-job", Namespace: "default",
 		Schedule: "*/5 * * * *", Suspend: true,
 	})
@@ -230,7 +230,7 @@ func TestSyncJob_RemovesSuspendedJob(t *testing.T) {
 
 func TestSyncJob_KeepsScheduleOnTransientError(t *testing.T) {
 	provider := newMockProvider()
-	provider.addJob(&backupjob.BackupJob{
+	provider.addJob(&model.BackupJob{
 		Name: "flaky", Namespace: "default",
 		Schedule: "*/5 * * * *",
 	})
@@ -249,7 +249,7 @@ func TestSyncJob_KeepsScheduleOnTransientError(t *testing.T) {
 
 func TestSyncJob_RemovesDeletedJob(t *testing.T) {
 	provider := newMockProvider()
-	provider.addJob(&backupjob.BackupJob{
+	provider.addJob(&model.BackupJob{
 		Name: "gone", Namespace: "default",
 		Schedule: "*/5 * * * *",
 	})
@@ -268,7 +268,7 @@ func TestSyncJob_RemovesDeletedJob(t *testing.T) {
 
 func TestRemoveJob_RemovesScheduled(t *testing.T) {
 	provider := newMockProvider()
-	provider.addJob(&backupjob.BackupJob{
+	provider.addJob(&model.BackupJob{
 		Name: "remove-me", Namespace: "default",
 		Schedule: "*/5 * * * *", Suspend: false,
 	})
@@ -302,7 +302,7 @@ func TestRemoveJob_NoOpForUnknown(t *testing.T) {
 
 func TestTriggerNow_Success(t *testing.T) {
 	provider := newMockProvider()
-	provider.addJob(&backupjob.BackupJob{
+	provider.addJob(&model.BackupJob{
 		Name: "trigger-job", Namespace: "default",
 		Schedule: "0 0 31 2 *", Suspend: false,
 	})
@@ -342,7 +342,7 @@ func TestTriggerNow_UnknownJob(t *testing.T) {
 
 func TestNextRun_Scheduled(t *testing.T) {
 	provider := newMockProvider()
-	provider.addJob(&backupjob.BackupJob{
+	provider.addJob(&model.BackupJob{
 		Name: "cron-job", Namespace: "default",
 		Schedule: "*/5 * * * *", Suspend: false,
 	})

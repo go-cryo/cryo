@@ -4,7 +4,7 @@ import (
 	"net/http"
 
 	"github.com/gin-gonic/gin"
-	"github.com/go-cryo/cryo/internal/backupjob"
+	"github.com/go-cryo/cryo/internal/model"
 	"github.com/rs/zerolog/log"
 )
 
@@ -65,7 +65,7 @@ func (s *Server) getBackupJobHandler() gin.HandlerFunc {
 
 func (s *Server) createBackupJobHandler() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		var req backupjob.CreateBackupJobRequest
+		var req model.CreateBackupJobInput
 		if err := c.ShouldBindJSON(&req); err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body"})
 			return
@@ -96,7 +96,7 @@ func (s *Server) updateBackupJobHandler() gin.HandlerFunc {
 		namespace := c.Param("namespace")
 		name := c.Param("name")
 
-		var req backupjob.UpdateBackupJobRequest
+		var req model.UpdateBackupJobInput
 		if err := c.ShouldBindJSON(&req); err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body"})
 			return

@@ -4,7 +4,7 @@ import (
 	"net/http"
 
 	"github.com/gin-gonic/gin"
-	"github.com/go-cryo/cryo/internal/settings"
+	"github.com/go-cryo/cryo/internal/model"
 	"github.com/rs/zerolog/log"
 )
 
@@ -27,7 +27,7 @@ func (s *Server) getSettingsHandler() gin.HandlerFunc {
 
 func (s *Server) updateSettingsHandler() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		var req settings.UpdateSettingsRequest
+		var req model.UpdateSettingsInput
 		if err := c.ShouldBindJSON(&req); err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body"})
 			return

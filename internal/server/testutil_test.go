@@ -9,10 +9,7 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
-	"github.com/go-cryo/cryo/internal/backupjob"
-	"github.com/go-cryo/cryo/internal/repository"
-	"github.com/go-cryo/cryo/internal/repositoryhost"
-	"github.com/go-cryo/cryo/internal/settings"
+	"github.com/go-cryo/cryo/internal/model"
 	"github.com/govengers/telemetry/health"
 	wideevent "github.com/govengers/wide-event-logger"
 	"github.com/prometheus/client_golang/prometheus"
@@ -25,22 +22,22 @@ func init() {
 // --- Mock Host Provider ---
 
 type mockHostProvider struct {
-	hosts map[string]*repositoryhost.RepositoryHost
+	hosts map[string]*model.Host
 }
 
 func newMockHostProvider() *mockHostProvider {
-	return &mockHostProvider{hosts: make(map[string]*repositoryhost.RepositoryHost)}
+	return &mockHostProvider{hosts: make(map[string]*model.Host)}
 }
 
-func (m *mockHostProvider) List(_ context.Context) ([]*repositoryhost.RepositoryHost, error) {
-	result := make([]*repositoryhost.RepositoryHost, 0, len(m.hosts))
+func (m *mockHostProvider) List(_ context.Context) ([]*model.Host, error) {
+	result := make([]*model.Host, 0, len(m.hosts))
 	for _, h := range m.hosts {
 		result = append(result, h)
 	}
 	return result, nil
 }
 
-func (m *mockHostProvider) Get(_ context.Context, namespace, name string) (*repositoryhost.RepositoryHost, error) {
+func (m *mockHostProvider) Get(_ context.Context, namespace, name string) (*model.Host, error) {
 	key := namespace + "/" + name
 	h, ok := m.hosts[key]
 	if !ok {
@@ -49,22 +46,22 @@ func (m *mockHostProvider) Get(_ context.Context, namespace, name string) (*repo
 	return h, nil
 }
 
-func (m *mockHostProvider) Create(_ context.Context, req *repositoryhost.CreateHostRequest) (*repositoryhost.RepositoryHost, error) {
+func (m *mockHostProvider) Create(_ context.Context, req *model.CreateHostInput) (*model.Host, error) {
 	ns := req.Namespace
 	if ns == "" {
 		ns = "default"
 	}
-	h := &repositoryhost.RepositoryHost{
+	h := &model.Host{
 		Name:      req.Name,
 		Namespace: ns,
 		BaseURL:   req.BaseURL,
-		Type:      repositoryhost.InferHostType(req.BaseURL),
+		Type:      model.InferBackendType(req.BaseURL),
 	}
 	m.hosts[ns+"/"+req.Name] = h
 	return h, nil
 }
 
-func (m *mockHostProvider) Update(_ context.Context, namespace, name string, req *repositoryhost.UpdateHostRequest) (*repositoryhost.RepositoryHost, error) {
+func (m *mockHostProvider) Update(_ context.Context, namespace, name string, req *model.UpdateHostInput) (*model.Host, error) {
 	key := namespace + "/" + name
 	h, ok := m.hosts[key]
 	if !ok {
@@ -72,7 +69,7 @@ func (m *mockHostProvider) Update(_ context.Context, namespace, name string, req
 	}
 	if req.BaseURL != "" {
 		h.BaseURL = req.BaseURL
-		h.Type = repositoryhost.InferHostType(req.BaseURL)
+		h.Type = model.InferBackendType(req.BaseURL)
 	}
 	return h, nil
 }
@@ -89,22 +86,22 @@ func (m *mockHostProvider) Delete(_ context.Context, namespace, name string) err
 // --- Mock Repository Provider ---
 
 type mockRepoProvider struct {
-	repos map[string]*repository.Repository
+	repos map[string]*model.ResticRepository
 }
 
 func newMockRepoProvider() *mockRepoProvider {
-	return &mockRepoProvider{repos: make(map[string]*repository.Repository)}
+	return &mockRepoProvider{repos: make(map[string]*model.ResticRepository)}
 }
 
-func (m *mockRepoProvider) List(_ context.Context) ([]*repository.Repository, error) {
-	result := make([]*repository.Repository, 0, len(m.repos))
+func (m *mockRepoProvider) List(_ context.Context) ([]*model.ResticRepository, error) {
+	result := make([]*model.ResticRepository, 0, len(m.repos))
 	for _, r := range m.repos {
 		result = append(result, r)
 	}
 	return result, nil
 }
 
-func (m *mockRepoProvider) Get(_ context.Context, namespace, name string) (*repository.Repository, error) {
+func (m *mockRepoProvider) Get(_ context.Context, namespace, name string) (*model.ResticRepository, error) {
 	key := namespace + "/" + name
 	r, ok := m.repos[key]
 	if !ok {
@@ -113,12 +110,12 @@ func (m *mockRepoProvider) Get(_ context.Context, namespace, name string) (*repo
 	return r, nil
 }
 
-func (m *mockRepoProvider) Create(_ context.Context, req *repository.CreateRepositoryRequest) (*repository.Repository, error) {
+func (m *mockRepoProvider) Create(_ context.Context, req *model.CreateResticRepositoryInput) (*model.ResticRepository, error) {
 	ns := req.Namespace
 	if ns == "" {
 		ns = "default"
 	}
-	r := &repository.Repository{
+	r := &model.ResticRepository{
 		Name:      req.Name,
 		Namespace: ns,
 		HostRef:   req.HostRef,
@@ -128,7 +125,7 @@ func (m *mockRepoProvider) Create(_ context.Context, req *repository.CreateRepos
 	return r, nil
 }
 
-func (m *mockRepoProvider) Update(_ context.Context, namespace, name string, req *repository.UpdateRepositoryRequest) (*repository.Repository, error) {
+func (m *mockRepoProvider) Update(_ context.Context, namespace, name string, req *model.UpdateResticRepositoryInput) (*model.ResticRepository, error) {
 	key := namespace + "/" + name
 	r, ok := m.repos[key]
 	if !ok {
@@ -155,22 +152,22 @@ func (m *mockRepoProvider) Delete(_ context.Context, namespace, name string) err
 // --- Mock BackupJob Provider ---
 
 type mockBackupJobProvider struct {
-	jobs map[string]*backupjob.BackupJob
+	jobs map[string]*model.BackupJob
 }
 
 func newMockBackupJobProvider() *mockBackupJobProvider {
-	return &mockBackupJobProvider{jobs: make(map[string]*backupjob.BackupJob)}
+	return &mockBackupJobProvider{jobs: make(map[string]*model.BackupJob)}
 }
 
-func (m *mockBackupJobProvider) List(_ context.Context) ([]*backupjob.BackupJob, error) {
-	result := make([]*backupjob.BackupJob, 0, len(m.jobs))
+func (m *mockBackupJobProvider) List(_ context.Context) ([]*model.BackupJob, error) {
+	result := make([]*model.BackupJob, 0, len(m.jobs))
 	for _, j := range m.jobs {
 		result = append(result, j)
 	}
 	return result, nil
 }
 
-func (m *mockBackupJobProvider) Get(_ context.Context, namespace, name string) (*backupjob.BackupJob, error) {
+func (m *mockBackupJobProvider) Get(_ context.Context, namespace, name string) (*model.BackupJob, error) {
 	key := namespace + "/" + name
 	j, ok := m.jobs[key]
 	if !ok {
@@ -179,12 +176,12 @@ func (m *mockBackupJobProvider) Get(_ context.Context, namespace, name string) (
 	return j, nil
 }
 
-func (m *mockBackupJobProvider) Create(_ context.Context, req *backupjob.CreateBackupJobRequest) (*backupjob.BackupJob, error) {
+func (m *mockBackupJobProvider) Create(_ context.Context, req *model.CreateBackupJobInput) (*model.BackupJob, error) {
 	ns := req.Namespace
 	if ns == "" {
 		ns = "default"
 	}
-	j := &backupjob.BackupJob{
+	j := &model.BackupJob{
 		Name:          req.Name,
 		Namespace:     ns,
 		Type:          req.Type,
@@ -193,7 +190,7 @@ func (m *mockBackupJobProvider) Create(_ context.Context, req *backupjob.CreateB
 		RepositoryRef: req.RepositoryRef,
 		Image:         req.Image,
 		Retention:     req.Retention,
-		PSQL:          req.PSQL,
+		Postgres:      req.Postgres,
 		S3:            req.S3,
 		PVC:           req.PVC,
 	}
@@ -201,7 +198,7 @@ func (m *mockBackupJobProvider) Create(_ context.Context, req *backupjob.CreateB
 	return j, nil
 }
 
-func (m *mockBackupJobProvider) Update(_ context.Context, namespace, name string, req *backupjob.UpdateBackupJobRequest) (*backupjob.BackupJob, error) {
+func (m *mockBackupJobProvider) Update(_ context.Context, namespace, name string, req *model.UpdateBackupJobInput) (*model.BackupJob, error) {
 	key := namespace + "/" + name
 	j, ok := m.jobs[key]
 	if !ok {
@@ -231,18 +228,18 @@ func (m *mockBackupJobProvider) Delete(_ context.Context, namespace, name string
 // --- Mock Settings Provider ---
 
 type mockSettingsProvider struct {
-	settings *settings.Settings
+	settings *model.Settings
 }
 
 func newMockSettingsProvider() *mockSettingsProvider {
-	return &mockSettingsProvider{settings: settings.DefaultSettings()}
+	return &mockSettingsProvider{settings: model.DefaultSettings()}
 }
 
-func (m *mockSettingsProvider) Get(_ context.Context) (*settings.Settings, error) {
+func (m *mockSettingsProvider) Get(_ context.Context) (*model.Settings, error) {
 	return m.settings, nil
 }
 
-func (m *mockSettingsProvider) Update(_ context.Context, req *settings.UpdateSettingsRequest) (*settings.Settings, error) {
+func (m *mockSettingsProvider) Update(_ context.Context, req *model.UpdateSettingsInput) (*model.Settings, error) {
 	if req.DefaultStorageClassName != nil {
 		m.settings.DefaultStorageClassName = *req.DefaultStorageClassName
 	}
@@ -285,15 +282,15 @@ func setupTestServer(t *testing.T) *testServer {
 	sp := newMockSettingsProvider()
 
 	srv, err := NewServer(&ServerOptions{
-		ServiceVersion: "test",
-		DevMode:        false,
-		Port:           0,
-		ApiBaseUrl:     "/api/v1",
-		Emitter:        discardEvents,
-		Health:         newTestProbes(t),
-		MetricsRegisterer: prometheus.NewRegistry(),
-		HealthEndpoint: "/health",
-		HostProvider:   hp,
+		ServiceVersion:     "test",
+		DevMode:            false,
+		Port:               0,
+		ApiBaseUrl:         "/api/v1",
+		Emitter:            discardEvents,
+		Health:             newTestProbes(t),
+		MetricsRegisterer:  prometheus.NewRegistry(),
+		HealthEndpoint:     "/health",
+		HostProvider:       hp,
 		RepositoryProvider: rp,
 		BackupJobProvider:  bp,
 		SettingsProvider:   sp,
@@ -352,16 +349,16 @@ func assertStatus(t *testing.T, w *httptest.ResponseRecorder, expected int) {
 }
 
 func seedHost(ts *testServer, namespace, name, baseURL string) {
-	ts.hostProvider.hosts[namespace+"/"+name] = &repositoryhost.RepositoryHost{
+	ts.hostProvider.hosts[namespace+"/"+name] = &model.Host{
 		Name:      name,
 		Namespace: namespace,
 		BaseURL:   baseURL,
-		Type:      repositoryhost.InferHostType(baseURL),
+		Type:      model.InferBackendType(baseURL),
 	}
 }
 
 func seedRepo(ts *testServer, namespace, name, hostRef, path string) {
-	ts.repoProvider.repos[namespace+"/"+name] = &repository.Repository{
+	ts.repoProvider.repos[namespace+"/"+name] = &model.ResticRepository{
 		Name:      name,
 		Namespace: namespace,
 		HostRef:   hostRef,
@@ -369,8 +366,8 @@ func seedRepo(ts *testServer, namespace, name, hostRef, path string) {
 	}
 }
 
-func seedBackupJob(ts *testServer, namespace, name string, jobType backupjob.BackupJobType, schedule, repoRef string) {
-	ts.backupProvider.jobs[namespace+"/"+name] = &backupjob.BackupJob{
+func seedBackupJob(ts *testServer, namespace, name string, jobType model.BackupJobType, schedule, repoRef string) {
+	ts.backupProvider.jobs[namespace+"/"+name] = &model.BackupJob{
 		Name:          name,
 		Namespace:     namespace,
 		Type:          jobType,
@@ -428,4 +425,3 @@ func (ts *testServer) do(method, path string) *httptest.ResponseRecorder {
 func (ts *testServer) doJSON(method, path string, body interface{}) *httptest.ResponseRecorder {
 	return ts.request(method, path, body)
 }
-

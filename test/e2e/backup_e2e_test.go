@@ -11,9 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-cryo/cryo/internal/backupjob"
-	"github.com/go-cryo/cryo/internal/repository"
-	"github.com/go-cryo/cryo/internal/repositoryhost"
+	"github.com/go-cryo/cryo/internal/model"
 )
 
 func TestE2E_BackupExecution_PSQL(t *testing.T) {
@@ -30,13 +28,13 @@ func TestE2E_BackupExecution_PSQL(t *testing.T) {
 	defer deleteResource(t, "repositories", testNamespace, repoName)
 
 	// Create PSQL backup job
-	jobReq := backupjob.CreateBackupJobRequest{
+	jobReq := model.CreateBackupJobInput{
 		Name:          jobName,
 		Namespace:     testNamespace,
-		Type:          backupjob.BackupJobTypePSQL,
+		Type:          model.BackupJobTypePostgres,
 		Schedule:      "0 0 1 1 *", // yearly, won't trigger during test
 		RepositoryRef: testNamespace + "/" + repoName,
-		PSQL: &backupjob.PSQLConfig{
+		Postgres: &model.PostgresConfig{
 			Hostname: "postgres",
 			Port:     5432,
 			Username: "testuser",
@@ -87,13 +85,13 @@ func TestE2E_BackupExecution_S3(t *testing.T) {
 	defer deleteResource(t, "repositories", testNamespace, repoName)
 
 	// Create S3 backup job (AccessKey/SecretKey auto-create credential secret)
-	jobReq := backupjob.CreateBackupJobRequest{
+	jobReq := model.CreateBackupJobInput{
 		Name:          jobName,
 		Namespace:     testNamespace,
-		Type:          backupjob.BackupJobTypeS3,
+		Type:          model.BackupJobTypeS3,
 		Schedule:      "0 0 1 1 *",
 		RepositoryRef: testNamespace + "/" + repoName,
-		S3: &backupjob.S3Config{
+		S3: &model.S3Config{
 			Endpoint:  "http://rustfs:9000",
 			Bucket:    "test-source",
 			AccessKey: "rustfsadmin",
@@ -143,13 +141,13 @@ func TestE2E_BackupExecution_PVC(t *testing.T) {
 	defer deleteResource(t, "repositories", testNamespace, repoName)
 
 	// Create PVC backup job
-	jobReq := backupjob.CreateBackupJobRequest{
+	jobReq := model.CreateBackupJobInput{
 		Name:          jobName,
 		Namespace:     testNamespace,
-		Type:          backupjob.BackupJobTypePVC,
+		Type:          model.BackupJobTypePVC,
 		Schedule:      "0 0 1 1 *",
 		RepositoryRef: testNamespace + "/" + repoName,
-		PVC: &backupjob.PVCConfig{
+		PVC: &model.PVCConfig{
 			ClaimName:               "test-data",
 			VolumeSnapshotClassName: "csi-hostpath-snapclass",
 			SnapshotRetention:       3,
@@ -187,12 +185,12 @@ func TestE2E_BackupExecution_PVC(t *testing.T) {
 // createHost creates a repository host pointing to MinIO via the API.
 func createHost(t testing.TB, name string) {
 	t.Helper()
-	hostReq := repositoryhost.CreateHostRequest{
+	hostReq := model.CreateHostInput{
 		Name:               name,
 		Namespace:          testNamespace,
 		BaseURL:            "s3:http://rustfs:9000/cryo-repo",
-		AwsAccessKeyID:     "rustfsadmin",
-		AwsSecretAccessKey: "rustfsadmin",
+		AWSAccessKeyID:     "rustfsadmin",
+		AWSSecretAccessKey: "rustfsadmin",
 	}
 	body, _ := json.Marshal(hostReq)
 	resp, err := authClient.Post(serverURL+"/api/v1/hosts", "application/json", bytes.NewReader(body))
@@ -209,7 +207,7 @@ func createHost(t testing.TB, name string) {
 // createRepo creates a repository referencing a host via the API.
 func createRepo(t testing.TB, name, hostName, path string) {
 	t.Helper()
-	repoReq := repository.CreateRepositoryRequest{
+	repoReq := model.CreateResticRepositoryInput{
 		Name:           name,
 		Namespace:      testNamespace,
 		HostRef:        testNamespace + "/" + hostName,

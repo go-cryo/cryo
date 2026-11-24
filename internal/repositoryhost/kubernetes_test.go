@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/go-cryo/cryo/internal/model"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes/fake"
 )
@@ -14,13 +15,13 @@ func TestKubernetesProvider_CRUD(t *testing.T) {
 	ctx := context.Background()
 
 	// Create
-	host, err := provider.Create(ctx, &CreateHostRequest{
+	host, err := provider.Create(ctx, &model.CreateHostInput{
 		Name:               "my-s3",
 		Namespace:          "test-ns",
 		BaseURL:            "s3:https://bucket.s3.amazonaws.com",
-		AwsAccessKeyID:     "AKID",
-		AwsSecretAccessKey: "secret",
-		AwsDefaultRegion:   "us-east-1",
+		AWSAccessKeyID:     "AKID",
+		AWSSecretAccessKey: "secret",
+		AWSDefaultRegion:   "us-east-1",
 	})
 	if err != nil {
 		t.Fatalf("Create error: %v", err)
@@ -31,7 +32,7 @@ func TestKubernetesProvider_CRUD(t *testing.T) {
 	if host.Namespace != "test-ns" {
 		t.Errorf("expected namespace test-ns, got %s", host.Namespace)
 	}
-	if host.Type != HostTypeS3 {
+	if host.Type != model.BackendTypeS3 {
 		t.Errorf("expected type s3, got %s", host.Type)
 	}
 	if host.BaseURL != "s3:https://bucket.s3.amazonaws.com" {
@@ -63,7 +64,7 @@ func TestKubernetesProvider_CRUD(t *testing.T) {
 	}
 
 	// Update
-	host, err = provider.Update(ctx, "test-ns", "my-s3", &UpdateHostRequest{
+	host, err = provider.Update(ctx, "test-ns", "my-s3", &model.UpdateHostInput{
 		BaseURL: "s3:https://new-bucket.s3.amazonaws.com",
 	})
 	if err != nil {
@@ -99,7 +100,7 @@ func TestKubernetesProvider_NamespaceFallback(t *testing.T) {
 	ctx := context.Background()
 
 	// Create with empty namespace — should fall back to provider namespace
-	host, err := provider.Create(ctx, &CreateHostRequest{
+	host, err := provider.Create(ctx, &model.CreateHostInput{
 		Name:    "fallback-host",
 		BaseURL: "rest:https://backup.example.com",
 	})
@@ -112,7 +113,7 @@ func TestKubernetesProvider_NamespaceFallback(t *testing.T) {
 
 	// Provider with empty namespace — should fall back to "default"
 	provider2 := NewKubernetesProvider(clientset, "")
-	host2, err := provider2.Create(ctx, &CreateHostRequest{
+	host2, err := provider2.Create(ctx, &model.CreateHostInput{
 		Name:    "default-host",
 		BaseURL: "/local/path",
 	})
@@ -129,7 +130,7 @@ func TestKubernetesProvider_SecretLabels(t *testing.T) {
 	provider := NewKubernetesProvider(clientset, "test-ns")
 	ctx := context.Background()
 
-	_, err := provider.Create(ctx, &CreateHostRequest{
+	_, err := provider.Create(ctx, &model.CreateHostInput{
 		Name:    "label-test",
 		BaseURL: "s3:https://bucket.s3.amazonaws.com",
 	})
@@ -160,16 +161,16 @@ func TestKubernetesProvider_HostTypes(t *testing.T) {
 	tests := []struct {
 		name     string
 		baseURL  string
-		wantType HostType
+		wantType model.BackendType
 	}{
-		{"s3-host", "s3:https://bucket.s3.amazonaws.com", HostTypeS3},
-		{"sftp-host", "sftp:user@host:/path", HostTypeSFTP},
-		{"rest-host", "rest:https://backup.example.com", HostTypeRest},
-		{"local-host", "/local/backup/path", HostTypeLocal},
+		{"s3-host", "s3:https://bucket.s3.amazonaws.com", model.BackendTypeS3},
+		{"sftp-host", "sftp:user@host:/path", model.BackendTypeSFTP},
+		{"rest-host", "rest:https://backup.example.com", model.BackendTypeREST},
+		{"local-host", "/local/backup/path", model.BackendTypeLocal},
 	}
 
 	for _, tt := range tests {
-		host, err := provider.Create(ctx, &CreateHostRequest{
+		host, err := provider.Create(ctx, &model.CreateHostInput{
 			Name:    tt.name,
 			BaseURL: tt.baseURL,
 		})

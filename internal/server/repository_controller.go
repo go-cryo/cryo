@@ -4,7 +4,7 @@ import (
 	"net/http"
 
 	"github.com/gin-gonic/gin"
-	"github.com/go-cryo/cryo/internal/repository"
+	"github.com/go-cryo/cryo/internal/model"
 	"github.com/rs/zerolog/log"
 )
 
@@ -21,7 +21,7 @@ func (s *Server) registerRepositoryRoutes(router gin.IRouter) {
 
 func (s *Server) createRepositoryHandler() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		var req repository.CreateRepositoryRequest
+		var req model.CreateResticRepositoryInput
 		if err := c.ShouldBindJSON(&req); err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body"})
 			return
@@ -61,7 +61,7 @@ func (s *Server) updateRepositoryHandler() gin.HandlerFunc {
 		namespace := c.Param("namespace")
 		name := c.Param("name")
 
-		var req repository.UpdateRepositoryRequest
+		var req model.UpdateResticRepositoryInput
 		if err := c.ShouldBindJSON(&req); err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body"})
 			return

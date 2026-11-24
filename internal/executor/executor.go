@@ -7,8 +7,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/go-cryo/cryo/internal/backupjob"
 	"github.com/go-cryo/cryo/internal/event"
+	"github.com/go-cryo/cryo/internal/model"
 	"github.com/go-cryo/cryo/internal/repository"
 	"github.com/go-cryo/cryo/internal/settings"
 	"github.com/rs/zerolog/log"
@@ -35,7 +35,7 @@ type Executor struct {
 	settingsProvider settings.Provider
 
 	// OnRunFailed, if set, is called after every failed run (scheduled or manual).
-	OnRunFailed func(job *backupjob.BackupJob, run *backupjob.BackupRun)
+	OnRunFailed func(job *model.BackupJob, run *model.BackupRun)
 }
 
 func NewExecutor(clientSet kubernetes.Interface, repoProvider repository.Provider, runStore *RunStore, orchestrator *PVCOrchestrator, options *ExecutorOptions, settingsProvider settings.Provider) *Executor {
@@ -49,15 +49,15 @@ func NewExecutor(clientSet kubernetes.Interface, repoProvider repository.Provide
 	}
 }
 
-func (e *Executor) Execute(ctx context.Context, job *backupjob.BackupJob) (*backupjob.BackupRun, error) {
+func (e *Executor) Execute(ctx context.Context, job *model.BackupJob) (*model.BackupRun, error) {
 	key := job.Namespace + "/" + job.Name
 	log.Info().Str("job", key).Str("type", string(job.Type)).Msg("executing backup job")
 
 	now := time.Now()
-	run := &backupjob.BackupRun{
+	run := &model.BackupRun{
 		JobName:   job.Name,
 		Namespace: job.Namespace,
-		Status:    backupjob.BackupRunStatusRunning,
+		Status:    model.BackupRunStatusRunning,
 		StartTime: &now,
 	}
 	e.runStore.SetActive(run)
@@ -69,11 +69,11 @@ func (e *Executor) Execute(ctx context.Context, job *backupjob.BackupJob) (*back
 
 	var err error
 	switch job.Type {
-	case backupjob.BackupJobTypePSQL:
+	case model.BackupJobTypePostgres:
 		err = e.executePSQL(ctx, job, run)
-	case backupjob.BackupJobTypeS3:
+	case model.BackupJobTypeS3:
 		err = e.executeS3(ctx, job, run)
-	case backupjob.BackupJobTypePVC:
+	case model.BackupJobTypePVC:
 		err = e.executePVC(ctx, job, run)
 	default:
 		err = fmt.Errorf("unknown backup job type: %s", job.Type)
@@ -82,14 +82,14 @@ func (e *Executor) Execute(ctx context.Context, job *backupjob.BackupJob) (*back
 	endTime := time.Now()
 	run.EndTime = &endTime
 	if err != nil {
-		run.Status = backupjob.BackupRunStatusFailed
+		run.Status = model.BackupRunStatusFailed
 		run.Message = err.Error()
 		log.Error().Err(err).Str("job", key).Msg("backup job execution failed")
 		if e.OnRunFailed != nil {
 			e.OnRunFailed(job, run)
 		}
 	} else {
-		run.Status = backupjob.BackupRunStatusSucceeded
+		run.Status = model.BackupRunStatusSucceeded
 		log.Info().Str("job", key).Msg("backup job execution completed")
 	}
 
@@ -103,8 +103,8 @@ func (e *Executor) Execute(ctx context.Context, job *backupjob.BackupJob) (*back
 	return run, err
 }
 
-func (e *Executor) executePSQL(ctx context.Context, job *backupjob.BackupJob, run *backupjob.BackupRun) error {
-	if job.PSQL == nil {
+func (e *Executor) executePSQL(ctx context.Context, job *model.BackupJob, run *model.BackupRun) error {
+	if job.Postgres == nil {
 		return fmt.Errorf("psql config is required for psql backup job")
 	}
 
@@ -129,11 +129,11 @@ func (e *Executor) executePSQL(ctx context.Context, job *backupjob.BackupJob, ru
 
 	envVars := repoSecretEnvVars(repo)
 
-	if job.PSQL.CredentialSecretRef == "" {
+	if job.Postgres.CredentialSecretRef == "" {
 		return fmt.Errorf("psql credentialSecretRef is required")
 	}
 
-	psqlSecretName := job.PSQL.CredentialSecretRef
+	psqlSecretName := job.Postgres.CredentialSecretRef
 	optional := true
 	envVars = append(envVars,
 		corev1.EnvVar{
@@ -189,11 +189,11 @@ func (e *Executor) executePSQL(ctx context.Context, job *backupjob.BackupJob, ru
 	// Staging PVC
 	stagingSize := "1Gi"
 	stagingStorageClass := ""
-	if job.PSQL.StagingSize != "" {
-		stagingSize = job.PSQL.StagingSize
+	if job.Postgres.StagingSize != "" {
+		stagingSize = job.Postgres.StagingSize
 	}
-	if job.PSQL.StagingStorageClassName != "" {
-		stagingStorageClass = job.PSQL.StagingStorageClassName
+	if job.Postgres.StagingStorageClassName != "" {
+		stagingStorageClass = job.Postgres.StagingStorageClassName
 	} else if e.settingsProvider != nil {
 		s, err := e.settingsProvider.Get(ctx)
 		if err == nil && s.DefaultStorageClassName != "" {
@@ -229,7 +229,7 @@ func (e *Executor) executePSQL(ctx context.Context, job *backupjob.BackupJob, ru
 	return runWorkerJob(ctx, e.clientSet, e.settingsProvider, job.Namespace, jobName, job.Name, image, envVars, volumes, volumeMounts)
 }
 
-func (e *Executor) executeS3(ctx context.Context, job *backupjob.BackupJob, run *backupjob.BackupRun) error {
+func (e *Executor) executeS3(ctx context.Context, job *model.BackupJob, run *model.BackupRun) error {
 	if job.S3 == nil {
 		return fmt.Errorf("s3 config is required for s3 backup job")
 	}
@@ -327,7 +327,7 @@ func (e *Executor) executeS3(ctx context.Context, job *backupjob.BackupJob, run 
 	return runWorkerJob(ctx, e.clientSet, e.settingsProvider, job.Namespace, jobName, job.Name, image, envVars, volumes, volumeMounts)
 }
 
-func (e *Executor) executePVC(ctx context.Context, job *backupjob.BackupJob, run *backupjob.BackupRun) error {
+func (e *Executor) executePVC(ctx context.Context, job *model.BackupJob, run *model.BackupRun) error {
 	if job.PVC == nil {
 		return fmt.Errorf("pvc config is required for pvc backup job")
 	}
@@ -552,7 +552,7 @@ func (e *Executor) cleanupStagingPVC(ctx context.Context, namespace, name string
 	}
 }
 
-func repoSecretEnvVars(repo *repository.Repository) []corev1.EnvVar {
+func repoSecretEnvVars(repo *model.ResticRepository) []corev1.EnvVar {
 	optional := true
 
 	envVars := []corev1.EnvVar{
@@ -610,7 +610,7 @@ func repoSecretEnvVars(repo *repository.Repository) []corev1.EnvVar {
 	return envVars
 }
 
-func retentionEnvVars(retention *backupjob.RetentionPolicy) []corev1.EnvVar {
+func retentionEnvVars(retention *model.RetentionPolicy) []corev1.EnvVar {
 	if retention == nil {
 		return nil
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/go-cryo/cryo/internal/model"
 	"github.com/rs/zerolog/log"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/errors"
@@ -34,7 +35,7 @@ func NewKubernetesProvider(clientSet kubernetes.Interface, namespace string) *Ku
 	}
 }
 
-func (p *KubernetesProvider) Get(ctx context.Context) (*Settings, error) {
+func (p *KubernetesProvider) Get(ctx context.Context) (*model.Settings, error) {
 	cm, err := p.clientSet.CoreV1().ConfigMaps(p.namespace).Get(ctx, configMapName, metav1.GetOptions{})
 	if err != nil {
 		if errors.IsNotFound(err) {
@@ -46,7 +47,7 @@ func (p *KubernetesProvider) Get(ctx context.Context) (*Settings, error) {
 	return parseSettings(cm)
 }
 
-func (p *KubernetesProvider) Update(ctx context.Context, req *UpdateSettingsRequest) (*Settings, error) {
+func (p *KubernetesProvider) Update(ctx context.Context, req *model.UpdateSettingsInput) (*model.Settings, error) {
 	current, err := p.Get(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("reading current settings: %w", err)
@@ -83,8 +84,8 @@ func (p *KubernetesProvider) Update(ctx context.Context, req *UpdateSettingsRequ
 	return current, nil
 }
 
-func (p *KubernetesProvider) createDefault(ctx context.Context) (*Settings, error) {
-	defaults := DefaultSettings()
+func (p *KubernetesProvider) createDefault(ctx context.Context) (*model.Settings, error) {
+	defaults := model.DefaultSettings()
 	data, err := yaml.Marshal(defaults)
 	if err != nil {
 		return nil, fmt.Errorf("marshalling default settings: %w", err)
@@ -112,13 +113,13 @@ func (p *KubernetesProvider) createDefault(ctx context.Context) (*Settings, erro
 	return defaults, nil
 }
 
-func parseSettings(cm *corev1.ConfigMap) (*Settings, error) {
+func parseSettings(cm *corev1.ConfigMap) (*model.Settings, error) {
 	raw, ok := cm.Data[dataKey]
 	if !ok {
-		return DefaultSettings(), nil
+		return model.DefaultSettings(), nil
 	}
 
-	var s Settings
+	var s model.Settings
 	if err := yaml.Unmarshal([]byte(raw), &s); err != nil {
 		return nil, fmt.Errorf("parsing settings yaml: %w", err)
 	}
