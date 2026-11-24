@@ -38,17 +38,17 @@ const (
 )
 
 var (
-	testNamespace  string
-	clientSet      kubernetes.Interface
-	dynamicClient  dynamic.Interface
-	hostProvider   repositoryhost.Provider
-	repoProvider   repository.Provider
-	bjProvider     backupjob.Provider
-	settProvider   settings.Provider
-	runStore       *executor.RunStore
-	sched          *scheduler.Scheduler
-	serverURL      string
-	testHTTPServer *httptest.Server
+	testNamespace      string
+	clientSet          kubernetes.Interface
+	dynamicClient      dynamic.Interface
+	hostProvider       repositoryhost.Provider
+	resticRepositories *repository.ResticRepositoryRepository
+	bjProvider         backupjob.Provider
+	settProvider       settings.Provider
+	runStore           *executor.RunStore
+	sched              *scheduler.Scheduler
+	serverURL          string
+	testHTTPServer     *httptest.Server
 	// authClient carries the admin session cookie. The e2e suite runs with
 	// BasicAuth enabled, so every protected API call goes through it.
 	authClient *http.Client
@@ -100,7 +100,14 @@ func TestMain(m *testing.M) {
 
 	// Create providers
 	hostProvider = repositoryhost.NewKubernetesProvider(cs, testNamespace)
-	repoProvider = repository.NewKubernetesProvider(cs, testNamespace, hostProvider)
+	resticRepositories, err = repository.NewResticRepositoryRepository(&repository.ResticRepositoryRepositoryOptions{
+		ClientSet: cs,
+		Namespace: testNamespace,
+		Hosts:     hostProvider,
+	})
+	if err != nil {
+		fatal(ctx, "Failed to create restic repository repository: %v\n", err)
+	}
 	bjProvider = backupjob.NewKubernetesProvider(cs, testNamespace)
 	settProvider = settings.NewKubernetesProvider(cs, testNamespace)
 
@@ -111,8 +118,8 @@ func TestMain(m *testing.M) {
 
 	// Create executor components
 	runStore = executor.NewRunStore(cs)
-	pvcOrch := executor.NewPVCOrchestrator(cs, dynClient, repoProvider, pvcImage, settProvider)
-	exec := executor.NewExecutor(cs, repoProvider, runStore, pvcOrch, &executor.ExecutorOptions{
+	pvcOrch := executor.NewPVCOrchestrator(cs, dynClient, resticRepositories, pvcImage, settProvider)
+	exec := executor.NewExecutor(cs, resticRepositories, runStore, pvcOrch, &executor.ExecutorOptions{
 		PSQLBackupImage: psqlImage,
 		S3BackupImage:   s3Image,
 		PVCBackupImage:  pvcImage,
@@ -137,7 +144,7 @@ func TestMain(m *testing.M) {
 		Health:             probes,
 		MetricsRegisterer:  prometheus.NewRegistry(),
 		HostProvider:       hostProvider,
-		RepositoryProvider: repoProvider,
+		RepositoryProvider: resticRepositories,
 		BackupJobProvider:  bjProvider,
 		Scheduler:          sched,
 		RunStore:           runStore,

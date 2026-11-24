@@ -89,7 +89,7 @@ type Configuration struct {
 // providers are the Kubernetes-backed stores and the restic wrapper the controller works with.
 type providers struct {
 	host       repositoryhost.Provider
-	repository repository.Provider
+	repository *repository.ResticRepositoryRepository
 	backupJob  backupjob.Provider
 	settings   settings.Provider
 	runStore   *executor.RunStore
@@ -120,7 +120,10 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("create kubernetes client: %w", err)
 	}
-	stores := newProviders(kubernetesClient, configuration.TargetNamespace)
+	stores, err := newProviders(kubernetesClient, configuration.TargetNamespace)
+	if err != nil {
+		return err
+	}
 	signals, err := newObservability(configuration, kubernetesClient)
 	if err != nil {
 		return err
@@ -339,16 +342,24 @@ func newEmitter(configuration *Configuration) (wideevent.Emitter, error) {
 	return devEmitter, nil
 }
 
-func newProviders(kubernetesClient *kubernetes.Client, namespace string) *providers {
+func newProviders(kubernetesClient *kubernetes.Client, namespace string) (*providers, error) {
 	hostProvider := repositoryhost.NewKubernetesProvider(kubernetesClient.ClientSet, namespace)
+	resticRepositories, err := repository.NewResticRepositoryRepository(&repository.ResticRepositoryRepositoryOptions{
+		ClientSet: kubernetesClient.ClientSet,
+		Namespace: namespace,
+		Hosts:     hostProvider,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("create restic repository repository: %w", err)
+	}
 	return &providers{
 		host:       hostProvider,
-		repository: repository.NewKubernetesProvider(kubernetesClient.ClientSet, namespace, hostProvider),
+		repository: resticRepositories,
 		backupJob:  backupjob.NewKubernetesProvider(kubernetesClient.ClientSet, namespace),
 		settings:   settings.NewKubernetesProvider(kubernetesClient.ClientSet, namespace),
 		runStore:   executor.NewRunStore(kubernetesClient.ClientSet),
 		restic:     restic.NewService(),
-	}
+	}, nil
 }
 
 func newExecutor(configuration *Configuration, kubernetesClient *kubernetes.Client, stores *providers) (*executor.Executor, error) {

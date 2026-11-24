@@ -13,7 +13,6 @@ import (
 	"github.com/go-cryo/cryo/internal/backupjob"
 	"github.com/go-cryo/cryo/internal/event"
 	"github.com/go-cryo/cryo/internal/executor"
-	"github.com/go-cryo/cryo/internal/repository"
 	"github.com/go-cryo/cryo/internal/repositoryhost"
 	"github.com/go-cryo/cryo/internal/restic"
 	"github.com/go-cryo/cryo/internal/scheduler"
@@ -39,7 +38,7 @@ type ServerOptions struct {
 	Health             *health.Health        // liveness and readiness probes; required
 	MetricsRegisterer  prometheus.Registerer // receives the request metrics; required
 	HostProvider       repositoryhost.Provider
-	RepositoryProvider repository.Provider
+	RepositoryProvider ResticRepositoryStore
 	ResticService      *restic.Service
 	BackupJobProvider  backupjob.Provider
 	Scheduler          *scheduler.Scheduler
@@ -54,7 +53,7 @@ type Server struct {
 	Engine             *gin.Engine
 	HttpServer         *http.Server
 	HostProvider       repositoryhost.Provider
-	RepositoryProvider repository.Provider
+	RepositoryProvider ResticRepositoryStore
 	ResticService      *restic.Service
 	BackupJobProvider  backupjob.Provider
 	Scheduler          *scheduler.Scheduler

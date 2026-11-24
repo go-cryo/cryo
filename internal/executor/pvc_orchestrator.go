@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/go-cryo/cryo/internal/model"
-	"github.com/go-cryo/cryo/internal/repository"
 	"github.com/go-cryo/cryo/internal/settings"
 	"github.com/rs/zerolog/log"
 	corev1 "k8s.io/api/core/v1"
@@ -28,12 +27,12 @@ var volumeSnapshotGVR = schema.GroupVersionResource{
 type PVCOrchestrator struct {
 	clientSet        kubernetes.Interface
 	dynamicClient    dynamic.Interface
-	repoProvider     repository.Provider
+	repoProvider     resticRepositoryReader
 	pvcBackupImage   string
 	settingsProvider settings.Provider
 }
 
-func NewPVCOrchestrator(clientSet kubernetes.Interface, dynamicClient dynamic.Interface, repoProvider repository.Provider, pvcBackupImage string, settingsProvider settings.Provider) *PVCOrchestrator {
+func NewPVCOrchestrator(clientSet kubernetes.Interface, dynamicClient dynamic.Interface, repoProvider resticRepositoryReader, pvcBackupImage string, settingsProvider settings.Provider) *PVCOrchestrator {
 	return &PVCOrchestrator{
 		clientSet:        clientSet,
 		dynamicClient:    dynamicClient,

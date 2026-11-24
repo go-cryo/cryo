@@ -9,7 +9,6 @@ import (
 
 	"github.com/go-cryo/cryo/internal/event"
 	"github.com/go-cryo/cryo/internal/model"
-	"github.com/go-cryo/cryo/internal/repository"
 	"github.com/go-cryo/cryo/internal/settings"
 	"github.com/rs/zerolog/log"
 	batchv1 "k8s.io/api/batch/v1"
@@ -28,7 +27,7 @@ type ExecutorOptions struct {
 
 type Executor struct {
 	clientSet        kubernetes.Interface
-	repoProvider     repository.Provider
+	repoProvider     resticRepositoryReader
 	runStore         *RunStore
 	orchestrator     *PVCOrchestrator
 	options          *ExecutorOptions
@@ -38,7 +37,7 @@ type Executor struct {
 	OnRunFailed func(job *model.BackupJob, run *model.BackupRun)
 }
 
-func NewExecutor(clientSet kubernetes.Interface, repoProvider repository.Provider, runStore *RunStore, orchestrator *PVCOrchestrator, options *ExecutorOptions, settingsProvider settings.Provider) *Executor {
+func NewExecutor(clientSet kubernetes.Interface, repoProvider resticRepositoryReader, runStore *RunStore, orchestrator *PVCOrchestrator, options *ExecutorOptions, settingsProvider settings.Provider) *Executor {
 	return &Executor{
 		clientSet:        clientSet,
 		repoProvider:     repoProvider,
@@ -629,4 +628,9 @@ func retentionEnvVars(retention *model.RetentionPolicy) []corev1.EnvVar {
 		envVars = append(envVars, corev1.EnvVar{Name: "KEEP_MONTHLY", Value: strconv.Itoa(retention.KeepMonthly)})
 	}
 	return envVars
+}
+
+// resticRepositoryReader resolves a job's repositoryRef.
+type resticRepositoryReader interface {
+	Get(ctx context.Context, namespace, name string) (*model.ResticRepository, error)
 }
