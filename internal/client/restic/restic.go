@@ -36,6 +36,39 @@ func New() *Client {
 	return &Client{}
 }
 
+// ProbeResult is what restic found when it opened a repository.
+type ProbeResult string
+
+const (
+	ProbeReady         ProbeResult = "ready"          // the repository exists and the password opens it
+	ProbeMissing       ProbeResult = "missing"        // nothing at the URL: restic init creates it
+	ProbeWrongPassword ProbeResult = "wrong_password" // a repository exists, but not for this password
+)
+
+// restic's exit codes for a repository it cannot open.
+const (
+	exitCodeRepositoryMissing = 10
+	exitCodeWrongPassword     = 12
+)
+
+// Probe opens the repository with restic cat config: it reads one small file, so time and memory stay
+// constant whatever the repository's size, unlike restic check. An error means restic could not tell,
+// such as an unreachable backend.
+func (c *Client) Probe(ctx context.Context, repository *model.ResticRepository) (ProbeResult, error) {
+	_, err := c.run(ctx, repository, "cat", "config", "--no-lock")
+	var exitError *exec.ExitError
+	switch {
+	case err == nil:
+		return ProbeReady, nil
+	case errors.As(err, &exitError) && exitError.ExitCode() == exitCodeRepositoryMissing:
+		return ProbeMissing, nil
+	case errors.As(err, &exitError) && exitError.ExitCode() == exitCodeWrongPassword:
+		return ProbeWrongPassword, nil
+	default:
+		return "", fmt.Errorf("restic cat config: %w", err)
+	}
+}
+
 // Init creates the repository.
 func (c *Client) Init(ctx context.Context, repository *model.ResticRepository) error {
 	if _, err := c.run(ctx, repository, "init"); err != nil {
@@ -165,7 +198,7 @@ func environment(repository *model.ResticRepository) []string {
 // recordFailure notes the failed command and restic's exit code on the wide event; the caller records
 // the error itself.
 func recordFailure(ctx context.Context, command string, err error) {
-	event := wideevent.FromContext(ctx).String("restic.command", command)
+	event := wideevent.FromContext(ctx).String("restic.failed_command", command)
 	var exitError *exec.ExitError
 	if errors.As(err, &exitError) {
 		event.Int("restic.exit_code", exitError.ExitCode())

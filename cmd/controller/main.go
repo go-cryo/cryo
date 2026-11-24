@@ -133,7 +133,7 @@ func run() error {
 	backupScheduler := scheduler.NewScheduler(stores.backupJob, backupExecutor)
 	startAlerting(ctx, configuration, stores, backupExecutor)
 
-	if err := startNotifier(kubernetesClient, stores, backupScheduler); err != nil {
+	if err := startNotifier(kubernetesClient, signals.emitter, stores, backupScheduler); err != nil {
 		return err
 	}
 	if err := backupScheduler.SyncAll(ctx); err != nil {
@@ -429,9 +429,9 @@ func startAlerting(ctx context.Context, configuration *Configuration, stores *pr
 	log.Info().Strs("to", mailer.To).Msg("alert mails enabled")
 }
 
-func startNotifier(kubernetesClient *kubernetes.Client, stores *providers, backupScheduler *scheduler.Scheduler) error {
+func startNotifier(kubernetesClient *kubernetes.Client, emitter wideevent.Emitter, stores *providers, backupScheduler *scheduler.Scheduler) error {
 	ensureRepositoryInitialized := func(namespace, name string) {
-		initializeRepository(context.Background(), stores, namespace, name)
+		initializeRepository(emitter, stores, namespace, name)
 	}
 	err := kubernetesClient.StartNotifier(&kubernetes.NotifierOptions{
 		BackupJob: &kubernetes.WatchCallbacks{
@@ -454,28 +454,41 @@ func startNotifier(kubernetesClient *kubernetes.Client, stores *providers, backu
 	return nil
 }
 
-// initializeRepository runs restic init on a repository that restic check does not find.
-func initializeRepository(ctx context.Context, stores *providers, namespace, name string) {
+// initializeRepository is the unit of work for one repository event: restic init when the repository
+// does not exist yet (LOG-001).
+func initializeRepository(emitter wideevent.Emitter, stores *providers, namespace, name string) {
+	event := wideevent.Begin(emitter, "repository.initialize").
+		String("repository.namespace", namespace).
+		String("repository.name", name)
+	defer event.Emit()
+	if err := ensureInitialized(wideevent.NewContext(context.Background(), event), stores, namespace, name); err != nil {
+		event.Failure(err)
+		return
+	}
+	event.Success()
+}
+
+// ensureInitialized probes the repository with restic cat config and runs restic init only when nothing
+// is there. It never runs restic check: that loads the whole index and ran the controller out of
+// memory on large repositories.
+func ensureInitialized(ctx context.Context, stores *providers, namespace, name string) error {
 	resticRepository, err := stores.repository.Get(ctx, namespace, name)
 	if err != nil {
-		log.Error().Err(err).Str("namespace", namespace).Str("name", name).Msg("failed to resolve repository")
-		return
+		return fmt.Errorf("resolve repository: %w", err)
 	}
-	status, err := stores.restic.Check(ctx, resticRepository)
+	probe, err := stores.restic.Probe(ctx, resticRepository)
 	if err != nil {
-		log.Error().Err(err).Str("repository", name).Msg("failed to check repository")
-		return
+		return err
 	}
-	if status.OK {
-		log.Info().Str("namespace", namespace).Str("name", name).Msg("repository verified")
-		return
+	wideevent.FromContext(ctx).String("restic.probe", string(probe))
+	switch probe {
+	case restic.ProbeMissing:
+		return stores.restic.Init(ctx, resticRepository)
+	case restic.ProbeWrongPassword:
+		return errors.New("a repository exists at the URL, but its password does not open it")
+	default:
+		return nil
 	}
-	log.Info().Str("namespace", namespace).Str("name", name).Msg("repository not initialized, running restic init")
-	if err := stores.restic.Init(ctx, resticRepository); err != nil {
-		log.Error().Err(err).Str("namespace", namespace).Str("name", name).Msg("failed to initialize repository")
-		return
-	}
-	log.Info().Str("namespace", namespace).Str("name", name).Msg("repository initialized successfully")
 }
 
 func newServer(
