@@ -5,6 +5,8 @@ import (
 	"errors"
 	"time"
 
+	"github.com/robfig/cron/v3"
+
 	"github.com/go-cryo/cryo/internal/model"
 )
 
@@ -71,10 +73,11 @@ func (s *BackupJobService) Get(ctx context.Context, namespace, name string) (*mo
 	return s.withListedRuns(ctx, job)
 }
 
-// Create stores a new backup job and schedules it. An invalid deadline or staging settings are a
+// Create stores a new backup job and schedules it. An invalid schedule, deadline or staging settings are a
 // *model.FieldError.
 func (s *BackupJobService) Create(ctx context.Context, input *model.CreateBackupJobInput) (*model.BackupJob, error) {
-	if err := (&model.BackupJob{DeadlineSeconds: input.DeadlineSeconds, Postgres: input.Postgres, S3: input.S3}).Validate(); err != nil {
+	jobErrors := (&model.BackupJob{DeadlineSeconds: input.DeadlineSeconds, Postgres: input.Postgres, S3: input.S3}).Validate()
+	if err := errors.Join(scheduleError(input.Schedule), jobErrors); err != nil {
 		return nil, err
 	}
 	job, err := s.backupJobs.Create(ctx, input)
@@ -85,10 +88,15 @@ func (s *BackupJobService) Create(ctx context.Context, input *model.CreateBackup
 	return s.withListedRuns(ctx, job)
 }
 
-// Update changes a backup job and reschedules it. A given deadline is validated; a given psql or s3 block
+// Update changes a backup job and reschedules it. A given schedule and deadline are validated; a given psql or s3 block
 // replaces the stored one, so its staging settings are validated as given.
 func (s *BackupJobService) Update(ctx context.Context, namespace, name string, input *model.UpdateBackupJobInput) (*model.BackupJob, error) {
-	if err := (&model.BackupJob{DeadlineSeconds: input.DeadlineSeconds, Postgres: input.Postgres, S3: input.S3}).Validate(); err != nil {
+	var invalidSchedule error
+	if input.Schedule != "" { // empty keeps the stored schedule
+		invalidSchedule = scheduleError(input.Schedule)
+	}
+	jobErrors := (&model.BackupJob{DeadlineSeconds: input.DeadlineSeconds, Postgres: input.Postgres, S3: input.S3}).Validate()
+	if err := errors.Join(invalidSchedule, jobErrors); err != nil {
 		return nil, err
 	}
 	job, err := s.backupJobs.Update(ctx, namespace, name, input)
@@ -132,6 +140,14 @@ func (s *BackupJobService) Trigger(ctx context.Context, namespace, name string) 
 // Runs returns the runs of a backup job whose worker Jobs still exist.
 func (s *BackupJobService) Runs(ctx context.Context, namespace, name string) ([]*model.BackupRun, error) {
 	return s.runs.List(ctx, namespace, name)
+}
+
+// scheduleError is a *model.FieldError when the cron scheduler cannot parse schedule, nil otherwise.
+func scheduleError(schedule string) error {
+	if _, err := cron.ParseStandard(schedule); err != nil {
+		return &model.FieldError{Field: "schedule", Reason: "must be a valid cron expression such as 0 3 * * *"}
+	}
+	return nil
 }
 
 // withListedRuns fills the job's last run from its worker Jobs and its next scheduled run.

@@ -30,9 +30,9 @@ type HostItem struct {
 
 // CreateHostPayload creates a host; without a namespace it goes into the controller's namespace.
 type CreateHostPayload struct {
-	Name               string `json:"name" validate:"required"`
+	Name               string `json:"name" check:"required"`
 	Namespace          string `json:"namespace,omitempty"`
-	BaseURL            string `json:"baseUrl" validate:"required"`
+	BaseURL            string `json:"baseUrl" check:"required"`
 	AWSAccessKeyID     string `json:"awsAccessKeyId,omitempty"`
 	AWSSecretAccessKey string `json:"awsSecretAccessKey,omitempty"`
 	AWSDefaultRegion   string `json:"awsDefaultRegion,omitempty"`
@@ -64,12 +64,12 @@ func (c *hostController) declarations() []livewire.Declaration {
 		livewire.NewMutation("createHost", http.MethodPost, "/hosts", &livewire.MutationOptions[livewire.NoParameters, CreateHostPayload, HostItem]{
 			Description: "Creates a repository host.",
 			Check:       authorization.IsUser(), Status: http.StatusCreated, Effect: livewire.Upserts("hosts"),
-			Handle: c.create,
+			Handle: validated(c.create),
 		}),
 		livewire.NewMutation("updateHost", http.MethodPut, "/hosts/{namespace}/{name}", &livewire.MutationOptions[ObjectParameters, UpdateHostPayload, HostItem]{
 			Description: "Changes the values of a repository host that the body carries.",
 			Check:       authorization.IsUser(), Effect: livewire.Upserts("hosts"),
-			Handle: c.update,
+			Handle: validated(c.update),
 		}),
 		livewire.NewMutation("deleteHost", http.MethodDelete, "/hosts/{namespace}/{name}", &livewire.MutationOptions[ObjectParameters, livewire.NoBody, livewire.NoContent]{
 			Description: "Deletes a repository host; 409 conflict while repositories reference it.",

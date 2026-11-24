@@ -39,11 +39,11 @@ type ResticRepositoryItem struct {
 // CreateResticRepositoryPayload creates a repository at path on the host hostRef (namespace/name);
 // without a namespace it goes into the controller's namespace.
 type CreateResticRepositoryPayload struct {
-	Name           string `json:"name" validate:"required"`
+	Name           string `json:"name" check:"required"`
 	Namespace      string `json:"namespace,omitempty"`
-	HostRef        string `json:"hostRef" validate:"required"`
-	Path           string `json:"path" validate:"required"`
-	ResticPassword string `json:"resticPassword" validate:"required"`
+	HostRef        string `json:"hostRef" check:"required"`
+	Path           string `json:"path" check:"required"`
+	ResticPassword string `json:"resticPassword" check:"required"`
 }
 
 // UpdateResticRepositoryPayload changes a repository; an absent or empty value keeps the current one.
@@ -123,12 +123,12 @@ func (c *resticRepositoryController) declarations() []livewire.Declaration {
 		livewire.NewMutation("createRepository", http.MethodPost, "/repositories", &livewire.MutationOptions[livewire.NoParameters, CreateResticRepositoryPayload, ResticRepositoryItem]{
 			Description: "Creates a restic repository on a host; the controller initializes it.",
 			Check:       authorization.IsUser(), Status: http.StatusCreated, Effect: livewire.Upserts("repositories"),
-			Handle: c.create,
+			Handle: validated(c.create),
 		}),
 		livewire.NewMutation("updateRepository", http.MethodPut, "/repositories/{namespace}/{name}", &livewire.MutationOptions[ObjectParameters, UpdateResticRepositoryPayload, ResticRepositoryItem]{
 			Description: "Changes the values of a restic repository that the body carries.",
 			Check:       authorization.IsUser(), Effect: livewire.Upserts("repositories"),
-			Handle: c.update,
+			Handle: validated(c.update),
 		}),
 		livewire.NewMutation("deleteRepository", http.MethodDelete, "/repositories/{namespace}/{name}", &livewire.MutationOptions[ObjectParameters, livewire.NoBody, livewire.NoContent]{
 			Description: "Deletes a restic repository's configuration; the data stays on the host.",

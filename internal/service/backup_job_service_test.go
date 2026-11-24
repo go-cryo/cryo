@@ -169,3 +169,23 @@ func TestBackupJobServiceRefusesInvalidStaging(t *testing.T) {
 		t.Errorf("an invalid job was stored (%d) or scheduled (%v)", len(jobs), schedule.changes)
 	}
 }
+
+func TestBackupJobServiceRefusesAScheduleCronCannotParse(t *testing.T) {
+	backupJobs := newTestBackupJobService(t, newTestRepositories(t), &fakeSchedule{}, &fakeRunner{})
+	ctx := context.Background()
+	input := *testJobInput
+	input.Schedule = "every night"
+	var fieldError *model.FieldError
+	if _, err := backupJobs.Create(ctx, &input); !errors.As(err, &fieldError) || fieldError.Field != "schedule" {
+		t.Fatalf("Create with an invalid schedule = %v, want a FieldError on schedule", err)
+	}
+	if _, err := backupJobs.Create(ctx, testJobInput); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := backupJobs.Update(ctx, "ops", "bucket", &model.UpdateBackupJobInput{Schedule: "61 * * * *"}); !errors.As(err, &fieldError) || fieldError.Field != "schedule" {
+		t.Fatalf("Update with an invalid schedule = %v, want a FieldError on schedule", err)
+	}
+	if _, err := backupJobs.Update(ctx, "ops", "bucket", &model.UpdateBackupJobInput{Schedule: "@daily"}); err != nil {
+		t.Fatalf("Update with a descriptor schedule: %v", err)
+	}
+}

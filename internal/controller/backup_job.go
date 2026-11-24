@@ -47,10 +47,10 @@ type BackupJobItem struct {
 
 // Retention is restic's forget policy; zero or absent keeps that interval unbounded.
 type Retention struct {
-	KeepLast    int `json:"keepLast,omitempty" validate:"gte=0"`
-	KeepDaily   int `json:"keepDaily,omitempty" validate:"gte=0"`
-	KeepWeekly  int `json:"keepWeekly,omitempty" validate:"gte=0"`
-	KeepMonthly int `json:"keepMonthly,omitempty" validate:"gte=0"`
+	KeepLast    int `json:"keepLast,omitempty" check:"gte=0"`
+	KeepDaily   int `json:"keepDaily,omitempty" check:"gte=0"`
+	KeepWeekly  int `json:"keepWeekly,omitempty" check:"gte=0"`
+	KeepMonthly int `json:"keepMonthly,omitempty" check:"gte=0"`
 }
 
 // PostgresConfigItem is the database a psql job dumps.
@@ -70,12 +70,12 @@ type PostgresConfigItem struct {
 // sizeLimit (default 1Gi), stagingStorageClassName only with pvc.
 type PostgresConfigPayload struct {
 	Hostname                string              `json:"hostname,omitempty"`
-	Port                    int                 `json:"port,omitempty" validate:"gte=0,lte=65535"`
+	Port                    int                 `json:"port,omitempty" check:"gte=0,lte=65535"`
 	Username                string              `json:"username,omitempty"`
 	Database                string              `json:"database,omitempty"`
 	Password                string              `json:"password,omitempty"`
 	CredentialSecretRef     string              `json:"credentialSecretRef,omitempty"`
-	StagingVolume           model.StagingVolume `json:"stagingVolume,omitempty" validate:"omitempty,oneof=pvc emptyDir"`
+	StagingVolume           model.StagingVolume `json:"stagingVolume,omitempty" check:"omitempty,oneof=pvc emptyDir"`
 	StagingSize             string              `json:"stagingSize,omitempty"`
 	StagingStorageClassName string              `json:"stagingStorageClassName,omitempty"`
 }
@@ -99,16 +99,16 @@ type S3ConfigPayload struct {
 	CredentialsSecretRef    *S3CredentialsSecretRef `json:"credentialsSecretRef,omitempty"`
 	AccessKey               string                  `json:"accessKey,omitempty"`
 	SecretKey               string                  `json:"secretKey,omitempty"`
-	StagingVolume           model.StagingVolume     `json:"stagingVolume,omitempty" validate:"omitempty,oneof=pvc emptyDir"`
+	StagingVolume           model.StagingVolume     `json:"stagingVolume,omitempty" check:"omitempty,oneof=pvc emptyDir"`
 	StagingSize             string                  `json:"stagingSize,omitempty"`
 	StagingStorageClassName string                  `json:"stagingStorageClassName,omitempty"`
 }
 
 // S3CredentialsSecretRef names the Secret and its keys that hold the bucket credentials.
 type S3CredentialsSecretRef struct {
-	Name         string `json:"name" validate:"required"`
-	AccessKeyKey string `json:"accessKeyKey" validate:"required"`
-	SecretKeyKey string `json:"secretKeyKey" validate:"required"`
+	Name         string `json:"name" check:"required"`
+	AccessKeyKey string `json:"accessKeyKey" check:"required"`
+	SecretKeyKey string `json:"secretKeyKey" check:"required"`
 }
 
 // PVCConfig is the claim a pvc job snapshots and backs up, in reads and writes alike.
@@ -117,7 +117,7 @@ type S3CredentialsSecretRef struct {
 type PVCConfig struct {
 	ClaimName               string `json:"claimName"`
 	VolumeSnapshotClassName string `json:"volumeSnapshotClassName,omitempty"`
-	SnapshotRetention       int    `json:"snapshotRetention,omitempty" validate:"gte=0"`
+	SnapshotRetention       int    `json:"snapshotRetention,omitempty" check:"gte=0"`
 	StagingStorageClassName string `json:"stagingStorageClassName,omitempty"`
 	StagingAccessMode       string `json:"stagingAccessMode,omitempty"`
 }
@@ -125,12 +125,12 @@ type PVCConfig struct {
 // CreateBackupJobPayload creates a backup job; the config block matches type. Without a namespace it
 // goes into the controller's namespace.
 type CreateBackupJobPayload struct {
-	Name            string                 `json:"name" validate:"required"`
+	Name            string                 `json:"name" check:"required"`
 	Namespace       string                 `json:"namespace,omitempty"`
-	Type            model.BackupJobType    `json:"type" validate:"required,oneof=psql s3 pvc"`
-	Schedule        string                 `json:"schedule" validate:"required"`
+	Type            model.BackupJobType    `json:"type" check:"required,oneof=psql s3 pvc"`
+	Schedule        string                 `json:"schedule" check:"required"`
 	Suspend         bool                   `json:"suspend,omitempty"`
-	RepositoryRef   string                 `json:"repositoryRef" validate:"required"`
+	RepositoryRef   string                 `json:"repositoryRef" check:"required"`
 	Image           string                 `json:"image,omitempty"`
 	Retention       *Retention             `json:"retention,omitempty"`
 	DeadlineSeconds *int64                 `json:"deadlineSeconds,omitempty"`
@@ -190,12 +190,12 @@ func (c *backupJobController) declarations() []livewire.Declaration {
 		livewire.NewMutation("createBackupJob", http.MethodPost, "/backupjobs", &livewire.MutationOptions[livewire.NoParameters, CreateBackupJobPayload, BackupJobItem]{
 			Description: "Creates a backup job and schedules it.",
 			Check:       authorization.IsUser(), Status: http.StatusCreated, Effect: livewire.Upserts("backupJobs"),
-			Handle: c.create,
+			Handle: validated(c.create),
 		}),
 		livewire.NewMutation("updateBackupJob", http.MethodPut, "/backupjobs/{namespace}/{name}", &livewire.MutationOptions[ObjectParameters, UpdateBackupJobPayload, BackupJobItem]{
 			Description: "Changes the values of a backup job that the body carries and reschedules it.",
 			Check:       authorization.IsUser(), Effect: livewire.Upserts("backupJobs"),
-			Handle: c.update,
+			Handle: validated(c.update),
 		}),
 		livewire.NewMutation("deleteBackupJob", http.MethodDelete, "/backupjobs/{namespace}/{name}", &livewire.MutationOptions[ObjectParameters, livewire.NoBody, livewire.NoContent]{
 			Description: "Deletes a backup job and its schedule; its finished runs stay until their TTL.",

@@ -30,7 +30,7 @@ type SettingsItem struct {
 type UpdateSettingsPayload struct {
 	DefaultStorageClassName *string    `json:"defaultStorageClassName,omitempty"`
 	DefaultRetention        *Retention `json:"defaultRetention,omitempty"`
-	JobTTLSeconds           *int32     `json:"jobTTLSeconds,omitempty" validate:"omitnil,gte=0"`
+	JobTTLSeconds           *int32     `json:"jobTTLSeconds,omitempty" check:"omitnil,gte=0"`
 	JobDeadlineSeconds      *int64     `json:"jobDeadlineSeconds,omitempty"`
 }
 
@@ -48,7 +48,7 @@ func (c *settingsController) declarations() []livewire.Declaration {
 		livewire.NewMutation("updateSettings", http.MethodPut, "/settings", &livewire.MutationOptions[livewire.NoParameters, UpdateSettingsPayload, SettingsItem]{
 			Description: "Changes the settings the body carries; jobDeadlineSeconds must be more than 0.",
 			Check:       authorization.IsUser(),
-			Handle:      c.update,
+			Handle:      validated(c.update),
 		}),
 	}
 }
