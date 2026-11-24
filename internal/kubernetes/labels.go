@@ -9,8 +9,10 @@ const (
 	LabelSettings           = "go-cryo.github.com/settings"        // the settings ConfigMap, "true"
 	LabelBackupJob          = "go-cryo.github.com/backup-job"      // worker Jobs, snapshots, credential Secrets: the job name
 	LabelBackupJobNamespace = "go-cryo.github.com/backup-job-namespace"
-	LabelManagedBy          = "go-cryo.github.com/managed-by" // credential Secrets cryo wrote, "cryo"
-	LabelStaging            = "go-cryo.github.com/staging"    // staging PVCs, "true"
+	LabelManagedBy          = "go-cryo.github.com/managed-by"        // credential Secrets cryo wrote, "cryo"
+	LabelStaging            = "go-cryo.github.com/staging"           // staging PVCs, "true"
+	LabelAuthUser           = "go-cryo.github.com/auth-user"         // password login users, one Secret each, "true"
+	LabelAuthSessionKeys    = "go-cryo.github.com/auth-session-keys" // the session encryption key Secret, "true"
 )
 
 // AnnotationRunError holds a failed run's error on its worker Job, log tail included, so the run
