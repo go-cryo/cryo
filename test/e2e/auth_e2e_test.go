@@ -80,6 +80,9 @@ func TestE2E_Auth_ProtectedRequiresSession(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("expected 200 with session, got %d", resp.StatusCode)
 	}
+	if provider := identityProvider(t, client, serverURL); provider != "password" {
+		t.Fatalf("expected /auth/me to answer the password identity, got provider %q", provider)
+	}
 
 	// After logout the same client is rejected again.
 	resp, err = postJSON(t.Context(), client, serverURL+"/auth/password/logout", nil)
@@ -99,4 +102,23 @@ func TestE2E_Auth_ProtectedRequiresSession(t *testing.T) {
 	if resp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("expected 401 after logout, got %d", resp.StatusCode)
 	}
+	if status, _ := get(t, client, serverURL+"/auth/me"); status != http.StatusUnauthorized {
+		t.Fatalf("expected /auth/me 401 after logout, got %d", status)
+	}
+}
+
+// identityProvider is the provider of the identity the controller at baseURL answers on /auth/me.
+func identityProvider(t *testing.T, client *http.Client, baseURL string) string {
+	t.Helper()
+	status, answer := get(t, client, baseURL+"/auth/me")
+	if status != http.StatusOK {
+		t.Fatalf("expected /auth/me 200, got %d: %s", status, answer)
+	}
+	var identity struct {
+		Provider string `json:"provider"`
+	}
+	if err := json.Unmarshal(answer, &identity); err != nil {
+		t.Fatalf("decoding /auth/me %s: %v", answer, err)
+	}
+	return identity.Provider
 }

@@ -259,6 +259,45 @@ func triggerBackup(tb testing.TB, jobName string) controller.BackupRunItem {
 	return run
 }
 
+// get sends a GET with tb's context and answers the status and the body.
+func get(tb testing.TB, client *http.Client, url string) (int, []byte) {
+	tb.Helper()
+	request, err := http.NewRequestWithContext(tb.Context(), http.MethodGet, url, nil)
+	if err != nil {
+		tb.Fatalf("GET %s: %v", url, err)
+	}
+	return send(tb, client, request)
+}
+
+// post sends payload as JSON with tb's context and answers the status and the body.
+func post(tb testing.TB, client *http.Client, url string, payload any) (int, []byte) {
+	tb.Helper()
+	body, err := json.Marshal(payload)
+	if err != nil {
+		tb.Fatalf("encoding the body for %s: %v", url, err)
+	}
+	request, err := http.NewRequestWithContext(tb.Context(), http.MethodPost, url, bytes.NewReader(body))
+	if err != nil {
+		tb.Fatalf("POST %s: %v", url, err)
+	}
+	request.Header.Set("Content-Type", "application/json")
+	return send(tb, client, request)
+}
+
+func send(tb testing.TB, client *http.Client, request *http.Request) (int, []byte) {
+	tb.Helper()
+	response, err := client.Do(request)
+	if err != nil {
+		tb.Fatalf("%s %s: %v", request.Method, request.URL, err)
+	}
+	defer response.Body.Close()
+	answer, err := io.ReadAll(response.Body)
+	if err != nil {
+		tb.Fatalf("reading the answer of %s %s: %v", request.Method, request.URL, err)
+	}
+	return response.StatusCode, answer
+}
+
 // postJSON posts body as JSON with ctx.
 func postJSON(ctx context.Context, client *http.Client, url string, body io.Reader) (*http.Response, error) {
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, url, body)
