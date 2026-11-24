@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 
+	cryokubernetes "github.com/go-cryo/cryo/internal/kubernetes"
 	"github.com/go-cryo/cryo/internal/model"
 	wideevent "github.com/govengers/wide-event-logger"
 	"gopkg.in/yaml.v3"
@@ -17,7 +18,6 @@ import (
 const (
 	settingsConfigMapName = "cryo-settings"
 	settingsDataKey       = "settings"
-	settingsLabel         = "go-cryo.github.com/settings"
 )
 
 // SettingsRepositoryOptions configures a SettingsRepository.
@@ -104,7 +104,7 @@ func (r *SettingsRepository) createDefault(ctx context.Context) (*corev1.ConfigM
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      settingsConfigMapName,
 			Namespace: r.namespace,
-			Labels:    map[string]string{settingsLabel: "true"},
+			Labels:    map[string]string{cryokubernetes.LabelSettings: "true"},
 		},
 		Data: map[string]string{settingsDataKey: string(data)},
 	}

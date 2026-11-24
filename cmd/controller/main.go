@@ -26,6 +26,7 @@ import (
 	"github.com/go-cryo/cryo/internal/alert"
 	"github.com/go-cryo/cryo/internal/auth"
 	"github.com/go-cryo/cryo/internal/client/restic"
+	"github.com/go-cryo/cryo/internal/client/workload"
 	"github.com/go-cryo/cryo/internal/executor"
 	"github.com/go-cryo/cryo/internal/kubernetes"
 	"github.com/go-cryo/cryo/internal/repository"
@@ -379,25 +380,23 @@ func newExecutor(configuration *Configuration, kubernetesClient *kubernetes.Clie
 	if err != nil {
 		return nil, fmt.Errorf("create dynamic kubernetes client: %w", err)
 	}
-	pvcOrchestrator := executor.NewPVCOrchestrator(
-		kubernetesClient.ClientSet,
-		dynamicClient,
-		stores.repository,
-		configuration.PVCBackupImage,
-		stores.settings,
-	)
-	return executor.NewExecutor(
-		kubernetesClient.ClientSet,
-		stores.repository,
-		stores.runStore,
-		pvcOrchestrator,
-		&executor.ExecutorOptions{
-			PSQLBackupImage: configuration.PostgresBackupImage,
-			S3BackupImage:   configuration.S3BackupImage,
-			PVCBackupImage:  configuration.PVCBackupImage,
-		},
-		stores.settings,
-	), nil
+	workloads, err := workload.New(&workload.Options{ClientSet: kubernetesClient.ClientSet, DynamicClient: dynamicClient})
+	if err != nil {
+		return nil, fmt.Errorf("create workload client: %w", err)
+	}
+	backupExecutor, err := executor.New(&executor.Options{
+		Repositories:        stores.repository,
+		Runs:                stores.runStore,
+		Workloads:           workloads,
+		Settings:            stores.settings,
+		PostgresBackupImage: configuration.PostgresBackupImage,
+		S3BackupImage:       configuration.S3BackupImage,
+		PVCBackupImage:      configuration.PVCBackupImage,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("create executor: %w", err)
+	}
+	return backupExecutor, nil
 }
 
 // startAlerting sends alert mails for failed runs and overdue jobs while SMTP_HOST is set.

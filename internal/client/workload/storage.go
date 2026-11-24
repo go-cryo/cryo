@@ -1,0 +1,195 @@
+package workload
+
+import (
+	"context"
+	"fmt"
+	"sort"
+	"time"
+
+	cryokubernetes "github.com/go-cryo/cryo/internal/kubernetes"
+	wideevent "github.com/govengers/wide-event-logger"
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+)
+
+// StagingClaim is an empty ReadWriteOnce PVC a worker writes its dump to before restic reads it.
+type StagingClaim struct {
+	Namespace        string
+	Name             string
+	Size             string // a Kubernetes quantity, such as 1Gi
+	StorageClassName string // empty uses the cluster default
+}
+
+// CreateStagingClaim creates the staging PVC.
+func (c *Client) CreateStagingClaim(ctx context.Context, claim *StagingClaim) error {
+	quantity, err := resource.ParseQuantity(claim.Size)
+	if err != nil {
+		return fmt.Errorf("parsing staging size %q: %w", claim.Size, err)
+	}
+	persistentVolumeClaim := &corev1.PersistentVolumeClaim{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      claim.Name,
+			Namespace: claim.Namespace,
+			Labels:    map[string]string{cryokubernetes.LabelStaging: "true"},
+		},
+		Spec: corev1.PersistentVolumeClaimSpec{
+			AccessModes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce},
+			Resources: corev1.VolumeResourceRequirements{
+				Requests: corev1.ResourceList{corev1.ResourceStorage: quantity},
+			},
+		},
+	}
+	if claim.StorageClassName != "" {
+		persistentVolumeClaim.Spec.StorageClassName = &claim.StorageClassName
+	}
+	if _, err := c.clientSet.CoreV1().PersistentVolumeClaims(claim.Namespace).Create(ctx, persistentVolumeClaim, metav1.CreateOptions{}); err != nil {
+		return fmt.Errorf("creating staging PVC %s/%s: %w", claim.Namespace, claim.Name, err)
+	}
+	return nil
+}
+
+// DeleteClaim removes a PVC the run created. It is best effort: a failure is recorded on the wide
+// event, the run's outcome does not depend on it.
+func (c *Client) DeleteClaim(ctx context.Context, namespace, name string) {
+	if err := c.clientSet.CoreV1().PersistentVolumeClaims(namespace).Delete(ctx, name, metav1.DeleteOptions{}); err != nil {
+		wideevent.FromContext(ctx).Err("workload.claim_cleanup_error", err)
+	}
+}
+
+// GetClaim returns a PVC, such as the source of a snapshot.
+func (c *Client) GetClaim(ctx context.Context, namespace, name string) (*corev1.PersistentVolumeClaim, error) {
+	claim, err := c.clientSet.CoreV1().PersistentVolumeClaims(namespace).Get(ctx, name, metav1.GetOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("getting PVC %s/%s: %w", namespace, name, err)
+	}
+	return claim, nil
+}
+
+// SnapshotClaim is a PVC restored from a VolumeSnapshot for the worker to read.
+type SnapshotClaim struct {
+	Namespace        string
+	Name             string
+	SnapshotName     string
+	AccessMode       corev1.PersistentVolumeAccessMode
+	Size             resource.Quantity
+	StorageClassName *string // nil uses the cluster default
+}
+
+// CreateSnapshotClaim creates the PVC; it binds when the worker pod is scheduled.
+func (c *Client) CreateSnapshotClaim(ctx context.Context, claim *SnapshotClaim) error {
+	apiGroup := volumeSnapshotResource.Group
+	persistentVolumeClaim := &corev1.PersistentVolumeClaim{
+		ObjectMeta: metav1.ObjectMeta{Name: claim.Name, Namespace: claim.Namespace},
+		Spec: corev1.PersistentVolumeClaimSpec{
+			AccessModes: []corev1.PersistentVolumeAccessMode{claim.AccessMode},
+			Resources: corev1.VolumeResourceRequirements{
+				Requests: corev1.ResourceList{corev1.ResourceStorage: claim.Size},
+			},
+			DataSource: &corev1.TypedLocalObjectReference{
+				APIGroup: &apiGroup,
+				Kind:     "VolumeSnapshot",
+				Name:     claim.SnapshotName,
+			},
+			StorageClassName: claim.StorageClassName,
+		},
+	}
+	if _, err := c.clientSet.CoreV1().PersistentVolumeClaims(claim.Namespace).Create(ctx, persistentVolumeClaim, metav1.CreateOptions{}); err != nil {
+		return fmt.Errorf("creating temp PVC %s: %w", claim.Name, err)
+	}
+	return nil
+}
+
+// VolumeSnapshot is a CSI snapshot of a backup job's PVC.
+type VolumeSnapshot struct {
+	Namespace     string
+	Name          string
+	ClaimName     string // the PVC to snapshot
+	ClassName     string // empty uses the default VolumeSnapshotClass
+	BackupJobName string // labels the snapshot, so pruning finds the job's snapshots
+}
+
+// CreateVolumeSnapshot creates the snapshot.
+func (c *Client) CreateVolumeSnapshot(ctx context.Context, snapshot *VolumeSnapshot) error {
+	spec := map[string]any{
+		"source": map[string]any{"persistentVolumeClaimName": snapshot.ClaimName},
+	}
+	if snapshot.ClassName != "" {
+		spec["volumeSnapshotClassName"] = snapshot.ClassName
+	}
+	object := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": volumeSnapshotResource.Group + "/" + volumeSnapshotResource.Version,
+		"kind":       "VolumeSnapshot",
+		"metadata": map[string]any{
+			"name":      snapshot.Name,
+			"namespace": snapshot.Namespace,
+			"labels": map[string]any{
+				cryokubernetes.LabelBackupJob:          snapshot.BackupJobName,
+				cryokubernetes.LabelBackupJobNamespace: snapshot.Namespace,
+			},
+		},
+		"spec": spec,
+	}}
+	if _, err := c.dynamicClient.Resource(volumeSnapshotResource).Namespace(snapshot.Namespace).Create(ctx, object, metav1.CreateOptions{}); err != nil {
+		return fmt.Errorf("creating volume snapshot %s: %w", snapshot.Name, err)
+	}
+	return nil
+}
+
+// WaitForVolumeSnapshot polls until the snapshot is ready to use, up to the snapshot timeout. Read
+// errors and a missing status are retried.
+func (c *Client) WaitForVolumeSnapshot(ctx context.Context, namespace, name string) error {
+	timeout := time.After(c.snapshotTimeout)
+	ticker := time.NewTicker(c.snapshotPollInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-timeout:
+			return fmt.Errorf("timeout waiting for volume snapshot %s to be ready", name)
+		case <-ticker.C:
+			snapshot, err := c.dynamicClient.Resource(volumeSnapshotResource).Namespace(namespace).Get(ctx, name, metav1.GetOptions{})
+			if err != nil {
+				continue
+			}
+			if ready, found, _ := unstructured.NestedBool(snapshot.Object, "status", "readyToUse"); found && ready {
+				return nil
+			}
+		}
+	}
+}
+
+// PruneVolumeSnapshots keeps the newest keep snapshots of a backup job and deletes the rest. It is best
+// effort: failures are counted on the wide event.
+func (c *Client) PruneVolumeSnapshots(ctx context.Context, namespace, backupJobName string, keep int) {
+	event := wideevent.FromContext(ctx)
+	snapshots := c.dynamicClient.Resource(volumeSnapshotResource).Namespace(namespace)
+	list, err := snapshots.List(ctx, metav1.ListOptions{LabelSelector: cryokubernetes.LabelBackupJob + "=" + backupJobName})
+	if err != nil {
+		event.Err("workload.snapshot_prune_error", err)
+		return
+	}
+	if len(list.Items) <= keep {
+		return
+	}
+	sort.Slice(list.Items, func(first, second int) bool { // newest first
+		return list.Items[first].GetCreationTimestamp().After(list.Items[second].GetCreationTimestamp().Time)
+	})
+	pruned, failed, firstError := 0, 0, error(nil)
+	for _, snapshot := range list.Items[keep:] {
+		if err := snapshots.Delete(ctx, snapshot.GetName(), metav1.DeleteOptions{}); err != nil {
+			failed++
+			if firstError == nil {
+				firstError = err
+			}
+			continue
+		}
+		pruned++
+	}
+	event.Int("workload.snapshots_pruned", pruned)
+	if failed > 0 {
+		event.Int("workload.snapshot_prune_failures", failed).Err("workload.snapshot_prune_error", firstError)
+	}
+}

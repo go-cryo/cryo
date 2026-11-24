@@ -6,16 +6,13 @@ import (
 	"fmt"
 	"sync"
 
+	cryokubernetes "github.com/go-cryo/cryo/internal/kubernetes"
 	"github.com/go-cryo/cryo/internal/model"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 )
-
-// backupJobNamespaceLabel sits next to backupJobOwner on every worker Job, so a run is found by its
-// job's namespace and name.
-const backupJobNamespaceLabel = "go-cryo.github.com/backup-job-namespace"
 
 // BackupRunRepositoryOptions configures a BackupRunRepository.
 type BackupRunRepositoryOptions struct {
@@ -61,7 +58,7 @@ func (r *BackupRunRepository) GetActive(namespace, jobName string) *model.Backup
 
 // List returns the runs of a backup job whose worker Jobs still exist (the job TTL bounds the history).
 func (r *BackupRunRepository) List(ctx context.Context, namespace, jobName string) ([]*model.BackupRun, error) {
-	selector := fmt.Sprintf("%s=%s,%s=%s", backupJobOwner, jobName, backupJobNamespaceLabel, namespace)
+	selector := fmt.Sprintf("%s=%s,%s=%s", cryokubernetes.LabelBackupJob, jobName, cryokubernetes.LabelBackupJobNamespace, namespace)
 	jobs, err := r.clientSet.BatchV1().Jobs(namespace).List(ctx, metav1.ListOptions{LabelSelector: selector})
 	if err != nil {
 		return nil, fmt.Errorf("listing jobs for backup job %s/%s: %w", namespace, jobName, mapError(err))
@@ -77,7 +74,7 @@ func (r *BackupRunRepository) List(ctx context.Context, namespace, jobName strin
 // running.
 func toBackupRun(job *batchv1.Job) *model.BackupRun {
 	run := &model.BackupRun{
-		JobName:   job.Labels[backupJobOwner],
+		JobName:   job.Labels[cryokubernetes.LabelBackupJob],
 		Namespace: job.Namespace,
 		Name:      job.Name,
 		Status:    model.BackupRunStatusRunning,

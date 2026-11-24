@@ -7,16 +7,14 @@ import (
 	"maps"
 	"strings"
 
+	cryokubernetes "github.com/go-cryo/cryo/internal/kubernetes"
 	"github.com/go-cryo/cryo/internal/model"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 )
 
-const (
-	resticRepositoryLabel    = "go-cryo.github.com/repository"
-	resticRepositorySelector = resticRepositoryLabel + "=true"
-)
+const resticRepositorySelector = cryokubernetes.LabelRepository + "=true"
 
 // Data keys of a repository Secret. The legacy format carries RESTIC_REPOSITORY and the backend
 // credentials itself instead of HOST_REF and PATH.
@@ -96,7 +94,7 @@ func (r *ResticRepositoryRepository) Create(ctx context.Context, input *model.Cr
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      input.Name,
 			Namespace: namespace,
-			Labels:    map[string]string{resticRepositoryLabel: "true"},
+			Labels:    map[string]string{cryokubernetes.LabelRepository: "true"},
 		},
 		Type: corev1.SecretTypeOpaque,
 		Data: map[string][]byte{

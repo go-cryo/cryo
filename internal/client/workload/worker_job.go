@@ -1,0 +1,200 @@
+package workload
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	cryokubernetes "github.com/go-cryo/cryo/internal/kubernetes"
+	wideevent "github.com/govengers/wide-event-logger"
+	batchv1 "k8s.io/api/batch/v1"
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+)
+
+// workerBackoffLimit lets Kubernetes retry a failed worker pod once, so one
+// transient error (pg_dump racing a DROP, a flaky S3 endpoint) does not cost the
+// whole night. The retry reuses the run's staging or temp PVC.
+const workerBackoffLimit int32 = 1
+
+// Log tail of the failed worker pod that goes into the run error and the alert
+// mail. TailLines bounds the read, containerd splits log lines at 16 KiB.
+const (
+	failedLogTailLines int64 = 40
+	failedLogMaxBytes        = 4 << 10
+)
+
+// workerContainerName is the container of the worker pod whose logs a failure carries.
+const workerContainerName = "backup"
+
+// WorkerJob is the backup worker Job of one run.
+type WorkerJob struct {
+	Namespace     string
+	Name          string // the run name
+	BackupJobName string // labels the Job, so the run is found by its backup job
+	Image         string
+	TTLSeconds    int32 // keeps the finished Job, and with it the run history
+	Env           []corev1.EnvVar
+	Volumes       []corev1.Volume
+	VolumeMounts  []corev1.VolumeMount
+}
+
+// RunWorkerJob runs the worker Job to completion and deletes its pods. On
+// failure the log tail of the newest failed pod is wrapped into the error
+// first: deleting the pods takes the real error with it.
+func (c *Client) RunWorkerJob(ctx context.Context, worker *WorkerJob) error {
+	if _, err := c.clientSet.BatchV1().Jobs(worker.Namespace).Create(ctx, newWorkerJob(worker), metav1.CreateOptions{}); err != nil {
+		return fmt.Errorf("creating kubernetes job %s/%s: %w", worker.Namespace, worker.Name, err)
+	}
+	err := c.waitForJob(ctx, worker.Namespace, worker.Name)
+	if err != nil {
+		err = c.withFailedPodLogs(ctx, worker.Namespace, worker.Name, err)
+	}
+	c.deleteJobPods(ctx, worker.Namespace, worker.Name)
+	return err
+}
+
+func newWorkerJob(worker *WorkerJob) *batchv1.Job {
+	backoffLimit := workerBackoffLimit
+	ttl := worker.TTLSeconds
+	return &batchv1.Job{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      worker.Name,
+			Namespace: worker.Namespace,
+			Labels: map[string]string{
+				cryokubernetes.LabelBackupJob:          worker.BackupJobName,
+				cryokubernetes.LabelBackupJobNamespace: worker.Namespace,
+			},
+		},
+		Spec: batchv1.JobSpec{
+			BackoffLimit:            &backoffLimit,
+			TTLSecondsAfterFinished: &ttl,
+			Template: corev1.PodTemplateSpec{
+				Spec: corev1.PodSpec{
+					RestartPolicy: corev1.RestartPolicyNever,
+					Containers: []corev1.Container{{
+						Name:            workerContainerName,
+						Image:           worker.Image,
+						ImagePullPolicy: corev1.PullAlways,
+						Env:             worker.Env,
+						VolumeMounts:    worker.VolumeMounts,
+					}},
+					Volumes: worker.Volumes,
+				},
+			},
+		},
+	}
+}
+
+// waitForJob polls the Job instead of watching it: the apiserver closes every
+// watch after its request timeout (30-60 min), which marked each long-running
+// backup failed while it was still running. Poll errors are retried and counted
+// on the wide event.
+func (c *Client) waitForJob(ctx context.Context, namespace, name string) error {
+	ticker := time.NewTicker(c.jobPollInterval)
+	defer ticker.Stop()
+	pollErrors, firstPollError := 0, error(nil)
+	defer func() {
+		if pollErrors > 0 {
+			wideevent.FromContext(ctx).Int("workload.job_poll_errors", pollErrors).Err("workload.job_poll_error", firstPollError)
+		}
+	}()
+
+	for {
+		job, err := c.clientSet.BatchV1().Jobs(namespace).Get(ctx, name, metav1.GetOptions{})
+		switch {
+		case apierrors.IsNotFound(err):
+			return fmt.Errorf("job %s/%s disappeared before completion", namespace, name)
+		case err != nil:
+			pollErrors++
+			if firstPollError == nil {
+				firstPollError = err
+			}
+		default:
+			if done, err := jobFinished(job); done {
+				return err
+			}
+		}
+
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ticker.C:
+		}
+	}
+}
+
+// jobFinished reports whether the Job reached a final condition and, if it failed, why.
+func jobFinished(job *batchv1.Job) (bool, error) {
+	for _, condition := range job.Status.Conditions {
+		if condition.Status != corev1.ConditionTrue {
+			continue
+		}
+		switch condition.Type { //nolint:exhaustive // only the two final conditions end the wait
+		case batchv1.JobComplete:
+			return true, nil
+		case batchv1.JobFailed:
+			return true, fmt.Errorf("job %s/%s failed: %s", job.Namespace, job.Name, condition.Message)
+		}
+	}
+	return false, nil
+}
+
+// withFailedPodLogs appends the log tail of the Job's newest failed pod to err.
+// Capture is best effort: if it fails, err comes back unchanged and the capture
+// failure is recorded on the wide event.
+func (c *Client) withFailedPodLogs(ctx context.Context, namespace, jobName string, err error) error {
+	podName, logs, logError := c.failedPodLogs(ctx, namespace, jobName)
+	if logError != nil {
+		wideevent.FromContext(ctx).Err("workload.log_capture_error", logError)
+		return err
+	}
+	return fmt.Errorf("%w\n\nlast log lines of pod %s:\n%s", err, podName, logs)
+}
+
+func (c *Client) failedPodLogs(ctx context.Context, namespace, jobName string) (podName, logs string, err error) {
+	pods, err := c.clientSet.CoreV1().Pods(namespace).List(ctx, metav1.ListOptions{LabelSelector: "job-name=" + jobName})
+	if err != nil {
+		return "", "", fmt.Errorf("listing pods: %w", err)
+	}
+	var newest *corev1.Pod
+	for index := range pods.Items {
+		pod := &pods.Items[index]
+		if pod.Status.Phase == corev1.PodFailed && (newest == nil || newest.CreationTimestamp.Before(&pod.CreationTimestamp)) {
+			newest = pod
+		}
+	}
+	if newest == nil {
+		return "", "", errors.New("no failed pod found")
+	}
+
+	tail := failedLogTailLines
+	raw, err := c.clientSet.CoreV1().Pods(namespace).GetLogs(newest.Name, &corev1.PodLogOptions{Container: workerContainerName, TailLines: &tail}).DoRaw(ctx)
+	if err != nil {
+		return "", "", fmt.Errorf("getting logs of pod %s: %w", newest.Name, err)
+	}
+	return newest.Name, tailBytes(strings.TrimSpace(string(raw)), failedLogMaxBytes), nil
+}
+
+// tailBytes keeps at most the last limit bytes of text, starting at a line boundary.
+func tailBytes(text string, limit int) string {
+	if len(text) <= limit {
+		return text
+	}
+	start := len(text) - limit
+	if offset := strings.IndexByte(text[start-1:], '\n'); offset >= 0 {
+		start += offset
+	}
+	return text[start:]
+}
+
+// deleteJobPods removes the finished worker pods; the Job itself stays as run history until its TTL.
+func (c *Client) deleteJobPods(ctx context.Context, namespace, jobName string) {
+	err := c.clientSet.CoreV1().Pods(namespace).DeleteCollection(ctx, metav1.DeleteOptions{}, metav1.ListOptions{LabelSelector: "job-name=" + jobName})
+	if err != nil {
+		wideevent.FromContext(ctx).Err("workload.pod_cleanup_error", err)
+	}
+}

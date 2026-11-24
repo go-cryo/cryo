@@ -5,16 +5,14 @@ import (
 	"errors"
 	"fmt"
 
+	cryokubernetes "github.com/go-cryo/cryo/internal/kubernetes"
 	"github.com/go-cryo/cryo/internal/model"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 )
 
-const (
-	hostLabel    = "go-cryo.github.com/repository-host"
-	hostSelector = hostLabel + "=true"
-)
+const hostSelector = cryokubernetes.LabelRepositoryHost + "=true"
 
 // Data keys of a host Secret; every other key is a credential too.
 const (
@@ -89,7 +87,7 @@ func (r *HostRepository) Create(ctx context.Context, input *model.CreateHostInpu
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      input.Name,
 			Namespace: namespace,
-			Labels:    map[string]string{hostLabel: "true"},
+			Labels:    map[string]string{cryokubernetes.LabelRepositoryHost: "true"},
 		},
 		Type: corev1.SecretTypeOpaque,
 		Data: data,

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/go-cryo/cryo/internal/auth"
+	"github.com/go-cryo/cryo/internal/client/workload"
 	"github.com/go-cryo/cryo/internal/executor"
 	"github.com/go-cryo/cryo/internal/repository"
 	"github.com/go-cryo/cryo/internal/scheduler"
@@ -127,12 +128,22 @@ func TestMain(m *testing.M) {
 	if err != nil {
 		fatal(ctx, "Failed to create backup run repository: %v\n", err)
 	}
-	pvcOrch := executor.NewPVCOrchestrator(cs, dynClient, resticRepositories, pvcImage, settingsRepository)
-	exec := executor.NewExecutor(cs, resticRepositories, backupRuns, pvcOrch, &executor.ExecutorOptions{
-		PSQLBackupImage: psqlImage,
-		S3BackupImage:   s3Image,
-		PVCBackupImage:  pvcImage,
-	}, settingsRepository)
+	workloads, err := workload.New(&workload.Options{ClientSet: cs, DynamicClient: dynClient})
+	if err != nil {
+		fatal(ctx, "Failed to create workload client: %v\n", err)
+	}
+	exec, err := executor.New(&executor.Options{
+		Repositories:        resticRepositories,
+		Runs:                backupRuns,
+		Workloads:           workloads,
+		Settings:            settingsRepository,
+		PostgresBackupImage: psqlImage,
+		S3BackupImage:       s3Image,
+		PVCBackupImage:      pvcImage,
+	})
+	if err != nil {
+		fatal(ctx, "Failed to create executor: %v\n", err)
+	}
 
 	// Create scheduler
 	sched = scheduler.NewScheduler(backupJobs, exec)

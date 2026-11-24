@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strconv"
 
+	cryokubernetes "github.com/go-cryo/cryo/internal/kubernetes"
 	"github.com/go-cryo/cryo/internal/model"
 	"gopkg.in/yaml.v3"
 	corev1 "k8s.io/api/core/v1"
@@ -16,13 +17,8 @@ import (
 )
 
 const (
-	backupJobLabel    = "go-cryo.github.com/config"
-	backupJobSelector = backupJobLabel + "=true"
+	backupJobSelector = cryokubernetes.LabelBackupJobConfig + "=true"
 	backupJobDataKey  = "config"
-
-	// Labels of the credential Secrets cryo writes for a job.
-	managedByLabel = "go-cryo.github.com/managed-by"
-	backupJobOwner = "go-cryo.github.com/backup-job"
 )
 
 // BackupJobRepositoryOptions configures a BackupJobRepository.
@@ -103,7 +99,7 @@ func (r *BackupJobRepository) Create(ctx context.Context, input *model.CreateBac
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      input.Name,
 			Namespace: namespace,
-			Labels:    map[string]string{backupJobLabel: "true"},
+			Labels:    map[string]string{cryokubernetes.LabelBackupJobConfig: "true"},
 		},
 		Data: map[string]string{backupJobDataKey: string(data)},
 	}
@@ -228,7 +224,7 @@ func newCredentialSecret(job types.NamespacedName, suffix string) *corev1.Secret
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      job.Name + suffix,
 			Namespace: job.Namespace,
-			Labels:    map[string]string{managedByLabel: "cryo", backupJobOwner: job.Name},
+			Labels:    map[string]string{cryokubernetes.LabelManagedBy: "cryo", cryokubernetes.LabelBackupJob: job.Name},
 		},
 		Type: corev1.SecretTypeOpaque,
 	}
