@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/go-cryo/cryo/internal/backupjob"
 	"github.com/go-cryo/cryo/internal/executor"
 	"github.com/go-cryo/cryo/internal/model"
 	"github.com/robfig/cron/v3"
@@ -16,6 +15,11 @@ import (
 
 const overdueCheckInterval = 15 * time.Minute
 
+// BackupJobLister lists the jobs the overdue check looks at.
+type BackupJobLister interface {
+	List(ctx context.Context) ([]*model.BackupJob, error)
+}
+
 // Alerter mails on failed backup runs and on scheduled jobs whose last
 // successful run is older than their latest due time plus a grace period.
 // The overdue check catches what failure alerts cannot: runs that never
@@ -23,13 +27,13 @@ const overdueCheckInterval = 15 * time.Minute
 type Alerter struct {
 	mailer       *Mailer
 	prefix       string
-	jobs         backupjob.Provider
+	jobs         BackupJobLister
 	runs         *executor.RunStore
 	overdueAfter time.Duration
 	notified     map[string]time.Time // job key -> due time already alerted; checkOverdue only
 }
 
-func NewAlerter(mailer *Mailer, prefix string, jobs backupjob.Provider, runs *executor.RunStore, overdueAfter time.Duration) *Alerter {
+func NewAlerter(mailer *Mailer, prefix string, jobs BackupJobLister, runs *executor.RunStore, overdueAfter time.Duration) *Alerter {
 	return &Alerter{
 		mailer:       mailer,
 		prefix:       prefix,

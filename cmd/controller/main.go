@@ -25,7 +25,6 @@ import (
 
 	"github.com/go-cryo/cryo/internal/alert"
 	"github.com/go-cryo/cryo/internal/auth"
-	"github.com/go-cryo/cryo/internal/backupjob"
 	"github.com/go-cryo/cryo/internal/executor"
 	"github.com/go-cryo/cryo/internal/kubernetes"
 	"github.com/go-cryo/cryo/internal/repository"
@@ -89,7 +88,7 @@ type Configuration struct {
 type providers struct {
 	host       *repository.HostRepository
 	repository *repository.ResticRepositoryRepository
-	backupJob  backupjob.Provider
+	backupJob  *repository.BackupJobRepository
 	settings   settings.Provider
 	runStore   *executor.RunStore
 	restic     *restic.Service
@@ -354,10 +353,14 @@ func newProviders(kubernetesClient *kubernetes.Client, namespace string) (*provi
 	if err != nil {
 		return nil, fmt.Errorf("create restic repository repository: %w", err)
 	}
+	backupJobs, err := repository.NewBackupJobRepository(&repository.BackupJobRepositoryOptions{ClientSet: kubernetesClient.ClientSet, Namespace: namespace})
+	if err != nil {
+		return nil, fmt.Errorf("create backup job repository: %w", err)
+	}
 	return &providers{
 		host:       hosts,
 		repository: resticRepositories,
-		backupJob:  backupjob.NewKubernetesProvider(kubernetesClient.ClientSet, namespace),
+		backupJob:  backupJobs,
 		settings:   settings.NewKubernetesProvider(kubernetesClient.ClientSet, namespace),
 		runStore:   executor.NewRunStore(kubernetesClient.ClientSet),
 		restic:     restic.NewService(),

@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-cryo/cryo/internal/backupjob"
 	"github.com/go-cryo/cryo/internal/executor"
+	"github.com/go-cryo/cryo/internal/repository"
 	"github.com/robfig/cron/v3"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -185,7 +185,7 @@ func TestCheckOverdue_AlertsOnceAndRetriesFailedSends(t *testing.T) {
 	cs := fake.NewSimpleClientset(cm, succeeded)
 
 	srv := newFakeSMTP(t)
-	a := NewAlerter(srv.mailer(), "[cryo]", backupjob.NewKubernetesProvider(cs, ""), executor.NewRunStore(cs), 6*time.Hour)
+	a := NewAlerter(srv.mailer(), "[cryo]", newBackupJobs(t, cs), executor.NewRunStore(cs), 6*time.Hour)
 	now := at("2026-09-23 12:00")
 
 	srv.reject = true
@@ -210,4 +210,13 @@ func TestCheckOverdue_AlertsOnceAndRetriesFailedSends(t *testing.T) {
 	if len(srv.sent()) != 2 {
 		t.Errorf("got %d mails, want a second alert for the next missed run", len(srv.sent()))
 	}
+}
+
+func newBackupJobs(t *testing.T, clientSet *fake.Clientset) *repository.BackupJobRepository {
+	t.Helper()
+	backupJobs, err := repository.NewBackupJobRepository(&repository.BackupJobRepositoryOptions{ClientSet: clientSet})
+	if err != nil {
+		t.Fatalf("NewBackupJobRepository: %v", err)
+	}
+	return backupJobs
 }

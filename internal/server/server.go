@@ -10,7 +10,6 @@ import (
 	"github.com/gin-contrib/cors"
 	"github.com/gin-gonic/gin"
 	"github.com/go-cryo/cryo/internal/auth"
-	"github.com/go-cryo/cryo/internal/backupjob"
 	"github.com/go-cryo/cryo/internal/event"
 	"github.com/go-cryo/cryo/internal/executor"
 	"github.com/go-cryo/cryo/internal/restic"
@@ -39,7 +38,7 @@ type ServerOptions struct {
 	HostProvider       HostStore
 	RepositoryProvider ResticRepositoryStore
 	ResticService      *restic.Service
-	BackupJobProvider  backupjob.Provider
+	BackupJobProvider  BackupJobStore
 	Scheduler          *scheduler.Scheduler
 	RunStore           *executor.RunStore
 	SettingsProvider   settings.Provider
@@ -54,7 +53,7 @@ type Server struct {
 	HostProvider       HostStore
 	RepositoryProvider ResticRepositoryStore
 	ResticService      *restic.Service
-	BackupJobProvider  backupjob.Provider
+	BackupJobProvider  BackupJobStore
 	Scheduler          *scheduler.Scheduler
 	RunStore           *executor.RunStore
 	SettingsProvider   settings.Provider

@@ -26,3 +26,12 @@ type HostStore interface {
 	Update(ctx context.Context, namespace, name string, input *model.UpdateHostInput) (*model.Host, error)
 	Delete(ctx context.Context, namespace, name string) error
 }
+
+// BackupJobStore keeps the backup jobs.
+type BackupJobStore interface {
+	List(ctx context.Context) ([]*model.BackupJob, error)
+	Get(ctx context.Context, namespace, name string) (*model.BackupJob, error)
+	Create(ctx context.Context, input *model.CreateBackupJobInput) (*model.BackupJob, error)
+	Update(ctx context.Context, namespace, name string, input *model.UpdateBackupJobInput) (*model.BackupJob, error)
+	Delete(ctx context.Context, namespace, name string) error
+}

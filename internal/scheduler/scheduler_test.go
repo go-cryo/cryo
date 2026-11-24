@@ -9,8 +9,6 @@ import (
 	"time"
 
 	"github.com/go-cryo/cryo/internal/model"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	"k8s.io/apimachinery/pkg/runtime/schema"
 )
 
 // --- mock executor ---
@@ -74,7 +72,7 @@ func (m *mockProvider) Get(_ context.Context, namespace, name string) (*model.Ba
 	}
 	job, ok := m.jobs[namespace+"/"+name]
 	if !ok {
-		return nil, apierrors.NewNotFound(schema.GroupResource{Resource: "configmaps"}, name)
+		return nil, fmt.Errorf("backup job %s: %w", name, model.ErrNotFound)
 	}
 	return job, nil
 }

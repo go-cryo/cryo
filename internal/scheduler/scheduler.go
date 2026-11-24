@@ -2,15 +2,20 @@ package scheduler
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"time"
 
-	"github.com/go-cryo/cryo/internal/backupjob"
 	"github.com/go-cryo/cryo/internal/model"
 	"github.com/robfig/cron/v3"
 	"github.com/rs/zerolog/log"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 )
+
+// BackupJobReader reads the backup jobs to schedule.
+type BackupJobReader interface {
+	List(ctx context.Context) ([]*model.BackupJob, error)
+	Get(ctx context.Context, namespace, name string) (*model.BackupJob, error)
+}
 
 type Executor interface {
 	Execute(ctx context.Context, job *model.BackupJob) (*model.BackupRun, error)
@@ -20,11 +25,11 @@ type Scheduler struct {
 	cron     *cron.Cron
 	mu       sync.RWMutex
 	entries  map[string]cron.EntryID
-	provider backupjob.Provider
+	provider BackupJobReader
 	executor Executor
 }
 
-func NewScheduler(provider backupjob.Provider, executor Executor) *Scheduler {
+func NewScheduler(provider BackupJobReader, executor Executor) *Scheduler {
 	return &Scheduler{
 		cron:     cron.New(),
 		entries:  make(map[string]cron.EntryID),
@@ -61,7 +66,7 @@ func (s *Scheduler) SyncJob(ctx context.Context, namespace, name string) {
 	key := namespace + "/" + name
 
 	job, err := s.provider.Get(ctx, namespace, name)
-	if apierrors.IsNotFound(err) {
+	if errors.Is(err, model.ErrNotFound) {
 		s.RemoveJob(namespace, name)
 		return
 	}

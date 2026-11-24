@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/go-cryo/cryo/internal/auth"
-	"github.com/go-cryo/cryo/internal/backupjob"
 	"github.com/go-cryo/cryo/internal/executor"
 	"github.com/go-cryo/cryo/internal/repository"
 	"github.com/go-cryo/cryo/internal/scheduler"
@@ -42,7 +41,7 @@ var (
 	dynamicClient      dynamic.Interface
 	hosts              *repository.HostRepository
 	resticRepositories *repository.ResticRepositoryRepository
-	bjProvider         backupjob.Provider
+	backupJobs         *repository.BackupJobRepository
 	settProvider       settings.Provider
 	runStore           *executor.RunStore
 	sched              *scheduler.Scheduler
@@ -110,7 +109,10 @@ func TestMain(m *testing.M) {
 	if err != nil {
 		fatal(ctx, "Failed to create restic repository repository: %v\n", err)
 	}
-	bjProvider = backupjob.NewKubernetesProvider(cs, testNamespace)
+	backupJobs, err = repository.NewBackupJobRepository(&repository.BackupJobRepositoryOptions{ClientSet: cs, Namespace: testNamespace})
+	if err != nil {
+		fatal(ctx, "Failed to create backup job repository: %v\n", err)
+	}
 	settProvider = settings.NewKubernetesProvider(cs, testNamespace)
 
 	// Get backup images from env (set by CI or developer)
@@ -128,7 +130,7 @@ func TestMain(m *testing.M) {
 	}, settProvider)
 
 	// Create scheduler
-	sched = scheduler.NewScheduler(bjProvider, exec)
+	sched = scheduler.NewScheduler(backupJobs, exec)
 	sched.Start()
 
 	// Create server with all components wired
@@ -147,7 +149,7 @@ func TestMain(m *testing.M) {
 		MetricsRegisterer:  prometheus.NewRegistry(),
 		HostProvider:       hosts,
 		RepositoryProvider: resticRepositories,
-		BackupJobProvider:  bjProvider,
+		BackupJobProvider:  backupJobs,
 		Scheduler:          sched,
 		RunStore:           runStore,
 		SettingsProvider:   settProvider,

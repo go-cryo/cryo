@@ -1,4 +1,4 @@
-package backupjob
+package repository
 
 import (
 	"context"
@@ -9,12 +9,12 @@ import (
 	"k8s.io/client-go/kubernetes/fake"
 )
 
-func TestKubernetesProvider_CreatePSQL(t *testing.T) {
-	clientset := fake.NewSimpleClientset()
-	provider := NewKubernetesProvider(clientset, "test-ns")
+func TestBackupJobRepositoryCreatePSQL(t *testing.T) {
+	clientset := fake.NewClientset()
+	backupJobs := newTestBackupJobs(t, clientset)
 	ctx := context.Background()
 
-	job, err := provider.Create(ctx, &model.CreateBackupJobInput{
+	job, err := backupJobs.Create(ctx, &model.CreateBackupJobInput{
 		Name:          "psql-backup",
 		Namespace:     "test-ns",
 		Type:          model.BackupJobTypePostgres,
@@ -73,21 +73,21 @@ func TestKubernetesProvider_CreatePSQL(t *testing.T) {
 	}
 
 	// Verify ConfigMap was created
-	cm, err := clientset.CoreV1().ConfigMaps("test-ns").Get(ctx, "psql-backup", metav1.GetOptions{})
+	configMap, err := clientset.CoreV1().ConfigMaps("test-ns").Get(ctx, "psql-backup", metav1.GetOptions{})
 	if err != nil {
 		t.Fatalf("ConfigMap not found: %v", err)
 	}
-	if _, ok := cm.Data["config"]; !ok {
+	if _, ok := configMap.Data["config"]; !ok {
 		t.Error("expected 'config' key in ConfigMap data")
 	}
 }
 
-func TestKubernetesProvider_CreateS3(t *testing.T) {
-	clientset := fake.NewSimpleClientset()
-	provider := NewKubernetesProvider(clientset, "test-ns")
+func TestBackupJobRepositoryCreateS3(t *testing.T) {
+	clientset := fake.NewClientset()
+	backupJobs := newTestBackupJobs(t, clientset)
 	ctx := context.Background()
 
-	job, err := provider.Create(ctx, &model.CreateBackupJobInput{
+	job, err := backupJobs.Create(ctx, &model.CreateBackupJobInput{
 		Name:          "s3-backup",
 		Namespace:     "test-ns",
 		Type:          model.BackupJobTypeS3,
@@ -135,12 +135,12 @@ func TestKubernetesProvider_CreateS3(t *testing.T) {
 	}
 }
 
-func TestKubernetesProvider_CreatePVC(t *testing.T) {
-	clientset := fake.NewSimpleClientset()
-	provider := NewKubernetesProvider(clientset, "test-ns")
+func TestBackupJobRepositoryCreatePVC(t *testing.T) {
+	clientset := fake.NewClientset()
+	backupJobs := newTestBackupJobs(t, clientset)
 	ctx := context.Background()
 
-	job, err := provider.Create(ctx, &model.CreateBackupJobInput{
+	job, err := backupJobs.Create(ctx, &model.CreateBackupJobInput{
 		Name:          "pvc-backup",
 		Namespace:     "test-ns",
 		Type:          model.BackupJobTypePVC,
@@ -173,13 +173,13 @@ func TestKubernetesProvider_CreatePVC(t *testing.T) {
 	}
 }
 
-func TestKubernetesProvider_Update_PreservesPassword(t *testing.T) {
-	clientset := fake.NewSimpleClientset()
-	provider := NewKubernetesProvider(clientset, "test-ns")
+func TestBackupJobRepositoryUpdate_PreservesPassword(t *testing.T) {
+	clientset := fake.NewClientset()
+	backupJobs := newTestBackupJobs(t, clientset)
 	ctx := context.Background()
 
 	// Create with password
-	_, err := provider.Create(ctx, &model.CreateBackupJobInput{
+	_, err := backupJobs.Create(ctx, &model.CreateBackupJobInput{
 		Name:          "preserve-pw",
 		Namespace:     "test-ns",
 		Type:          model.BackupJobTypePostgres,
@@ -208,7 +208,7 @@ func TestKubernetesProvider_Update_PreservesPassword(t *testing.T) {
 	}
 
 	// Update without password — password should be preserved
-	_, err = provider.Update(ctx, "test-ns", "preserve-pw", &model.UpdateBackupJobInput{
+	_, err = backupJobs.Update(ctx, "test-ns", "preserve-pw", &model.UpdateBackupJobInput{
 		Postgres: &model.PostgresConfig{
 			Hostname: "new-postgres.svc",
 			Username: "admin",
@@ -233,12 +233,12 @@ func TestKubernetesProvider_Update_PreservesPassword(t *testing.T) {
 	}
 }
 
-func TestKubernetesProvider_Delete(t *testing.T) {
-	clientset := fake.NewSimpleClientset()
-	provider := NewKubernetesProvider(clientset, "test-ns")
+func TestBackupJobRepositoryDelete(t *testing.T) {
+	clientset := fake.NewClientset()
+	backupJobs := newTestBackupJobs(t, clientset)
 	ctx := context.Background()
 
-	_, err := provider.Create(ctx, &model.CreateBackupJobInput{
+	_, err := backupJobs.Create(ctx, &model.CreateBackupJobInput{
 		Name:          "delete-me",
 		Namespace:     "test-ns",
 		Type:          model.BackupJobTypePVC,
@@ -258,7 +258,7 @@ func TestKubernetesProvider_Delete(t *testing.T) {
 		t.Fatalf("expected ConfigMap to exist: %v", err)
 	}
 
-	err = provider.Delete(ctx, "test-ns", "delete-me")
+	err = backupJobs.Delete(ctx, "test-ns", "delete-me")
 	if err != nil {
 		t.Fatalf("Delete error: %v", err)
 	}
@@ -270,12 +270,12 @@ func TestKubernetesProvider_Delete(t *testing.T) {
 	}
 }
 
-func TestKubernetesProvider_Labels(t *testing.T) {
-	clientset := fake.NewSimpleClientset()
-	provider := NewKubernetesProvider(clientset, "test-ns")
+func TestBackupJobRepositoryLabels(t *testing.T) {
+	clientset := fake.NewClientset()
+	backupJobs := newTestBackupJobs(t, clientset)
 	ctx := context.Background()
 
-	_, err := provider.Create(ctx, &model.CreateBackupJobInput{
+	_, err := backupJobs.Create(ctx, &model.CreateBackupJobInput{
 		Name:          "label-check",
 		Namespace:     "test-ns",
 		Type:          model.BackupJobTypePVC,
@@ -289,16 +289,25 @@ func TestKubernetesProvider_Labels(t *testing.T) {
 		t.Fatalf("Create error: %v", err)
 	}
 
-	cm, err := clientset.CoreV1().ConfigMaps("test-ns").Get(ctx, "label-check", metav1.GetOptions{})
+	configMap, err := clientset.CoreV1().ConfigMaps("test-ns").Get(ctx, "label-check", metav1.GetOptions{})
 	if err != nil {
 		t.Fatalf("Get ConfigMap error: %v", err)
 	}
 
-	labelVal, ok := cm.Labels["go-cryo.github.com/config"]
+	labelVal, ok := configMap.Labels["go-cryo.github.com/config"]
 	if !ok {
 		t.Error("expected label go-cryo.github.com/config to be present")
 	}
 	if labelVal != "true" {
 		t.Errorf("expected label value true, got %s", labelVal)
 	}
+}
+
+func newTestBackupJobs(t *testing.T, clientset *fake.Clientset) *BackupJobRepository {
+	t.Helper()
+	backupJobs, err := NewBackupJobRepository(&BackupJobRepositoryOptions{ClientSet: clientset, Namespace: "test-ns"})
+	if err != nil {
+		t.Fatalf("NewBackupJobRepository: %v", err)
+	}
+	return backupJobs
 }
