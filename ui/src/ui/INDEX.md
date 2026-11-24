@@ -16,6 +16,7 @@ The pieces this project copied from govengers/ui (copy-piece stamps each file wi
 | Brand | primitive | - | cryo logo and name (project piece, not copied) |
 | Button | primitive | 9fe8ba1 | button, action, submit |
 | Card | primitive | 9fe8ba1 | card, panel, surface |
+| Checkbox | primitive | 9fe8ba1 | checkbox, opt in, multi select |
 | Dialog | primitive | 9fe8ba1 | dialog, modal, confirm |
 | EmptyState | primitive | 9fe8ba1 | empty state, no results, empty list |
 | Field | primitive | 9fe8ba1 | form field, label, hint |
