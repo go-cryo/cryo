@@ -98,13 +98,16 @@ func newPassword(options *Options, store *session.Store) (*password.Provider, er
 	})
 }
 
-// Run builds the OIDC provider, retrying discovery until it succeeds or ctx ends; without OIDC it returns
-// at once. Run it next to the server: until it succeeded, the OIDC routes answer 503.
+// Run builds the OIDC provider, retrying discovery while the identity provider is unavailable; without
+// OIDC it returns at once. It returns nil once the provider exists or ctx ended, and an error when the
+// identity provider answered but discovery failed anyway (wrong issuer, no discovery document, insecure
+// endpoints): a configuration error the controller should exit on. Run it next to the server: until it
+// succeeded, the OIDC routes answer 503.
 func (a *Authentication) Run(ctx context.Context) error {
-	if a.oidc != nil {
-		a.oidc.run(ctx)
+	if a.oidc == nil {
+		return nil
 	}
-	return nil
+	return a.oidc.run(ctx)
 }
 
 // Routes are GET /auth/info (public), GET /auth/me (behind the Guard) and the providers' login and logout

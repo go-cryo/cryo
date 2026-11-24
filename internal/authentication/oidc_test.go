@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -35,7 +36,8 @@ type fakeIssuer struct {
 	*httptest.Server
 	key        *rsa.PrivateKey
 	realmRoles []string
-	available  atomic.Bool // discovery answers 503 while false
+	status     atomic.Int64 // discovery answers this status instead of the document while not 0
+	issuer     atomic.Value // the issuer the document names, when set: a mismatch
 	mutex      sync.Mutex
 	nonces     map[string]string // authorization code -> nonce
 }
@@ -47,7 +49,6 @@ func startIssuer(t *testing.T, realmRoles ...string) *fakeIssuer {
 		t.Fatalf("signing key: %v", err)
 	}
 	issuer := &fakeIssuer{key: key, realmRoles: realmRoles, nonces: map[string]string{}}
-	issuer.available.Store(true)
 	serveMux := http.NewServeMux()
 	serveMux.HandleFunc("GET /.well-known/openid-configuration", issuer.discovery)
 	serveMux.HandleFunc("GET /jwks", issuer.jwks)
@@ -59,12 +60,16 @@ func startIssuer(t *testing.T, realmRoles ...string) *fakeIssuer {
 }
 
 func (f *fakeIssuer) discovery(writer http.ResponseWriter, _ *http.Request) {
-	if !f.available.Load() {
-		http.Error(writer, "down", http.StatusServiceUnavailable)
+	if status := f.status.Load(); status != 0 {
+		http.Error(writer, "no document", int(status))
 		return
 	}
+	named, _ := f.issuer.Load().(string)
+	if named == "" {
+		named = f.URL
+	}
 	writeTestJSON(writer, map[string]any{
-		"issuer":                                f.URL,
+		"issuer":                                named,
 		"authorization_endpoint":                f.URL + "/authorize",
 		"token_endpoint":                        f.URL + "/token",
 		"jwks_uri":                              f.URL + "/jwks",
@@ -215,6 +220,18 @@ func runDiscovery(t *testing.T, authentication *Authentication) {
 	waitFor(t, func() bool { return authentication.oidc.handlers.Load() != nil })
 }
 
+// runUntilDone runs Run until it returns or 10 s passed and answers its error.
+func runUntilDone(t *testing.T, authentication *Authentication) error {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	err := authentication.Run(ctx)
+	if ctx.Err() != nil {
+		t.Fatal("Run kept retrying a configuration error")
+	}
+	return err
+}
+
 func waitFor(t *testing.T, condition func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
@@ -266,7 +283,7 @@ func TestOIDCLoginRefusesAUserWithoutTheRole(t *testing.T) {
 
 func TestOIDCRoutesAnswer503UntilDiscoverySucceeds(t *testing.T) {
 	issuer := startIssuer(t, "cryo-admin")
-	issuer.available.Store(false)
+	issuer.status.Store(http.StatusServiceUnavailable)
 	events := &recordedEvents{}
 	server, authentication := startOIDCServer(t, issuer, "", events)
 	server.client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
@@ -289,7 +306,7 @@ func TestOIDCRoutesAnswer503UntilDiscoverySucceeds(t *testing.T) {
 		t.Fatalf("login while the issuer is down: %d, want 503", status)
 	}
 
-	issuer.available.Store(true)
+	issuer.status.Store(0)
 	waitFor(t, func() bool { return authentication.oidc.handlers.Load() != nil })
 	if status, _ := server.do(t, http.MethodGet, oidcLoginPath, ""); status != http.StatusFound {
 		t.Fatalf("login after the issuer recovered: %d, want 302 to the issuer", status)
@@ -315,12 +332,88 @@ func TestOIDCRouteSuffixesMatchTheProvider(t *testing.T) {
 	}
 }
 
-func TestNewRefusesARedirectURIWithAnotherCallback(t *testing.T) {
-	_, err := New(&Options{
-		OIDC:          &OIDCOptions{Issuer: "https://issuer.example.com", ClientID: "cryo", ClientSecret: "secret", RedirectURI: "https://cryo.example.com/oidc/callback"},
+func TestNewRefusesAnInvalidOIDCConfiguration(t *testing.T) {
+	valid := OIDCOptions{
+		Issuer: "https://issuer.example.com", ClientID: "cryo", ClientSecret: "secret",
+		RedirectURI: "https://cryo.example.com" + oidcCallbackPath,
+	}
+	testCases := []struct {
+		name      string
+		change    func(options *OIDCOptions)
+		wantError string // a part of the message: the variable to fix
+	}{
+		{name: "redirect URI with another callback", change: func(options *OIDCOptions) { options.RedirectURI = "https://cryo.example.com/oidc/callback" }, wantError: "OIDC_REDIRECT_URI"},
+		{name: "relative redirect URI", change: func(options *OIDCOptions) { options.RedirectURI = oidcCallbackPath }, wantError: "OIDC_REDIRECT_URI"},
+		{name: "plain http issuer off loopback", change: func(options *OIDCOptions) { options.Issuer = "http://issuer.example.com" }, wantError: "OIDC_ISSUER"},
+		{name: "issuer is no URL", change: func(options *OIDCOptions) { options.Issuer = "issuer.example.com" }, wantError: "OIDC_ISSUER"},
+		{name: "missing client ID and secret", change: func(options *OIDCOptions) { options.ClientID, options.ClientSecret = "", "" }, wantError: "OIDC_CLIENT_ID, OIDC_CLIENT_SECRET"},
+		{name: "missing issuer", change: func(options *OIDCOptions) { options.Issuer = "" }, wantError: "OIDC_ISSUER"},
+		{name: "scope with a space", change: func(options *OIDCOptions) { options.Scopes = []string{"openid email"} }, wantError: "OIDC_SCOPES"},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			options := valid
+			testCase.change(&options)
+			_, err := New(&Options{OIDC: &options, EncryptionKey: testEncryptionKey()})
+			if err == nil || !strings.Contains(err.Error(), testCase.wantError) {
+				t.Fatalf("New error = %v, want one naming %s", err, testCase.wantError)
+			}
+		})
+	}
+	if _, err := New(&Options{OIDC: &valid, EncryptionKey: testEncryptionKey()}); err != nil {
+		t.Fatalf("New with a valid configuration of an unreachable issuer: %v", err)
+	}
+}
+
+func TestOIDCDiscoveryRetriesAnUnreachableIssuer(t *testing.T) {
+	gone := httptest.NewServer(http.NotFoundHandler())
+	gone.Close() // connections are refused from now on
+	events := &recordedEvents{}
+	authentication, err := New(&Options{
+		OIDC: &OIDCOptions{
+			Issuer: gone.URL, ClientID: testClientID, ClientSecret: testClientSecret,
+			RedirectURI: "http://127.0.0.1:1" + oidcCallbackPath,
+		},
 		EncryptionKey: testEncryptionKey(),
+		Emitter:       events.emitter(),
 	})
-	if err == nil {
-		t.Fatal("New accepted a redirect URI without /auth/oidc/callback")
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	authentication.oidc.retryDelay = time.Millisecond
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- authentication.Run(ctx) }()
+
+	waitFor(t, func() bool { return len(events.outcomes("oidc.discovery")) >= 3 })
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("Run after the context ended: %v, want nil", err)
+	}
+}
+
+func TestOIDCDiscoveryEndsOnAConfigurationError(t *testing.T) {
+	testCases := map[string]func(issuer *fakeIssuer){
+		"no discovery document": func(issuer *fakeIssuer) { issuer.status.Store(http.StatusNotFound) },
+		"issuer mismatch":       func(issuer *fakeIssuer) { issuer.issuer.Store("http://127.0.0.1/another-issuer") },
+	}
+	for name, breakIssuer := range testCases {
+		t.Run(name, func(t *testing.T) {
+			issuer := startIssuer(t)
+			breakIssuer(issuer)
+			events := &recordedEvents{}
+			server, authentication := startOIDCServer(t, issuer, "", events)
+
+			err := runUntilDone(t, authentication)
+			if err == nil || !strings.Contains(err.Error(), "OIDC_ISSUER") {
+				t.Fatalf("Run = %v, want an error naming OIDC_ISSUER", err)
+			}
+			if outcomes := events.outcomes("oidc.discovery"); !slices.Equal(outcomes, []any{wideevent.OutcomeFailure}) {
+				t.Fatalf("oidc.discovery outcomes = %v, want one failure without retries", outcomes)
+			}
+			if status, _ := server.do(t, http.MethodGet, oidcLoginPath, ""); status != http.StatusServiceUnavailable {
+				t.Fatalf("login after a failed discovery: %d, want 503", status)
+			}
+		})
 	}
 }
