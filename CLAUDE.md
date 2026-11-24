@@ -41,7 +41,7 @@ docker build -f docker/pvc.Dockerfile .           # Build PVC backup image (Alpi
 1. `just cluster-up` to create the local KIND cluster (registry + CSI + backup images)
 2. Terminal 1: `go run ./cmd/controller` (with `DEV=true` in `.env`)
 3. Terminal 2: `cd ui && bun run dev`
-4. UI at http://localhost:8080 (Go server proxies to Quasar dev server)
+4. UI at http://localhost:9000 (the Quasar dev server proxies `/api/` and `/auth/` to the Go server on :8080)
 
 ### Testing
 
@@ -73,8 +73,8 @@ restic-backed snapshot browsing works natively.
 | `scheduler/` | Cron scheduler using `robfig/cron/v3`. Maps backup jobs to cron entries, supports SyncAll/SyncJob/RemoveJob/TriggerNow |
 | `executor/` | Creates K8s Jobs for PSQL/S3/PVC backups. Resolves repo credentials via repository.Provider. PVC orchestrator handles VolumeSnapshot lifecycle |
 | `event/` | Event system with WebSocket support for real-time UI updates (10s ping interval). Includes EventObjectBackupJob and EventObjectBackupRun constants |
-| `web/` | UI hosting — embeds static files in production, reverse proxies to Quasar dev server in dev mode |
-| `util/` | Configuration (go-config), logging (zerolog), helper functions |
+| `web/` | UI hosting: serves the embedded UI (a placeholder `index.html` until the image build copies the built UI in) |
+| `util/` | Helper functions |
 | `alert/` | SMTP alert mails: failed runs (executor `OnRunFailed` hook) and overdue jobs (15 min check against Job history) |
 
 ### Entry Point
@@ -83,7 +83,7 @@ restic-backed snapshot browsing works natively.
 
 ### API Endpoints
 
-Base URL: `/api/v1` (configurable via `API_BASE_URL`)
+Base URL: `/api/v1` (`API_BASE_URL` accepts only this value)
 
 **Repository Hosts** (`server/host_controller.go`):
 - `GET /hosts` — list all hosts
@@ -111,7 +111,8 @@ Base URL: `/api/v1` (configurable via `API_BASE_URL`)
 - `GET /backupjobs/:namespace/:name/runs` — list backup runs
 
 **Other**:
-- `GET /health` — health check
+- `GET /api/health` (liveness), `GET /api/ready` (readiness, checks the apiserver), `GET /api/v1/health` (liveness alias); no session needed
+- `GET /metrics` on `METRICS_PORT` (internal listener): Prometheus metrics, `cryo_http_*` per route
 - `GET /version` — service version
 - `GET /ws` — WebSocket for real-time events
 
@@ -172,14 +173,13 @@ Environment variables via `github.com/mxcd/go-config` (`internal/util/config.go`
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `DEPLOYMENT_IMAGE_TAG` | `development` | Docker image tag |
-| `LOG_LEVEL` | `info` | Logging level (trace/debug/info/warn/error) |
-| `ACCESS_LOGS` | `` | Comma-separated: `api`, `ui` |
+| `LOG_LEVEL` | `info` | Level of the zerolog lines (trace/debug/info/warn/error); wide events are not level-filtered |
+| `ACCESS_LOGS` | `` | Comma-separated; `ui` adds a wide event per UI asset request (API requests always get one) |
 | `PORT` | `8080` | HTTP server port |
-| `API_BASE_URL` | `/api/v1` | API route prefix |
-| `HEALTH_ENDPOINT` | `/health` | Health check path |
-| `DEV` | `false` | Enables CORS, console logging, UI proxy |
-| `STATIC_HOSTING` | `true` | Serve embedded UI files (false = proxy mode) |
-| `UI_PROXY_URL` | `http://localhost:9000` | Quasar dev server URL for proxy mode |
+| `METRICS_PORT` | `9090` | Internal `/metrics` port |
+| `API_BASE_URL` | `/api/v1` | API route prefix; any other value fails the start |
+| `HEALTH_ENDPOINT` | `/health` | Liveness alias path below `API_BASE_URL` |
+| `DEV` | `false` | Enables CORS, console logging, readable wide events |
 | `KUBECONFIG_PATH` | `` | Path to kubeconfig (auto-detects ~/.kube/config or in-cluster) |
 | `TARGET_NAMESPACE` | `` | Kubernetes namespace to watch |
 | `PSQL_BACKUP_IMAGE` | `ghcr.io/go-cryo/cryo-psql:latest` | Docker image for PSQL backup jobs |
@@ -196,5 +196,5 @@ Environment variables via `github.com/mxcd/go-config` (`internal/util/config.go`
 
 ## Key Dependencies
 
-**Go**: gin, gin-contrib/cors, gorilla/websocket, zerolog, go-config, k8s.io/client-go, gocron, robfig/cron/v3
+**Go**: gin, gin-contrib/cors, gorilla/websocket, zerolog, govengers/config, govengers/wide-event-logger, govengers/telemetry, k8s.io/client-go, gocron, robfig/cron/v3
 **UI**: Vue 3, Quasar 2, Axios, TypeScript, Vue Router
