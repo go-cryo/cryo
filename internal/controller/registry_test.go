@@ -73,6 +73,7 @@ func TestResponseErrorMapsTheDomainErrors(t *testing.T) {
 		{"invalid without a field", fmt.Errorf("parse config: %w", model.ErrInvalid), http.StatusBadRequest, nil},
 		{"not found", fmt.Errorf("get host: %w", model.ErrNotFound), http.StatusNotFound, nil},
 		{"conflict", model.ErrConflict, http.StatusConflict, nil},
+		{"in progress", fmt.Errorf("snapshots: %w", model.ErrInProgress), http.StatusConflict, nil},
 		{"referenced", &model.ReferencedError{References: []string{"cryo/repository"}}, http.StatusConflict, nil},
 		{"anything else", errors.New("apiserver down"), http.StatusInternalServerError, nil},
 	}

@@ -2,6 +2,7 @@ package restic
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -78,5 +79,36 @@ func TestBrowsePassesTheSnapshotIDAfterTheEndOfFlags(t *testing.T) {
 	// the cleaned directory after the ID, so restic lists that folder only, not the whole snapshot
 	if got := strings.Split(strings.TrimSpace(string(arguments)), "\n"); strings.Join(got, "|") != "ls|--json|--no-lock|--|--password-command=touch /tmp/pwned|/logs" {
 		t.Errorf("restic ran with %q, want the snapshot ID and the directory after --", got)
+	}
+}
+
+func TestFailuresCarryTheConditionResticReported(t *testing.T) {
+	useFakeRestic(t)
+	tests := []struct {
+		repositoryURL string
+		want          error
+	}{
+		{"missing", ErrRepositoryMissing},
+		{"wrong-password", ErrWrongPassword},
+		{"unknown-snapshot", ErrSnapshotNotFound},
+		{"unreachable", nil},
+	}
+	for _, test := range tests {
+		t.Run(test.repositoryURL, func(t *testing.T) {
+			repository := &model.ResticRepository{Credentials: map[string]string{"RESTIC_REPOSITORY": test.repositoryURL}}
+			_, snapshotsError := New().Snapshots(context.Background(), repository)
+			_, browseError := New().Browse(context.Background(), repository, "deadbeef", "/")
+			for _, err := range []error{snapshotsError, browseError} {
+				if err == nil || !strings.Contains(err.Error(), "stderr:") {
+					t.Fatalf("error %v, want one with restic's stderr", err)
+				}
+				for _, condition := range []error{ErrRepositoryMissing, ErrWrongPassword, ErrSnapshotNotFound} {
+					want := test.want != nil && errors.Is(condition, test.want)
+					if errors.Is(err, condition) != want {
+						t.Errorf("%v: errors.Is(%v) = %v, want %v", err, condition, !want, want)
+					}
+				}
+			}
+		})
 	}
 }

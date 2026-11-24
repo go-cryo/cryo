@@ -13,6 +13,10 @@ case "$RESTIC_REPOSITORY" in
     echo "Fatal: wrong password or no key found" >&2
     exit 12
     ;;
+  unknown-snapshot)
+    echo '{"message_type":"exit_error","code":1,"message":"no matching ID found for prefix \"deadbeef\""}' >&2
+    exit 1
+    ;;
   unreachable)
     echo "Fatal: unable to open config file: connection refused" >&2
     exit 1

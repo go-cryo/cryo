@@ -21,6 +21,8 @@ func responseError(err error) error {
 		return livewire.NotFound()
 	case errors.Is(err, model.ErrConflict), errors.Is(err, model.ErrReferenced):
 		return livewire.Conflict()
+	case errors.Is(err, model.ErrInProgress):
+		return livewire.InProgress()
 	default:
 		return err
 	}

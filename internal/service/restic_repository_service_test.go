@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"testing"
 
@@ -11,11 +12,13 @@ import (
 	wideevent "github.com/govengers/wide-event-logger"
 )
 
-// fakeRestic answers Probe with probe (or probeError) and counts the other commands.
+// fakeRestic answers Probe with probe (or probeError), Snapshots and Browse with readError when it is
+// set, and counts the other commands.
 type fakeRestic struct {
 	probe      restic.ProbeResult
 	probeError error
 	initError  error
+	readError  error
 	inits      int
 	checks     int
 	opened     []string // the URLs restic was run against
@@ -40,11 +43,17 @@ func (f *fakeRestic) Check(_ context.Context, repository *model.ResticRepository
 
 func (f *fakeRestic) Snapshots(_ context.Context, repository *model.ResticRepository) ([]*model.Snapshot, error) {
 	f.opened = append(f.opened, repository.URL)
+	if f.readError != nil {
+		return nil, f.readError
+	}
 	return []*model.Snapshot{{ID: "abc"}}, nil
 }
 
 func (f *fakeRestic) Browse(_ context.Context, repository *model.ResticRepository, snapshotID, directory string) (*model.SnapshotDirectory, error) {
 	f.opened = append(f.opened, repository.URL)
+	if f.readError != nil {
+		return nil, f.readError
+	}
 	return &model.SnapshotDirectory{SnapshotID: snapshotID, Path: directory}, nil
 }
 
@@ -161,5 +170,62 @@ func TestResticRepositoryServiceRunsResticOnTheResolvedRepository(t *testing.T) 
 	}
 	if _, err := resticRepositories.Check(ctx, "ops", "gone"); !errors.Is(err, model.ErrNotFound) {
 		t.Errorf("Check of an unknown repository = %v, want ErrNotFound", err)
+	}
+}
+
+func TestResticRepositoryServiceMapsWhatResticReported(t *testing.T) {
+	failed := errors.New("exit status 1; stderr: Fatal: unable to open config file: connection refused")
+	tests := []struct {
+		name        string
+		readError   error
+		initialized bool
+		want        error
+	}{
+		{"unknown snapshot", fmt.Errorf("%w: exit status 1", restic.ErrSnapshotNotFound), true, model.ErrNotFound},
+		{"missing before initialization", fmt.Errorf("%w: exit status 10", restic.ErrRepositoryMissing), false, model.ErrInProgress},
+		{"missing after initialization", fmt.Errorf("%w: exit status 10", restic.ErrRepositoryMissing), true, model.ErrConflict},
+		{"wrong password", fmt.Errorf("%w: exit status 12", restic.ErrWrongPassword), true, model.ErrConflict},
+		{"other failure", failed, true, failed},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			repositories := newTestRepositories(t)
+			repositories.createHostAndRepository(t)
+			client := &fakeRestic{probe: restic.ProbeReady}
+			resticRepositories := newTestResticRepositoryService(t, repositories, client, &eventRecorder{})
+			if test.initialized {
+				resticRepositories.Initialize(context.Background(), "ops", "nightly")
+			}
+			client.readError = test.readError
+			event := wideevent.Begin(wideevent.EmitterFunc(func(*wideevent.Event) {}), "http.request")
+			ctx := wideevent.NewContext(context.Background(), event)
+
+			_, snapshotsError := resticRepositories.Snapshots(ctx, "ops", "nightly")
+			_, browseError := resticRepositories.Browse(ctx, "ops", "nightly", "abc", "/")
+			for _, err := range []error{snapshotsError, browseError} {
+				if !errors.Is(err, test.want) || !errors.Is(err, test.readError) {
+					t.Errorf("error %v, want %v wrapping restic's %v", err, test.want, test.readError)
+				}
+			}
+			if !errors.Is(test.want, failed) && event.FieldsMap()["restic"] == nil {
+				t.Errorf("event %v lacks the restic failure", event.FieldsMap())
+			}
+		})
+	}
+}
+
+func TestResticRepositoryServiceUpdateWaitsForTheNextInitialization(t *testing.T) {
+	repositories := newTestRepositories(t)
+	repositories.createHostAndRepository(t)
+	client := &fakeRestic{probe: restic.ProbeReady}
+	resticRepositories := newTestResticRepositoryService(t, repositories, client, &eventRecorder{})
+	ctx := context.Background()
+	resticRepositories.Initialize(ctx, "ops", "nightly")
+	if _, err := resticRepositories.Update(ctx, "ops", "nightly", &model.UpdateResticRepositoryInput{Path: "/moved"}); err != nil {
+		t.Fatal(err)
+	}
+	client.readError = fmt.Errorf("%w: exit status 10", restic.ErrRepositoryMissing)
+	if _, err := resticRepositories.Snapshots(ctx, "ops", "nightly"); !errors.Is(err, model.ErrInProgress) {
+		t.Errorf("Snapshots at the new path before its initialization = %v, want ErrInProgress", err)
 	}
 }

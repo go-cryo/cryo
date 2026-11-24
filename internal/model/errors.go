@@ -12,6 +12,9 @@ var (
 	ErrConflict   = errors.New("conflict")
 	ErrReferenced = errors.New("still referenced")
 	ErrInvalid    = errors.New("invalid")
+	// ErrInProgress is work the controller started and has not finished, such as a repository it is
+	// still initializing.
+	ErrInProgress = errors.New("in progress")
 )
 
 // ReferencedError is ErrReferenced naming the objects (namespace/name) that still reference the one a

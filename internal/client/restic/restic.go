@@ -51,6 +51,35 @@ const (
 	exitCodeWrongPassword     = 12
 )
 
+// The failures of a restic command that callers branch on; the error wraps the command's own error with
+// restic's stderr too.
+var (
+	ErrRepositoryMissing = errors.New("no restic repository at the URL")
+	ErrWrongPassword     = errors.New("the password does not open the restic repository")
+	ErrSnapshotNotFound  = errors.New("no snapshot with that ID")
+)
+
+// failure wraps a failed command's error with the condition restic reported: exit code 10 or 12, or an
+// unknown snapshot ID, which restic answers with exit code 1 and "no matching ID found".
+func failure(err error, stderr string) error {
+	var exitError *exec.ExitError
+	var condition error
+	switch {
+	case !errors.As(err, &exitError):
+	case exitError.ExitCode() == exitCodeRepositoryMissing:
+		condition = ErrRepositoryMissing
+	case exitError.ExitCode() == exitCodeWrongPassword:
+		condition = ErrWrongPassword
+	case strings.Contains(stderr, "no matching ID found"):
+		condition = ErrSnapshotNotFound
+	}
+	stderr = strings.TrimSpace(stderr)
+	if condition == nil {
+		return fmt.Errorf("%w; stderr: %s", err, stderr)
+	}
+	return fmt.Errorf("%w: %w; stderr: %s", condition, err, stderr)
+}
+
 // Probe opens the repository with restic cat config: it reads one small file, so time and memory stay
 // constant whatever the repository's size, unlike restic check. An error means restic could not tell,
 // such as an unreachable backend.
@@ -119,7 +148,7 @@ func (c *Client) Browse(ctx context.Context, repository *model.ResticRepository,
 	_, _ = io.Copy(io.Discard, stdout) // a reader that stopped early must not leave restic blocked on a full pipe
 	if err := command.Wait(); err != nil {
 		recordFailure(ctx, "ls", err)
-		return nil, fmt.Errorf("restic ls: %w; stderr: %s", err, stderr.String())
+		return nil, fmt.Errorf("restic ls: %w", failure(err, stderr.String()))
 	}
 	if scanError != nil {
 		return nil, fmt.Errorf("reading restic ls output: %w", scanError)
@@ -172,7 +201,7 @@ func (c *Client) run(ctx context.Context, repository *model.ResticRepository, ar
 	command.Stderr = &stderr
 	if err := command.Run(); err != nil {
 		recordFailure(ctx, arguments[0], err)
-		return nil, fmt.Errorf("%w; stderr: %s", err, strings.TrimSpace(stderr.String()))
+		return nil, failure(err, stderr.String())
 	}
 	return stdout.Bytes(), nil
 }
