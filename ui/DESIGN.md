@@ -74,6 +74,7 @@ doherty-threshold, jakobs-law, serial-position-effect, mental-model (`docs/ui/kn
 | repositories.list | ListPage | as hosts.list (repository Secrets). Approved by the owner. | 24.11.2026 |
 | backupjobs.list | ListPage | as hosts.list (backup job ConfigMaps with last and next run). Approved by the owner. | 24.11.2026 |
 | repositories.snapshot | none (file browser) | no recipe browses a tree; built from `Page`, `PageHeader` with the path as breadcrumb, `Table` (folder or file icon, sizes and dates through `format`), `Skeleton`, `EmptyState`; client-side search and sort. Approved by the owner. | 24.11.2026 |
+| errors.notFound | none | the catch-all route has no recipe; built from `Page`, `PageHeader` and an `EmptyState` that names the address and links to the overview. Listed with recipe "none" in the v1.0.0 plan's page mapping; not among the four the owner approved on 24.11.2026, so it awaits the owner's yes. | 25.11.2026 |
 
 ## Local changes to copied pieces
 
@@ -82,6 +83,8 @@ doherty-threshold, jakobs-law, serial-position-effect, mental-model (`docs/ui/kn
 | LoginForm, LoginPage | `layout="providers"`: the provider buttons alone, no password form | the server can mount OIDC without the password login |
 | LoginPage | no forgot-password and no imprint link; footer shows the version only | cryo has neither page |
 | Icon | `archive`, `database`, `hard-drive`, `server` added (Lucide) | backup jobs, repositories, PVCs, hosts; reported upstream as collection candidates |
+| Dashboard (home.dashboard) | no greeting, no JobProgress card and no billing card; the four tiles and the table read the one live list of backup jobs and are counted in the browser (`overview.ts`) | a typed livewire list has no filter or `total` per figure; cryo's runs have no progress |
+| SettingsPage (settings.general) | no tabs, profile, notifications or danger zone: one form for the backup job defaults and an Appearance card with the theme | the settings are four values of one record; two forms stacked two sticky save bars |
 
 ## Decisions
 

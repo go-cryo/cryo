@@ -42,4 +42,6 @@ The pieces this project copied from govengers/ui (copy-piece stamps each file wi
 | LoginForm | block | 9fe8ba1 | login form, sign in, log in |
 | StatusTile | block | 9fe8ba1 | status tile, dashboard tile, kpi |
 | UpdateHint | block | 9fe8ba1 | update available, new version deployed, reload to update |
+| Dashboard | page | 9fe8ba1 | dashboard, home page, overview (as home.dashboard) |
 | LoginPage | page | 9fe8ba1 | login page, sign in page, logout page |
+| SettingsPage | page | 9fe8ba1 | settings page, theme setting (as settings.general) |
