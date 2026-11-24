@@ -165,10 +165,7 @@ func newRunFixture(t *testing.T, finalCondition batchv1.JobConditionType) *runFi
 	t.Helper()
 	repositories := newTestRepositories(t)
 	repositories.createHostAndRepository(t)
-	runs, err := repository.NewBackupRunRepository(&repository.BackupRunRepositoryOptions{ClientSet: repositories.clientSet})
-	if err != nil {
-		t.Fatal(err)
-	}
+	runs := repositories.backupRuns
 	fixture := &runFixture{clientSet: repositories.clientSet, backupJobs: repositories.backupJobs, runs: runs, events: &eventRecorder{}, registry: prometheus.NewRegistry()}
 	repositories.clientSet.PrependReactor("create", "jobs", func(action k8stesting.Action) (bool, runtime.Object, error) {
 		job := action.(k8stesting.CreateAction).GetObject().(*batchv1.Job)

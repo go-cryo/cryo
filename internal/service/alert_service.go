@@ -1,0 +1,240 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/go-cryo/cryo/internal/model"
+	"github.com/govengers/mail"
+	wideevent "github.com/govengers/wide-event-logger"
+	"github.com/robfig/cron/v3"
+)
+
+// overdueCheckInterval is how often the overdue check runs.
+const overdueCheckInterval = 15 * time.Minute
+
+// AlertServiceOptions configures an AlertService.
+type AlertServiceOptions struct {
+	Mailer        mailSender        // required
+	To            []string          // required, the recipients of every alert
+	SubjectPrefix string            // prefixes every subject, such as "[cryo]"
+	BackupJobs    backupJobLister   // required
+	Runs          backupRunLister   // required
+	OverdueAfter  time.Duration     // required, the grace period after a due time
+	Emitter       wideevent.Emitter // required, receives the alert.run_failed and alert.overdue_check events
+}
+
+// AlertService mails on failed backup runs and on scheduled jobs whose last successful run is older
+// than their latest due time plus a grace period. The overdue check catches what failure alerts
+// cannot: runs that never started at all.
+type AlertService struct {
+	mailer       mailSender
+	to           []string
+	prefix       string
+	backupJobs   backupJobLister
+	runs         backupRunLister
+	overdueAfter time.Duration
+	emitter      wideevent.Emitter
+	notified     map[string]time.Time // job key -> due time already alerted; checkOverdue only
+}
+
+// NewAlertService builds the service from options.
+func NewAlertService(options *AlertServiceOptions) (*AlertService, error) {
+	if options == nil || options.Mailer == nil || len(options.To) == 0 || options.BackupJobs == nil || options.Runs == nil ||
+		options.OverdueAfter <= 0 || options.Emitter == nil {
+		return nil, errors.New("alert service: Mailer, To, BackupJobs, Runs, OverdueAfter and Emitter are required")
+	}
+	return &AlertService{
+		mailer:       options.Mailer,
+		to:           options.To,
+		prefix:       options.SubjectPrefix,
+		backupJobs:   options.BackupJobs,
+		runs:         options.Runs,
+		overdueAfter: options.OverdueAfter,
+		emitter:      options.Emitter,
+		notified:     make(map[string]time.Time),
+	}, nil
+}
+
+// RunFailed is the run service's failure hook, for scheduled and triggered runs alike. It is the unit of
+// work alert.run_failed.
+func (s *AlertService) RunFailed(job *model.BackupJob, run *model.BackupRun) {
+	key := job.Namespace + "/" + job.Name
+	event := wideevent.Begin(s.emitter, "alert.run_failed").String("alert.job", key).String("alert.run", run.Name)
+	defer event.Emit()
+
+	var body strings.Builder
+	fmt.Fprintf(&body, "Backup job %s failed.\n\n", key)
+	fmt.Fprintf(&body, "Type:     %s\n", job.Type)
+	fmt.Fprintf(&body, "Schedule: %s\n", job.Schedule)
+	if run.Name != "" {
+		fmt.Fprintf(&body, "Run:      %s\n", run.Name)
+	}
+	if run.StartTime != nil {
+		fmt.Fprintf(&body, "Started:  %s\n", formatTime(*run.StartTime))
+	}
+	if run.EndTime != nil {
+		fmt.Fprintf(&body, "Ended:    %s\n", formatTime(*run.EndTime))
+	}
+	fmt.Fprintf(&body, "\nError:\n%s\n", run.Message)
+
+	if err := s.send(context.Background(), fmt.Sprintf("%s backup failed: %s", s.prefix, key), body.String()); err != nil {
+		event.Failure(err)
+		return
+	}
+	event.Success()
+}
+
+// Run checks for overdue jobs until ctx ends. Alert state is in memory, so a controller restart re-sends
+// one digest for jobs that are still overdue.
+func (s *AlertService) Run(ctx context.Context) {
+	ticker := time.NewTicker(overdueCheckInterval)
+	defer ticker.Stop()
+	for {
+		s.checkOverdue(ctx, time.Now())
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+// checkOverdue is the unit of work alert.overdue_check: one digest mail for the jobs that became
+// overdue since the last mail.
+func (s *AlertService) checkOverdue(ctx context.Context, now time.Time) {
+	event := wideevent.Begin(s.emitter, "alert.overdue_check")
+	defer event.Emit()
+	ctx = wideevent.NewContext(ctx, event)
+
+	jobs, err := s.backupJobs.List(ctx)
+	if err != nil {
+		event.Failure(fmt.Errorf("listing backup jobs: %w", err))
+		return
+	}
+	lines, pending := s.overdueLines(ctx, jobs, now)
+	event.Int("alert.jobs", len(jobs)).Int("alert.overdue", len(lines))
+	if len(lines) == 0 {
+		event.Success()
+		return
+	}
+
+	sort.Strings(lines)
+	body := fmt.Sprintf("%d backup job(s) have not completed a successful run for more than %s after their scheduled time:\n\n%s\n",
+		len(lines), s.overdueAfter, strings.Join(lines, "\n\n"))
+	// Only mark as alerted once the mail went out, so a failed send retries.
+	if err := s.send(ctx, fmt.Sprintf("%s %d backup(s) overdue", s.prefix, len(lines)), body); err != nil {
+		event.Failure(err)
+		return
+	}
+	for key, due := range pending {
+		s.notified[key] = due
+	}
+	event.Success()
+}
+
+// overdueLines returns a digest line per job that is overdue and not alerted for this due time yet,
+// and those jobs' due times. Run lists that fail are counted on the wide event; their jobs are skipped.
+func (s *AlertService) overdueLines(ctx context.Context, jobs []*model.BackupJob, now time.Time) ([]string, map[string]time.Time) {
+	var lines []string
+	pending := make(map[string]time.Time)
+	listFailures, firstListError := 0, error(nil)
+	for _, job := range jobs {
+		key := job.Namespace + "/" + job.Name
+		if job.Suspend {
+			delete(s.notified, key)
+			continue
+		}
+		schedule, err := cron.ParseStandard(job.Schedule)
+		if err != nil {
+			continue
+		}
+		runs, err := s.runs.List(ctx, job.Namespace, job.Name)
+		if err != nil {
+			listFailures++
+			if firstListError == nil {
+				firstListError = err
+			}
+			continue
+		}
+		lastSuccess := lastSuccessfulRun(runs)
+		due, overdue := overdueSince(schedule, job.CreatedAt, lastSuccess, now, s.overdueAfter)
+		if !overdue {
+			delete(s.notified, key)
+			continue
+		}
+		if s.notified[key].Equal(due) {
+			continue
+		}
+		pending[key] = due
+
+		last := "none in the retained run history"
+		if !lastSuccess.IsZero() {
+			last = formatTime(lastSuccess)
+		}
+		lines = append(lines, fmt.Sprintf("- %s (%s, schedule %q)\n  due:          %s\n  last success: %s", key, job.Type, job.Schedule, formatTime(due), last))
+	}
+	if listFailures > 0 {
+		wideevent.FromContext(ctx).Int("alert.run_list_failures", listFailures).Err("alert.run_list_error", firstListError)
+	}
+	return lines, pending
+}
+
+// overdueSince reports whether the latest run due at least `after` ago has no
+// successful run completed since, and returns that due time. Runs due before
+// the job existed do not count.
+//
+// shortcut: success history comes from Kubernetes Jobs, which expire after the
+// job TTL (default 7d); schedules longer than the TTL read as overdue. Read the
+// latest restic snapshot instead if such schedules appear.
+func overdueSince(schedule cron.Schedule, created, lastSuccess, now time.Time, after time.Duration) (time.Time, bool) {
+	cutoff := now.Add(-after)
+	start := cutoff.Add(-40 * 24 * time.Hour)
+	if created.After(start) {
+		start = created
+	}
+
+	var due time.Time
+	for next := schedule.Next(start); !next.After(cutoff); next = schedule.Next(next) {
+		due = next
+	}
+	if due.IsZero() {
+		return due, false
+	}
+	return due, lastSuccess.Before(due)
+}
+
+func lastSuccessfulRun(runs []*model.BackupRun) time.Time {
+	var last time.Time
+	for _, run := range runs {
+		if run.Status == model.BackupRunStatusSucceeded && run.EndTime != nil && run.EndTime.After(last) {
+			last = *run.EndTime
+		}
+	}
+	return last
+}
+
+func (s *AlertService) send(ctx context.Context, subject, body string) error {
+	if err := s.mailer.Send(ctx, &mail.Message{To: s.to, Subject: subject, Text: body}); err != nil {
+		return fmt.Errorf("sending alert mail %q: %w", subject, err)
+	}
+	return nil
+}
+
+func formatTime(moment time.Time) string {
+	return moment.UTC().Format("2006-01-02 15:04 MST")
+}
+
+// mailSender sends mail, a govengers/mail Mailer.
+type mailSender interface {
+	Send(ctx context.Context, message *mail.Message) error
+}
+
+// backupJobLister lists the backup jobs.
+type backupJobLister interface {
+	List(ctx context.Context) ([]*model.BackupJob, error)
+}

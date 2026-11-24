@@ -118,7 +118,7 @@ func (s *BackupJobService) withRuns(job *model.BackupJob) *model.BackupJob {
 
 // backupJobReader reads the backup jobs.
 type backupJobReader interface {
-	List(ctx context.Context) ([]*model.BackupJob, error)
+	backupJobLister
 	Get(ctx context.Context, namespace, name string) (*model.BackupJob, error)
 }
 

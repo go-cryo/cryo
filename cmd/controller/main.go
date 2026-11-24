@@ -24,7 +24,6 @@ import (
 	"github.com/rs/zerolog/pkgerrors"
 	"k8s.io/client-go/dynamic"
 
-	"github.com/go-cryo/cryo/internal/alert"
 	"github.com/go-cryo/cryo/internal/auth"
 	"github.com/go-cryo/cryo/internal/client/restic"
 	"github.com/go-cryo/cryo/internal/client/workload"
@@ -131,7 +130,7 @@ func run() error {
 
 	var onRunFailed func(job *model.BackupJob, run *model.BackupRun)
 	if configuration.SMTPHost != "" { // alert mails are off without SMTP_HOST
-		if onRunFailed, err = startAlerting(ctx, configuration, stores); err != nil {
+		if onRunFailed, err = startAlerting(ctx, configuration, stores, emitter); err != nil {
 			return err
 		}
 	}
@@ -439,26 +438,35 @@ func newBackupRunService(
 }
 
 // startAlerting sends alert mails for overdue jobs and returns the hook that mails failed runs.
-func startAlerting(ctx context.Context, configuration *Configuration, stores *providers) (func(job *model.BackupJob, run *model.BackupRun), error) {
+func startAlerting(
+	ctx context.Context,
+	configuration *Configuration,
+	stores *providers,
+	emitter wideevent.Emitter,
+) (func(job *model.BackupJob, run *model.BackupRun), error) {
 	mailer, err := newMailer(configuration)
 	if err != nil {
 		return nil, err
 	}
-	alerter := alert.NewAlerter(
-		mailer,
-		configuration.AlertEmailTo,
-		configuration.AlertSubjectPrefix,
-		stores.backupJob,
-		stores.runStore,
-		time.Duration(configuration.AlertOverdueHours)*time.Hour,
-	)
+	alerts, err := service.NewAlertService(&service.AlertServiceOptions{
+		Mailer:        mailer,
+		To:            configuration.AlertEmailTo,
+		SubjectPrefix: configuration.AlertSubjectPrefix,
+		BackupJobs:    stores.backupJob,
+		Runs:          stores.runStore,
+		OverdueAfter:  time.Duration(configuration.AlertOverdueHours) * time.Hour,
+		Emitter:       emitter,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("create alert service: %w", err)
+	}
 	go func() {
-		if err := server.Recovering(func() error { alerter.Run(ctx); return nil })(); err != nil {
+		if err := server.Recovering(func() error { alerts.Run(ctx); return nil })(); err != nil {
 			log.Error().Err(err).Msg("alerting stopped")
 		}
 	}()
 	log.Info().Strs("to", configuration.AlertEmailTo).Msg("alert mails enabled")
-	return alerter.RunFailed, nil
+	return alerts.RunFailed, nil
 }
 
 // newMailer sends plain-text mail over SMTP from ALERT_EMAIL_FROM.

@@ -55,8 +55,9 @@ var testJobInput = &model.CreateBackupJobInput{
 
 func newTestBackupJobService(t *testing.T, repositories *testRepositories, schedule jobSchedule, runner backupRunner) *BackupJobService {
 	t.Helper()
-	runs := newRunFixture(t, batchv1.JobComplete).runs
-	backupJobs, err := NewBackupJobService(&BackupJobServiceOptions{BackupJobs: repositories.backupJobs, Runs: runs, Schedule: schedule, Runner: runner})
+	backupJobs, err := NewBackupJobService(&BackupJobServiceOptions{
+		BackupJobs: repositories.backupJobs, Runs: repositories.backupRuns, Schedule: schedule, Runner: runner,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}

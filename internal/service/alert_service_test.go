@@ -1,0 +1,205 @@
+package service
+
+import (
+	"context"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/go-cryo/cryo/internal/model"
+	"github.com/govengers/mail"
+	"github.com/govengers/mail/mailtest"
+	"github.com/govengers/mail/smtp"
+	wideevent "github.com/govengers/wide-event-logger"
+	"github.com/robfig/cron/v3"
+	batchv1 "k8s.io/api/batch/v1"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+)
+
+func at(moment string) time.Time {
+	parsed, err := time.Parse("2006-01-02 15:04", moment)
+	if err != nil {
+		panic(err)
+	}
+	return parsed
+}
+
+func TestOverdueSince(t *testing.T) {
+	daily, _ := cron.ParseStandard("40 3 * * *")
+	created := at("2026-09-01 00:00")
+	grace := 6 * time.Hour
+
+	tests := []struct {
+		name        string
+		created     time.Time
+		lastSuccess time.Time
+		now         time.Time
+		wantOverdue bool
+		wantDue     time.Time
+	}{
+		{"succeeded today", created, at("2026-09-23 03:47"), at("2026-09-23 12:00"), false, at("2026-09-23 03:40")},
+		{"today's run missing, still in grace", created, at("2026-09-22 03:47"), at("2026-09-23 09:00"), false, at("2026-09-22 03:40")},
+		{"today's run missing, grace passed", created, at("2026-09-22 03:47"), at("2026-09-23 09:41"), true, at("2026-09-23 03:40")},
+		{"never succeeded", created, time.Time{}, at("2026-09-23 12:00"), true, at("2026-09-23 03:40")},
+		{"job created after last due time", at("2026-09-23 08:00"), time.Time{}, at("2026-09-23 20:00"), false, time.Time{}},
+		{"manual run after due time counts", created, at("2026-09-23 16:29"), at("2026-09-23 20:00"), false, at("2026-09-23 03:40")},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			due, overdue := overdueSince(daily, test.created, test.lastSuccess, test.now, grace)
+			if overdue != test.wantOverdue || !due.Equal(test.wantDue) {
+				t.Errorf("got (%s, %v), want (%s, %v)", due, overdue, test.wantDue, test.wantOverdue)
+			}
+		})
+	}
+}
+
+// smtpServer is a fake SMTP server that answers MAIL with 451 while reject is set.
+type smtpServer struct {
+	*mailtest.SMTPServer
+	reject atomic.Bool
+}
+
+func newSMTPServer(t *testing.T) *smtpServer {
+	t.Helper()
+	server := &smtpServer{}
+	server.SMTPServer = mailtest.NewSMTPServer(t, &mailtest.SMTPServerOptions{Reply: func(command string) string {
+		if server.reject.Load() && strings.HasPrefix(command, "MAIL") {
+			return "451 try later"
+		}
+		return ""
+	}})
+	return server
+}
+
+// mailer sends through the fake server like production does: the smtp transport behind a mail.Mailer.
+func (s *smtpServer) mailer(t *testing.T) *mail.Mailer {
+	t.Helper()
+	transport, err := smtp.New(&smtp.Options{Host: s.Host(), Port: s.Port(), Security: smtp.SecurityNone})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mailer, err := mail.New(&mail.Options{Transport: transport, From: "cryo@example.org"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return mailer
+}
+
+func newTestAlertService(t *testing.T, repositories *testRepositories, mailer mailSender, events *eventRecorder) *AlertService {
+	t.Helper()
+	alerts, err := NewAlertService(&AlertServiceOptions{
+		Mailer:        mailer,
+		To:            []string{"a@example.org", "b@example.org"},
+		SubjectPrefix: "[cryo]",
+		BackupJobs:    repositories.backupJobs,
+		Runs:          repositories.backupRuns,
+		OverdueAfter:  6 * time.Hour,
+		Emitter:       events,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return alerts
+}
+
+func TestAlertServiceRunFailedMailCarriesTheLogTail(t *testing.T) {
+	server := newSMTPServer(t)
+	events := &eventRecorder{}
+	alerts := newTestAlertService(t, newTestRepositories(t), server.mailer(t), events)
+	job := &model.BackupJob{Name: "db", Namespace: "ops", Type: model.BackupJobTypePostgres, Schedule: "40 3 * * *"}
+	run := &model.BackupRun{
+		Name:    "cryo-psql-db-1",
+		Message: "job ops/cryo-psql-db-1 failed: BackoffLimitExceeded\n\nlast log lines of pod cryo-psql-db-1-x:\npg_dump: error: relation dropped",
+	}
+
+	alerts.RunFailed(job, run)
+
+	messages := server.Messages()
+	if len(messages) != 1 {
+		t.Fatalf("got %d messages, want 1", len(messages))
+	}
+	if messages[0].Message.Subject != "[cryo] backup failed: ops/db" || len(messages[0].To) != 2 {
+		t.Errorf("subject %q to %v", messages[0].Message.Subject, messages[0].To)
+	}
+	for _, want := range []string{"cryo-psql-db-1", "pg_dump: error: relation dropped"} {
+		if !strings.Contains(messages[0].Message.Text, want) {
+			t.Errorf("mail text missing %q:\n%s", want, messages[0].Message.Text)
+		}
+	}
+	if fields := events.only(t); fields[wideevent.KeyName] != "alert.run_failed" || fields[wideevent.KeyOutcome] != wideevent.OutcomeSuccess {
+		t.Errorf("event %v", fields)
+	}
+}
+
+// overdueFixture stores the psql job ops/cnpg-intranet, created 01.09., due daily at 03:40, whose last
+// success was 21.09. 03:47.
+func overdueFixture(t *testing.T) *testRepositories {
+	t.Helper()
+	repositories := newTestRepositories(t)
+	configMap := &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "cnpg-intranet", Namespace: "ops",
+			Labels:            map[string]string{"go-cryo.github.com/config": "true"},
+			CreationTimestamp: metav1.NewTime(at("2026-09-01 00:00")),
+		},
+		Data: map[string]string{"config": "type: psql\nschedule: \"40 3 * * *\"\nrepositoryRef: ops/cnpg-intranet\npsql:\n  hostname: db\n  username: u\n  database: d\n  credentialSecretRef: s\n"},
+	}
+	if err := repositories.clientSet.Tracker().Add(configMap); err != nil {
+		t.Fatal(err)
+	}
+	addWorkerJob(t, repositories, "run-1", &batchv1.JobCondition{
+		Type: batchv1.JobComplete, Status: corev1.ConditionTrue, LastTransitionTime: metav1.NewTime(at("2026-09-21 03:47")),
+	})
+	return repositories
+}
+
+// addWorkerJob stores a worker Job of ops/cnpg-intranet; without a final condition it is still running.
+func addWorkerJob(t *testing.T, repositories *testRepositories, name string, condition *batchv1.JobCondition) {
+	t.Helper()
+	job := &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "ops", Labels: map[string]string{
+		"go-cryo.github.com/backup-job": "cnpg-intranet", "go-cryo.github.com/backup-job-namespace": "ops",
+	}}}
+	if condition != nil {
+		job.Status.Conditions = []batchv1.JobCondition{*condition}
+	}
+	if err := repositories.clientSet.Tracker().Add(job); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAlertServiceCheckOverdueAlertsOnceAndRetriesFailedSends(t *testing.T) {
+	repositories := overdueFixture(t)
+	server := newSMTPServer(t)
+	events := &eventRecorder{}
+	alerts := newTestAlertService(t, repositories, server.mailer(t), events)
+	now := at("2026-09-23 12:00")
+
+	server.reject.Store(true)
+	alerts.checkOverdue(context.Background(), now)
+	if len(server.Messages()) != 0 {
+		t.Fatal("a rejected mail counted as sent")
+	}
+	if fields := events.last(t); fields[wideevent.KeyOutcome] != wideevent.OutcomeFailure {
+		t.Errorf("event %v, want the failed send recorded", fields)
+	}
+
+	server.reject.Store(false)
+	alerts.checkOverdue(context.Background(), now)
+	alerts.checkOverdue(context.Background(), now.Add(15*time.Minute))
+	messages := server.Messages()
+	if len(messages) != 1 {
+		t.Fatalf("got %d mails, want exactly 1 (retry after rejection, then no repeat)", len(messages))
+	}
+	if text := messages[0].Message.Text; !strings.Contains(text, "ops/cnpg-intranet") || !strings.Contains(text, "2026-09-21 03:47") {
+		t.Errorf("digest missing job or last success:\n%s", text)
+	}
+
+	// The next day's due time is a new incident and alerts again.
+	alerts.checkOverdue(context.Background(), now.Add(24*time.Hour))
+	if len(server.Messages()) != 2 {
+		t.Errorf("got %d mails, want a second alert for the next missed run", len(server.Messages()))
+	}
+}
