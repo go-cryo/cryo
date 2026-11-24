@@ -19,13 +19,15 @@ type HostService interface {
 	Delete(ctx context.Context, namespace, name string) error
 }
 
-// HostItem is a repository host as the API answers it; the credentials never leave the server.
+// HostItem is a repository host as the API answers it; the access keys never leave the server, the
+// region (no secret) does.
 type HostItem struct {
-	ID        string            `json:"id"` // namespace/name
-	Name      string            `json:"name"`
-	Namespace string            `json:"namespace"`
-	Type      model.BackendType `json:"type"`
-	BaseURL   string            `json:"baseUrl"`
+	ID               string            `json:"id"` // namespace/name
+	Name             string            `json:"name"`
+	Namespace        string            `json:"namespace"`
+	Type             model.BackendType `json:"type"`
+	BaseURL          string            `json:"baseUrl"`
+	AWSDefaultRegion string            `json:"awsDefaultRegion,omitempty"`
 }
 
 // CreateHostPayload creates a host; without a namespace it goes into the controller's namespace.
@@ -132,10 +134,11 @@ func (c *hostController) delete(ctx context.Context, parameters *ObjectParameter
 
 func toHostItem(host *model.Host) HostItem {
 	return HostItem{
-		ID:        objectID(host.Namespace, host.Name),
-		Name:      host.Name,
-		Namespace: host.Namespace,
-		Type:      host.Type,
-		BaseURL:   host.BaseURL,
+		ID:               objectID(host.Namespace, host.Name),
+		Name:             host.Name,
+		Namespace:        host.Namespace,
+		Type:             host.Type,
+		BaseURL:          host.BaseURL,
+		AWSDefaultRegion: host.AWSDefaultRegion,
 	}
 }

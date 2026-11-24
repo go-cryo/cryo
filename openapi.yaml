@@ -488,6 +488,9 @@
       },
       "HostItem": {
         "properties": {
+          "awsDefaultRegion": {
+            "type": "string"
+          },
           "baseUrl": {
             "type": "string"
           },

@@ -137,10 +137,11 @@ func toHost(secret *corev1.Secret) (*model.Host, error) {
 		return nil, fmt.Errorf("secret %s/%s is missing %s: %w", secret.Namespace, secret.Name, keyBaseURL, model.ErrInvalid)
 	}
 	return &model.Host{
-		Name:        secret.Name,
-		Namespace:   secret.Namespace,
-		Type:        model.InferBackendType(baseURL),
-		BaseURL:     baseURL,
-		Credentials: data,
+		Name:             secret.Name,
+		Namespace:        secret.Namespace,
+		Type:             model.InferBackendType(baseURL),
+		BaseURL:          baseURL,
+		AWSDefaultRegion: data[keyAWSDefaultRegion],
+		Credentials:      data,
 	}, nil
 }

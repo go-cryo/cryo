@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -121,4 +122,16 @@ func TestItemsCarryTheirNamespacedID(t *testing.T) {
 	require.Equal(t, "cryo/cryo-s3-nightly-20261124-010000", job.LastRun.ID)
 	require.Equal(t, "b", job.S3.Bucket)
 	require.Equal(t, "cryo/backups", toHostItem(&model.Host{Name: "backups", Namespace: "cryo"}).ID)
+}
+
+// The region reaches the item, the access keys in the credentials never do.
+func TestHostItemCarriesTheRegionButNoKeys(t *testing.T) {
+	t.Parallel()
+	host := &model.Host{
+		Name: "backups", Namespace: "cryo", Type: model.BackendTypeS3, BaseURL: "s3:http://storage:9000", AWSDefaultRegion: "eu-central-1",
+		Credentials: map[string]string{"AWS_ACCESS_KEY_ID": "key-id", "AWS_SECRET_ACCESS_KEY": "secret-key", "AWS_DEFAULT_REGION": "eu-central-1"},
+	}
+	encoded, err := json.Marshal(toHostItem(host))
+	require.NoError(t, err)
+	require.JSONEq(t, `{"id":"cryo/backups","name":"backups","namespace":"cryo","type":"s3","baseUrl":"s3:http://storage:9000","awsDefaultRegion":"eu-central-1"}`, string(encoded))
 }

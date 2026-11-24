@@ -53,6 +53,9 @@ func TestHostRepositoryCRUD(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Get error: %v", err)
 	}
+	if host.AWSDefaultRegion != "us-east-1" {
+		t.Errorf("expected AWSDefaultRegion us-east-1, got %q", host.AWSDefaultRegion)
+	}
 	if host.Credentials["AWS_ACCESS_KEY_ID"] != "AKID" {
 		t.Errorf("expected AWS_ACCESS_KEY_ID=AKID, got %s", host.Credentials["AWS_ACCESS_KEY_ID"])
 	}

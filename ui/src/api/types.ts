@@ -87,6 +87,7 @@ export interface HostItem {
   namespace: string
   type: BackendType
   baseUrl: string
+  awsDefaultRegion?: string
 }
 
 /** github.com/go-cryo/cryo/internal/controller.PVCConfig */
