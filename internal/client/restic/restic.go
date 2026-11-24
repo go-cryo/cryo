@@ -103,7 +103,7 @@ func (c *Client) Snapshots(ctx context.Context, repository *model.ResticReposito
 // snapshot; only the children are kept, so memory stays bounded by one directory.
 func (c *Client) Browse(ctx context.Context, repository *model.ResticRepository, snapshotID, directory string) (*model.SnapshotDirectory, error) {
 	directory = cleanDirectory(directory)
-	command := c.command(ctx, repository, "ls", "--json", "--no-lock", snapshotID)
+	command := c.command(ctx, repository, "ls", "--json", "--no-lock", "--", snapshotID) // "--": an ID like --password-command=... must not become a flag
 	var stderr bytes.Buffer
 	command.Stderr = &stderr
 	stdout, err := command.StdoutPipe()
@@ -176,7 +176,7 @@ func (c *Client) run(ctx context.Context, repository *model.ResticRepository, ar
 }
 
 func (c *Client) command(ctx context.Context, repository *model.ResticRepository, arguments ...string) *exec.Cmd {
-	command := exec.CommandContext(ctx, "restic", arguments...) //nolint:gosec // G204: no shell; the arguments are fixed subcommands and flags plus a snapshot ID
+	command := exec.CommandContext(ctx, "restic", arguments...) //nolint:gosec // G204: no shell; fixed subcommands and flags, a snapshot ID only after "--"
 	command.Env = environment(repository)
 	return command
 }

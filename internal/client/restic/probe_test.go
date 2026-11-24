@@ -62,3 +62,20 @@ func TestProbeReadsTheConfigInsteadOfCheckingTheRepository(t *testing.T) {
 		t.Errorf("restic ran with %v, want cat config --no-lock", got)
 	}
 }
+
+func TestBrowsePassesTheSnapshotIDAfterTheEndOfFlags(t *testing.T) {
+	useFakeRestic(t)
+	argumentsFile := filepath.Join(t.TempDir(), "arguments")
+	repository := &model.ResticRepository{Credentials: map[string]string{"FAKE_RESTIC_ARGUMENTS": argumentsFile}}
+
+	if _, err := New().Browse(context.Background(), repository, "--password-command=touch /tmp/pwned", "/"); err != nil {
+		t.Fatalf("Browse: %v", err)
+	}
+	arguments, err := os.ReadFile(argumentsFile) //nolint:gosec // G304: the test's own temp file
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Split(strings.TrimSpace(string(arguments)), "\n"); strings.Join(got, " ") != "ls --json --no-lock -- --password-command=touch /tmp/pwned" {
+		t.Errorf("restic ran with %q, want the snapshot ID after --", got)
+	}
+}
