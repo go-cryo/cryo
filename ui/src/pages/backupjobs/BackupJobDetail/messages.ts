@@ -1,0 +1,44 @@
+// Every string the detail page shows, mounted by BackupJobDetail.vue under backupjobs.detail, with
+// the shared job strings (backupjobs.job).
+import { job } from '../messages'
+
+export const messages = {
+  en: {
+    backupjobs: {
+      job,
+      detail: {
+        back: 'Back to backup jobs',
+        runNow: 'Run now',
+        started: 'Started run {run}',
+        edit: 'Edit',
+        delete: 'Delete',
+        deleteTitle: 'Delete {name}?',
+        deleteDescription: "The schedule stops and the job's ConfigMap is deleted. Its credential Secrets, the snapshots in the repository and the finished runs stay.",
+        deleted: 'Backup job {name} deleted',
+        notFound: 'This backup job does not exist',
+        notFoundHint: 'It may have been deleted, or the link is wrong.',
+        configuration: 'Configuration',
+        source: { psql: 'PostgreSQL database', s3: 'S3 bucket', pvc: 'PVC' },
+        suspendedHint: 'None: the job is suspended',
+        unscheduled: 'Not scheduled: check the schedule',
+        keepAll: 'None: every snapshot is kept',
+        fromSettings: 'Default from Settings',
+        sourceClass: 'Class of the source PVC',
+        allKept: 'All',
+        created: 'Created',
+        runs: {
+          title: 'Runs',
+          status: 'Status',
+          started: 'Started',
+          ended: 'Ended',
+          notEnded: 'Still running',
+          duration: 'Duration',
+          name: 'Worker Job',
+          message: 'Message',
+          empty: 'No runs yet',
+          emptyHint: 'Run now starts one. Finished runs stay until their Jobs expire.',
+        },
+      },
+    },
+  },
+}
