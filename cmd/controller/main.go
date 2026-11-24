@@ -25,10 +25,10 @@ import (
 
 	"github.com/go-cryo/cryo/internal/alert"
 	"github.com/go-cryo/cryo/internal/auth"
+	"github.com/go-cryo/cryo/internal/client/restic"
 	"github.com/go-cryo/cryo/internal/executor"
 	"github.com/go-cryo/cryo/internal/kubernetes"
 	"github.com/go-cryo/cryo/internal/repository"
-	"github.com/go-cryo/cryo/internal/restic"
 	"github.com/go-cryo/cryo/internal/scheduler"
 	"github.com/go-cryo/cryo/internal/server"
 )
@@ -90,7 +90,7 @@ type providers struct {
 	backupJob  *repository.BackupJobRepository
 	settings   *repository.SettingsRepository
 	runStore   *repository.BackupRunRepository
-	restic     *restic.Service
+	restic     *restic.Client
 }
 
 func main() {
@@ -370,7 +370,7 @@ func newProviders(kubernetesClient *kubernetes.Client, namespace string) (*provi
 		backupJob:  backupJobs,
 		settings:   settingsRepository,
 		runStore:   backupRuns,
-		restic:     restic.NewService(),
+		restic:     restic.New(),
 	}, nil
 }
 

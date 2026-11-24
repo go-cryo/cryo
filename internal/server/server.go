@@ -11,7 +11,6 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/go-cryo/cryo/internal/auth"
 	"github.com/go-cryo/cryo/internal/event"
-	"github.com/go-cryo/cryo/internal/restic"
 	"github.com/go-cryo/cryo/internal/scheduler"
 	"github.com/go-cryo/cryo/internal/web"
 	telemetrygin "github.com/govengers/telemetry/ginadapter"
@@ -35,7 +34,7 @@ type ServerOptions struct {
 	MetricsRegisterer  prometheus.Registerer // receives the request metrics; required
 	HostProvider       HostStore
 	RepositoryProvider ResticRepositoryStore
-	ResticService      *restic.Service
+	ResticService      ResticClient
 	BackupJobProvider  BackupJobStore
 	Scheduler          *scheduler.Scheduler
 	RunStore           BackupRunStore
@@ -50,7 +49,7 @@ type Server struct {
 	HttpServer         *http.Server
 	HostProvider       HostStore
 	RepositoryProvider ResticRepositoryStore
-	ResticService      *restic.Service
+	ResticService      ResticClient
 	BackupJobProvider  BackupJobStore
 	Scheduler          *scheduler.Scheduler
 	RunStore           BackupRunStore

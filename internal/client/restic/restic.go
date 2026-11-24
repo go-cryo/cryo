@@ -1,0 +1,173 @@
+// Package restic runs the restic CLI against a repository: init, check, snapshot listing and browsing.
+package restic
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path"
+	"strings"
+
+	"github.com/go-cryo/cryo/internal/model"
+	wideevent "github.com/govengers/wide-event-logger"
+)
+
+// inheritedEnvironment are the variables of the controller's own environment restic still sees: where
+// to find binaries and the cache, temporary files, CA certificates and proxies. Everything else, AWS_*
+// above all, comes from the repository only.
+var inheritedEnvironment = []string{
+	"PATH", "HOME", "TMPDIR", "XDG_CACHE_HOME", "RESTIC_CACHE_DIR",
+	"SSL_CERT_FILE", "SSL_CERT_DIR",
+	"HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy",
+}
+
+// Client runs restic commands; restic is looked up on PATH. It has no dependencies or settings, so it
+// takes no options.
+type Client struct{}
+
+// New builds a client.
+func New() *Client {
+	return &Client{}
+}
+
+// Init creates the repository.
+func (c *Client) Init(ctx context.Context, repository *model.ResticRepository) error {
+	if _, err := c.run(ctx, repository, "init"); err != nil {
+		return fmt.Errorf("restic init: %w", err)
+	}
+	return nil
+}
+
+// Check runs restic check. A failed check is a status, not an error. It reads the whole index, so its
+// memory grows with the repository: run it on request only, never for every repository.
+func (c *Client) Check(ctx context.Context, repository *model.ResticRepository) (*model.RepositoryStatus, error) {
+	if _, err := c.run(ctx, repository, "check", "--no-lock"); err != nil {
+		return &model.RepositoryStatus{OK: false, Message: err.Error()}, nil //nolint:nilerr // a failed check is the answer, not an error
+	}
+	return &model.RepositoryStatus{OK: true}, nil
+}
+
+// Snapshots lists the snapshots of the repository.
+func (c *Client) Snapshots(ctx context.Context, repository *model.ResticRepository) ([]*model.Snapshot, error) {
+	output, err := c.run(ctx, repository, "snapshots", "--json", "--no-lock")
+	if err != nil {
+		return nil, fmt.Errorf("restic snapshots: %w", err)
+	}
+	var snapshots []*model.Snapshot
+	if err := json.Unmarshal(output, &snapshots); err != nil {
+		return nil, fmt.Errorf("parsing restic snapshots output: %w", err)
+	}
+	return snapshots, nil
+}
+
+// Browse lists the direct children of directory in a snapshot. restic ls streams every node of the
+// snapshot; only the children are kept, so memory stays bounded by one directory.
+func (c *Client) Browse(ctx context.Context, repository *model.ResticRepository, snapshotID, directory string) (*model.SnapshotDirectory, error) {
+	directory = cleanDirectory(directory)
+	command := c.command(ctx, repository, "ls", "--json", "--no-lock", snapshotID)
+	var stderr bytes.Buffer
+	command.Stderr = &stderr
+	stdout, err := command.StdoutPipe()
+	if err != nil {
+		return nil, fmt.Errorf("creating stdout pipe: %w", err)
+	}
+	if err := command.Start(); err != nil {
+		return nil, fmt.Errorf("starting restic ls: %w", err)
+	}
+	entries, scanError := directChildren(stdout, directory)
+	_, _ = io.Copy(io.Discard, stdout) // a reader that stopped early must not leave restic blocked on a full pipe
+	if err := command.Wait(); err != nil {
+		recordFailure(ctx, "ls", err)
+		return nil, fmt.Errorf("restic ls: %w; stderr: %s", err, stderr.String())
+	}
+	if scanError != nil {
+		return nil, fmt.Errorf("reading restic ls output: %w", scanError)
+	}
+	return &model.SnapshotDirectory{SnapshotID: snapshotID, Path: directory, Entries: entries}, nil
+}
+
+// cleanDirectory makes directory an absolute, clean path; empty means the root.
+func cleanDirectory(directory string) string {
+	if directory == "" {
+		return "/"
+	}
+	directory = path.Clean(directory)
+	if !strings.HasPrefix(directory, "/") {
+		directory = "/" + directory
+	}
+	return directory
+}
+
+// directChildren reads restic ls JSON lines and keeps the nodes directly below directory, once each.
+// The first line describes the snapshot and lines that do not parse are skipped.
+func directChildren(output io.Reader, directory string) ([]*model.SnapshotEntry, error) {
+	seen := make(map[string]bool)
+	var entries []*model.SnapshotEntry
+	scanner := bufio.NewScanner(output)
+	firstLine := true
+	for scanner.Scan() {
+		if firstLine {
+			firstLine = false
+			continue
+		}
+		var entry model.SnapshotEntry
+		if err := json.Unmarshal(scanner.Bytes(), &entry); err != nil {
+			continue
+		}
+		if path.Dir(entry.Path) != directory || seen[entry.Path] {
+			continue
+		}
+		seen[entry.Path] = true
+		entries = append(entries, &entry)
+	}
+	return entries, scanner.Err()
+}
+
+// run executes restic and returns its stdout; a failure carries restic's stderr.
+func (c *Client) run(ctx context.Context, repository *model.ResticRepository, arguments ...string) ([]byte, error) {
+	command := c.command(ctx, repository, arguments...)
+	var stdout, stderr bytes.Buffer
+	command.Stdout = &stdout
+	command.Stderr = &stderr
+	if err := command.Run(); err != nil {
+		recordFailure(ctx, arguments[0], err)
+		return nil, fmt.Errorf("%w; stderr: %s", err, strings.TrimSpace(stderr.String()))
+	}
+	return stdout.Bytes(), nil
+}
+
+func (c *Client) command(ctx context.Context, repository *model.ResticRepository, arguments ...string) *exec.Cmd {
+	command := exec.CommandContext(ctx, "restic", arguments...) //nolint:gosec // G204: no shell; the arguments are fixed subcommands and flags plus a snapshot ID
+	command.Env = environment(repository)
+	return command
+}
+
+// environment is the repository's credentials plus the inherited variables that are set.
+func environment(repository *model.ResticRepository) []string {
+	variables := make([]string, 0, len(inheritedEnvironment)+len(repository.Credentials))
+	for _, name := range inheritedEnvironment {
+		if value, found := os.LookupEnv(name); found {
+			variables = append(variables, name+"="+value)
+		}
+	}
+	for name, value := range repository.Credentials {
+		variables = append(variables, name+"="+value)
+	}
+	return variables
+}
+
+// recordFailure notes the failed command and restic's exit code on the wide event; the caller records
+// the error itself.
+func recordFailure(ctx context.Context, command string, err error) {
+	event := wideevent.FromContext(ctx).String("restic.command", command)
+	var exitError *exec.ExitError
+	if errors.As(err, &exitError) {
+		event.Int("restic.exit_code", exitError.ExitCode())
+	}
+}

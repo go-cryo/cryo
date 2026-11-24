@@ -140,7 +140,7 @@ func (s *Server) listSnapshotsHandler() gin.HandlerFunc {
 			return
 		}
 
-		snapshots, err := s.ResticService.ListSnapshots(c.Request.Context(), repo)
+		snapshots, err := s.ResticService.Snapshots(c.Request.Context(), repo)
 		if err != nil {
 			log.Error().Err(err).Str("repository", name).Msg("failed to list snapshots")
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to list snapshots"})
@@ -164,7 +164,7 @@ func (s *Server) browseSnapshotHandler() gin.HandlerFunc {
 			return
 		}
 
-		result, err := s.ResticService.ListSnapshotFiles(c.Request.Context(), repo, snapshotID, browsePath)
+		result, err := s.ResticService.Browse(c.Request.Context(), repo, snapshotID, browsePath)
 		if err != nil {
 			log.Error().Err(err).Str("repository", name).Str("snapshot", snapshotID).Msg("failed to browse snapshot")
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to browse snapshot"})

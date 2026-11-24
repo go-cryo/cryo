@@ -47,3 +47,10 @@ type SettingsStore interface {
 	Get(ctx context.Context) (*model.Settings, error)
 	Update(ctx context.Context, input *model.UpdateSettingsInput) (*model.Settings, error)
 }
+
+// ResticClient runs the restic commands behind the repository endpoints.
+type ResticClient interface {
+	Check(ctx context.Context, repository *model.ResticRepository) (*model.RepositoryStatus, error)
+	Snapshots(ctx context.Context, repository *model.ResticRepository) ([]*model.Snapshot, error)
+	Browse(ctx context.Context, repository *model.ResticRepository, snapshotID, directory string) (*model.SnapshotDirectory, error)
+}
