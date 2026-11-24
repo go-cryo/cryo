@@ -177,7 +177,7 @@ func TestScheduleServiceRunsTheScheduledJob(t *testing.T) {
 		t.Fatal(err)
 	}
 	job := scheduledJob("nightly", "@every 1s", false)
-	if err := schedule.schedule(job); err != nil {
+	if err := schedule.scheduleLocked(job); err != nil {
 		t.Fatal(err)
 	}
 	schedule.Start()
@@ -190,5 +190,21 @@ func TestScheduleServiceRunsTheScheduledJob(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("the scheduled job never ran")
+	}
+}
+
+// Concurrent syncs of one job, as the informer's add event and the API's create send them, leave
+// exactly one cron entry: a second entry ran the job twice and mailed a false failure.
+func TestScheduleServiceConcurrentSyncJobRegistersOnce(t *testing.T) {
+	schedule := newTestScheduleService(t, newFakeBackupJobs(scheduledJob("nightly", "40 3 * * *", false)), &eventRecorder{})
+
+	var group sync.WaitGroup
+	for range 50 {
+		group.Go(func() { schedule.SyncJob(context.Background(), "ops", "nightly") })
+	}
+	group.Wait()
+
+	if entries := len(schedule.cron.Entries()); entries != 1 {
+		t.Fatalf("got %d cron entries for one job, want 1", entries)
 	}
 }

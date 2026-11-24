@@ -64,12 +64,13 @@ func (s *ScheduleService) SyncAll(ctx context.Context) error {
 		return err
 	}
 
+	// One lock across removing and adding, so no concurrent sync adds a second entry in between.
 	s.mutex.Lock()
+	defer s.mutex.Unlock()
 	for key, entryID := range s.entries {
 		s.cron.Remove(entryID)
 		delete(s.entries, key)
 	}
-	s.mutex.Unlock()
 
 	scheduled, suspended, failed, firstError := 0, 0, 0, error(nil)
 	for _, job := range jobs {
@@ -77,7 +78,7 @@ func (s *ScheduleService) SyncAll(ctx context.Context) error {
 			suspended++
 			continue
 		}
-		if err := s.schedule(job); err != nil {
+		if err := s.scheduleLocked(job); err != nil {
 			failed++
 			if firstError == nil {
 				firstError = err
@@ -113,12 +114,16 @@ func (s *ScheduleService) SyncJob(ctx context.Context, namespace, name string) {
 		return
 	}
 
-	s.remove(namespace, name)
+	// One lock across removing and adding: two syncs that both removed first and then both added left
+	// two entries, and the job ran twice.
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	s.removeLocked(namespace, name)
 	if job.Suspend {
 		event.String("schedule.action", "suspended").Success()
 		return
 	}
-	if err := s.schedule(job); err != nil {
+	if err := s.scheduleLocked(job); err != nil {
 		event.String("schedule.action", "removed").Failure(err)
 		return
 	}
@@ -151,17 +156,23 @@ func (s *ScheduleService) NextRun(namespace, name string) *time.Time {
 }
 
 func (s *ScheduleService) remove(namespace, name string) {
-	key := namespace + "/" + name
 	s.mutex.Lock()
 	defer s.mutex.Unlock()
+	s.removeLocked(namespace, name)
+}
+
+// removeLocked drops the job's cron entry; the caller holds the lock.
+func (s *ScheduleService) removeLocked(namespace, name string) {
+	key := namespace + "/" + name
 	if entryID, ok := s.entries[key]; ok {
 		s.cron.Remove(entryID)
 		delete(s.entries, key)
 	}
 }
 
-// schedule adds the job's cron entry; every run executes the job as it was at this sync.
-func (s *ScheduleService) schedule(job *model.BackupJob) error {
+// scheduleLocked adds the job's cron entry; every run executes the job as it was at this sync. The
+// caller holds the lock.
+func (s *ScheduleService) scheduleLocked(job *model.BackupJob) error {
 	scheduled := *job
 	entryID, err := s.cron.AddFunc(job.Schedule, func() {
 		// Execute records and alerts its own outcome and recovers its panics.
@@ -170,8 +181,6 @@ func (s *ScheduleService) schedule(job *model.BackupJob) error {
 	if err != nil {
 		return err
 	}
-	s.mutex.Lock()
-	defer s.mutex.Unlock()
 	s.entries[job.Namespace+"/"+job.Name] = entryID
 	return nil
 }
