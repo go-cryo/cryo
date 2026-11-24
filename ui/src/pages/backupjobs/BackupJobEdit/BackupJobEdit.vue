@@ -1,15 +1,74 @@
 <script setup lang="ts">
-// Placeholder of backupjobs.edit until its WP8 page lane builds it (build-page workbook, docs/ui/workbooks/build-page/).
-import { useRoute } from 'vue-router'
+// backupjobs.edit (DetailPage form): the job's schedule, repository, type block, retention and
+// overrides over useLiveForm, so Save sends only the touched fields and a push from elsewhere
+// refills the untouched ones. Name, namespace and type are fixed (the ConfigMap's identity and
+// its block). Saved or cancelled, it goes back to the job.
+import { computed, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { useRouter, type RouteLocationRaw } from 'vue-router'
+import { live } from '@/api/api'
+import { ApiError } from '@/api/runtime'
+import { useLiveStatus } from '@/api/vue'
+import Banner from '@/ui/Banner/Banner.vue'
+import Button from '@/ui/Button/Button.vue'
+import EmptyState from '@/ui/EmptyState/EmptyState.vue'
 import Page from '@/ui/Page/Page.vue'
 import PageHeader from '@/ui/PageHeader/PageHeader.vue'
+import { toast } from '@/ui/Toast/toast'
+import { useAgentAction } from '@/ui/agent/registry'
+import DetailForm from '@/ui/blocks/DetailForm/DetailForm.vue'
+import { useLiveForm } from '@/ui/blocks/LiveForm/liveForm'
+import BackupJobFields from '../form/BackupJobFields.vue'
+import { jobFields, updateCall, type JobFields, type S3Credentials } from '../form/fields'
+import { updateBackupJob } from './actions'
+import { messages } from './messages'
 
-defineProps<{ namespace: string; name: string }>()
-const route = useRoute()
+const props = defineProps<{ namespace: string; name: string }>()
+const { t } = useI18n({ useScope: 'global', messages })
+const router = useRouter()
+const detailRoute = computed((): RouteLocationRaw => ({ name: 'backupjob-detail', params: { namespace: props.namespace, name: props.name } }))
+
+const form = useLiveForm({
+  target: live.backupJob,
+  params: () => ({ namespace: props.namespace, name: props.name }),
+  call: updateCall,
+  pick: jobFields,
+})
+const { item: job, error } = form
+const notFound = computed(() => error.value instanceof ApiError && error.value.code === 'not_found')
+const status = useLiveStatus()
+const stale = computed(() => status.value !== 'open' && job.value !== undefined)
+
+// A job that names a Secret edits that reference; new keys replace it with <job>-s3-credentials.
+const credentials = ref<S3Credentials>('secret')
+watch(() => job.value?.id, () => { credentials.value = job.value?.s3?.credentialsSecretRef ? 'secret' : 'keys' }, { immediate: true })
+
+async function saved(): Promise<void> {
+  toast({ message: t('backupjobs.edit.saved', { name: props.name }), variant: 'success' })
+  await router.push(detailRoute.value)
+}
+
+useAgentAction(updateBackupJob, async (params) => {
+  Object.assign(form.fields, params as Partial<JobFields>)
+  if (await form.save()) await saved()
+})
 </script>
 
 <template>
-  <Page data-page="backupjobs.edit">
-    <PageHeader :title="route.meta.title ?? ''" />
+  <Page data-page="backupjobs.edit" width="content">
+    <PageHeader :title="t('backupjobs.edit.title', { name })" :subtitle="job ? `${namespace} · ${t(`backupjobs.job.types.${job.type}`)}` : namespace"
+      :back="detailRoute" :back-label="t('backupjobs.edit.back')" />
+
+    <EmptyState v-if="notFound" icon="archive" :title="t('backupjobs.edit.notFound')" :description="t('backupjobs.edit.notFoundHint')">
+      <template #action><Button :to="{ name: 'backupjobs' }">{{ t('backupjobs.edit.toList') }}</Button></template>
+    </EmptyState>
+    <template v-else>
+      <Banner v-if="stale" icon="clock">{{ t('ui.stale') }}</Banner>
+      <DetailForm :form="form" :title="t('backupjobs.edit.card')" action="updateBackupJob" @saved="saved" @cancelled="router.push(detailRoute)">
+        <template #default="{ fields, errors, disabled }">
+          <BackupJobFields v-if="job" v-model:credentials="credentials" :fields="fields" :type="job.type" :errors="errors" :disabled="disabled" editing />
+        </template>
+      </DetailForm>
+    </template>
   </Page>
 </template>
