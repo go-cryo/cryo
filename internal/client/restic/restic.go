@@ -99,11 +99,13 @@ func (c *Client) Snapshots(ctx context.Context, repository *model.ResticReposito
 	return snapshots, nil
 }
 
-// Browse lists the direct children of directory in a snapshot. restic ls streams every node of the
-// snapshot; only the children are kept, so memory stays bounded by one directory.
+// Browse lists the direct children of directory in a snapshot. restic ls with a directory and without
+// --recursive descends only along that path and lists the directory and its direct children, so a
+// folder costs its own path, not the whole snapshot; the directory itself is dropped here.
 func (c *Client) Browse(ctx context.Context, repository *model.ResticRepository, snapshotID, directory string) (*model.SnapshotDirectory, error) {
 	directory = cleanDirectory(directory)
-	command := c.command(ctx, repository, "ls", "--json", "--no-lock", "--", snapshotID) // "--": an ID like --password-command=... must not become a flag
+	// "--": an ID like --password-command=... must not become a flag; the directory is absolute after it
+	command := c.command(ctx, repository, "ls", "--json", "--no-lock", "--", snapshotID, directory)
 	var stderr bytes.Buffer
 	command.Stderr = &stderr
 	stdout, err := command.StdoutPipe()
