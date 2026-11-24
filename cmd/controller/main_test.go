@@ -1,0 +1,81 @@
+package main
+
+import (
+	"bytes"
+	"strings"
+	"testing"
+
+	"github.com/govengers/config/v2"
+)
+
+func TestLoadConfiguration(t *testing.T) {
+	tests := []struct {
+		name        string
+		environment map[string]string
+		wantError   string
+	}{
+		{
+			name: "valid with alerting and OIDC",
+			environment: map[string]string{
+				"PORT":              "9000",
+				"SMTP_HOST":         "smtp.example.com",
+				"ALERT_EMAIL_FROM":  "cryo@example.com",
+				"ALERT_EMAIL_TO":    "ops@example.com, oncall@example.com",
+				"AUTH_OIDC_ENABLED": "true",
+				"OIDC_REDIRECT_URI": "https://cryo.example.com/auth/oidc/callback",
+			},
+		},
+		{
+			name:        "SMTP_HOST without ALERT_EMAIL_FROM",
+			environment: map[string]string{"SMTP_HOST": "smtp.example.com", "ALERT_EMAIL_TO": "ops@example.com"},
+			wantError:   "ALERT_EMAIL_FROM",
+		},
+		{
+			name: "OIDC_REDIRECT_URI with another callback path",
+			environment: map[string]string{
+				"AUTH_OIDC_ENABLED": "true",
+				"OIDC_REDIRECT_URI": "https://cryo.example.com/oidc/callback",
+			},
+			wantError: "OIDC_REDIRECT_URI must end with /auth/oidc/callback",
+		},
+		{
+			name:        "API_BASE_URL other than /api/v1",
+			environment: map[string]string{"API_BASE_URL": "/api/v2"},
+			wantError:   "API_BASE_URL must be /api/v1",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			for key, value := range test.environment {
+				t.Setenv(key, value)
+			}
+			configuration, err := loadConfiguration()
+			if test.wantError != "" {
+				if err == nil || !strings.Contains(err.Error(), test.wantError) {
+					t.Fatalf("error = %v, want one containing %q", err, test.wantError)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("loadConfiguration: %v", err)
+			}
+			if configuration.Port != 9000 || len(configuration.AlertEmailTo) != 2 || configuration.APIBaseURL != apiBaseURL {
+				t.Fatalf("values not bound: %+v", configuration)
+			}
+		})
+	}
+}
+
+func TestOIDCClientSecretIsMasked(t *testing.T) {
+	t.Setenv("OIDC_CLIENT_SECRET", "client-secret-value")
+	if _, err := loadConfiguration(); err != nil {
+		t.Fatalf("loadConfiguration: %v", err)
+	}
+	var printed bytes.Buffer
+	if err := config.Fprint(&printed); err != nil {
+		t.Fatalf("Fprint: %v", err)
+	}
+	if strings.Contains(printed.String(), "client-secret-value") {
+		t.Fatal("OIDC_CLIENT_SECRET printed in clear text")
+	}
+}

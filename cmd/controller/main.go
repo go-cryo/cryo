@@ -2,10 +2,17 @@ package main
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"os"
 	"strings"
 	"time"
 
+	"github.com/govengers/config/v2"
+	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
+	"github.com/rs/zerolog/pkgerrors"
+	"k8s.io/client-go/dynamic"
 
 	"github.com/go-cryo/cryo/internal/alert"
 	"github.com/go-cryo/cryo/internal/auth"
@@ -18,252 +25,398 @@ import (
 	"github.com/go-cryo/cryo/internal/scheduler"
 	"github.com/go-cryo/cryo/internal/server"
 	"github.com/go-cryo/cryo/internal/settings"
-	"github.com/go-cryo/cryo/internal/util"
-	"github.com/mxcd/go-config/config"
-	"k8s.io/client-go/dynamic"
 )
 
 var version = "development"
 
+const (
+	// apiBaseURL is the only accepted API_BASE_URL: the UI is built against it.
+	apiBaseURL = "/api/v1"
+	// oidcCallbackPath is where the identity provider sends the user back; OIDC_REDIRECT_URI ends with it.
+	oidcCallbackPath = "/auth/oidc/callback"
+)
+
+// Configuration holds every environment value, loaded and validated once at startup (CFG-001, CFG-006).
+type Configuration struct {
+	DeploymentImageTag  string
+	LogLevel            string
+	AccessLogs          []string
+	Port                int
+	APIBaseURL          string
+	HealthEndpoint      string
+	DevMode             bool
+	StaticHosting       bool
+	UIProxyURL          string
+	KubeconfigPath      string
+	TargetNamespace     string
+	PostgresBackupImage string
+	S3BackupImage       string
+	PVCBackupImage      string
+	BasicAuthEnabled    bool
+	OIDCEnabled         bool
+	AdminUsername       string
+	AdminSecretName     string
+	OIDCIssuer          string
+	OIDCClientID        string
+	OIDCClientSecret    string
+	OIDCRedirectURI     string
+	OIDCScopes          []string
+	OIDCRole            string
+	OIDCRolePath        string
+	SessionSecretName   string
+	SMTPHost            string
+	SMTPPort            int
+	SMTPUsername        string
+	SMTPPassword        string
+	AlertEmailFrom      string
+	AlertEmailTo        []string
+	AlertSubjectPrefix  string
+	AlertOverdueHours   int
+}
+
+// providers are the Kubernetes-backed stores and the restic wrapper the controller works with.
+type providers struct {
+	host       repositoryhost.Provider
+	repository repository.Provider
+	backupJob  backupjob.Provider
+	settings   settings.Provider
+	runStore   *executor.RunStore
+	restic     *restic.Service
+}
+
 func main() {
+	if err := run(); err != nil {
+		log.Fatal().Err(err).Msg("controller stopped")
+	}
+}
+
+func run() error {
 	ctx := context.Background()
 
-	if err := util.InitConfig(version); err != nil {
-		log.Panic().Err(err).Msg("error initializing config")
+	configuration, err := loadConfiguration()
+	if err != nil {
+		return err
 	}
 	config.Print()
-
-	if err := util.InitLogger(); err != nil {
-		log.Panic().Err(err).Msg("error initializing logger")
-	}
+	setupLogging(configuration)
 
 	kubernetesClient, err := kubernetes.NewClient(&kubernetes.ClientOptions{
-		Namespace:      config.Get().String("TARGET_NAMESPACE"),
-		KubeconfigPath: config.Get().String("KUBECONFIG_PATH"),
+		Namespace:      configuration.TargetNamespace,
+		KubeconfigPath: configuration.KubeconfigPath,
 	})
 	if err != nil {
-		log.Panic().Err(err).Msg("error initializing Kubernetes client")
+		return fmt.Errorf("create kubernetes client: %w", err)
 	}
+	stores := newProviders(kubernetesClient, configuration.TargetNamespace)
 
-	namespace := config.Get().String("TARGET_NAMESPACE")
+	backupExecutor, err := newExecutor(configuration, kubernetesClient, stores)
+	if err != nil {
+		return err
+	}
+	backupScheduler := scheduler.NewScheduler(stores.backupJob, backupExecutor)
+	startAlerting(ctx, configuration, stores, backupExecutor)
+
+	if err := startNotifier(kubernetesClient, stores, backupScheduler); err != nil {
+		return err
+	}
+	if err := backupScheduler.SyncAll(ctx); err != nil {
+		log.Error().Err(err).Msg("error syncing backup job schedules")
+	}
+	backupScheduler.Start()
+
+	apiServer, err := newServer(configuration, kubernetesClient, stores, backupScheduler)
+	if err != nil {
+		return err
+	}
+	return apiServer.Run()
+}
+
+func loadConfiguration() (*Configuration, error) {
+	configuration := &Configuration{}
+	// config v2 fails on a .env it cannot read, as in a container whose user cannot search the working directory.
+	options := &config.LoadConfigOptions{DisableDotEnv: !dotEnvReadable()}
+	if err := config.LoadConfigWithOptions(configurationValues(configuration), options); err != nil {
+		return nil, fmt.Errorf("load configuration: %w", err)
+	}
+	if err := configuration.validate(); err != nil {
+		return nil, fmt.Errorf("invalid configuration: %w", err)
+	}
+	return configuration, nil
+}
+
+func configurationValues(configuration *Configuration) []config.Value {
+	return []config.Value{
+		config.String("DEPLOYMENT_IMAGE_TAG").NotEmpty().Default(version).Into(&configuration.DeploymentImageTag),
+		config.String("LOG_LEVEL").NotEmpty().Default("info").Into(&configuration.LogLevel),
+		config.StringArray("ACCESS_LOGS").Default([]string{}).Into(&configuration.AccessLogs),
+		config.Int("PORT").Default(8080).Into(&configuration.Port),
+		config.String("API_BASE_URL").Default(apiBaseURL).Into(&configuration.APIBaseURL),
+		config.String("HEALTH_ENDPOINT").Default("/health").Into(&configuration.HealthEndpoint),
+		config.Bool("DEV").Default(false).Into(&configuration.DevMode),
+		config.Bool("STATIC_HOSTING").Default(true).Into(&configuration.StaticHosting),
+		config.String("UI_PROXY_URL").NotEmpty().Default("http://localhost:9000").Into(&configuration.UIProxyURL),
+		config.String("KUBECONFIG_PATH").Default("").Into(&configuration.KubeconfigPath),
+		config.String("TARGET_NAMESPACE").Default("").Into(&configuration.TargetNamespace),
+		config.String("PSQL_BACKUP_IMAGE").Default("ghcr.io/go-cryo/cryo-psql:" + version).Into(&configuration.PostgresBackupImage),
+		config.String("S3_BACKUP_IMAGE").Default("ghcr.io/go-cryo/cryo-s3:" + version).Into(&configuration.S3BackupImage),
+		config.String("PVC_BACKUP_IMAGE").Default("ghcr.io/go-cryo/cryo-pvc:" + version).Into(&configuration.PVCBackupImage),
+		config.Bool("AUTH_BASIC_ENABLED").Default(false).Into(&configuration.BasicAuthEnabled),
+		config.Bool("AUTH_OIDC_ENABLED").Default(false).Into(&configuration.OIDCEnabled),
+		config.String("AUTH_ADMIN_USERNAME").Default("admin").Into(&configuration.AdminUsername),
+		config.String("AUTH_ADMIN_SECRET_NAME").Default("cryo-admin-credentials").Into(&configuration.AdminSecretName),
+		config.String("OIDC_ISSUER").Default("").Into(&configuration.OIDCIssuer),
+		config.String("OIDC_CLIENT_ID").Default("").Into(&configuration.OIDCClientID),
+		config.String("OIDC_CLIENT_SECRET").Default("").Sensitive().Into(&configuration.OIDCClientSecret),
+		config.String("OIDC_REDIRECT_URI").Default("").Into(&configuration.OIDCRedirectURI),
+		config.StringArray("OIDC_SCOPES").Default([]string{"openid", "profile", "email"}).Into(&configuration.OIDCScopes),
+		config.String("OIDC_ROLE").Default("").Into(&configuration.OIDCRole),
+		config.String("OIDC_ROLE_PATH").Default("realm_access.roles").Into(&configuration.OIDCRolePath),
+		config.String("AUTH_SESSION_SECRET_NAME").Default("cryo-session-keys").Into(&configuration.SessionSecretName),
+		// Alert mails, off while SMTP_HOST is empty
+		config.String("SMTP_HOST").Default("").Into(&configuration.SMTPHost),
+		config.Int("SMTP_PORT").Default(587).Into(&configuration.SMTPPort),
+		config.String("SMTP_USERNAME").Default("").Into(&configuration.SMTPUsername),
+		config.String("SMTP_PASSWORD").Default("").Sensitive().Into(&configuration.SMTPPassword),
+		config.String("ALERT_EMAIL_FROM").Default("").Into(&configuration.AlertEmailFrom),
+		config.StringArray("ALERT_EMAIL_TO").Default([]string{}).Into(&configuration.AlertEmailTo),
+		config.String("ALERT_SUBJECT_PREFIX").Default("[cryo]").Into(&configuration.AlertSubjectPrefix),
+		config.Int("ALERT_OVERDUE_HOURS").Default(6).Into(&configuration.AlertOverdueHours),
+	}
+}
+
+// validate checks the rules that span several values or that the builders cannot express.
+func (c *Configuration) validate() error {
+	var problems []error
+	if c.APIBaseURL != apiBaseURL {
+		problems = append(problems, fmt.Errorf("API_BASE_URL must be %s, the path the UI is built against", apiBaseURL))
+	}
+	if c.SMTPHost != "" && (c.AlertEmailFrom == "" || len(c.AlertEmailTo) == 0) {
+		problems = append(problems, errors.New("SMTP_HOST is set but ALERT_EMAIL_FROM or ALERT_EMAIL_TO is empty"))
+	}
+	if c.OIDCEnabled && !strings.HasSuffix(c.OIDCRedirectURI, oidcCallbackPath) {
+		problems = append(problems, fmt.Errorf("OIDC_REDIRECT_URI must end with %s", oidcCallbackPath))
+	}
+	return errors.Join(problems...)
+}
+
+func dotEnvReadable() bool {
+	file, err := os.Open(".env")
+	if err != nil {
+		return false
+	}
+	_ = file.Close()
+	return true
+}
+
+// logLevels maps LOG_LEVEL to zerolog; an unknown value means info.
+var logLevels = map[string]zerolog.Level{
+	"trace":   zerolog.TraceLevel,
+	"debug":   zerolog.DebugLevel,
+	"info":    zerolog.InfoLevel,
+	"warn":    zerolog.WarnLevel,
+	"warning": zerolog.WarnLevel,
+	"err":     zerolog.ErrorLevel,
+	"error":   zerolog.ErrorLevel,
+}
+
+// setupLogging configures zerolog for the lifecycle lines and the packages that still log with it.
+func setupLogging(configuration *Configuration) {
+	level, known := logLevels[configuration.LogLevel]
+	if !known {
+		level = zerolog.InfoLevel
+	}
+	zerolog.SetGlobalLevel(level)
+
+	const timeLayout = "2006-01-02T15:04:05.000Z07:00"
+	zerolog.TimeFieldFormat = timeLayout
+	zerolog.ErrorStackMarshaler = pkgerrors.MarshalStack
+	logger := log.Logger
+	if configuration.DevMode {
+		logger = logger.Output(zerolog.ConsoleWriter{Out: os.Stdout, TimeFormat: timeLayout})
+	}
+	log.Logger = logger.With().Caller().Logger()
+}
+
+func newProviders(kubernetesClient *kubernetes.Client, namespace string) *providers {
 	hostProvider := repositoryhost.NewKubernetesProvider(kubernetesClient.ClientSet, namespace)
-	repoProvider := repository.NewKubernetesProvider(kubernetesClient.ClientSet, namespace, hostProvider)
-	resticService := restic.NewService()
+	return &providers{
+		host:       hostProvider,
+		repository: repository.NewKubernetesProvider(kubernetesClient.ClientSet, namespace, hostProvider),
+		backupJob:  backupjob.NewKubernetesProvider(kubernetesClient.ClientSet, namespace),
+		settings:   settings.NewKubernetesProvider(kubernetesClient.ClientSet, namespace),
+		runStore:   executor.NewRunStore(kubernetesClient.ClientSet),
+		restic:     restic.NewService(),
+	}
+}
 
-	backupJobProvider := backupjob.NewKubernetesProvider(kubernetesClient.ClientSet, namespace)
-	runStore := executor.NewRunStore(kubernetesClient.ClientSet)
-
+func newExecutor(configuration *Configuration, kubernetesClient *kubernetes.Client, stores *providers) (*executor.Executor, error) {
 	dynamicClient, err := dynamic.NewForConfig(kubernetesClient.RestConfig)
 	if err != nil {
-		log.Panic().Err(err).Msg("error creating dynamic Kubernetes client")
+		return nil, fmt.Errorf("create dynamic kubernetes client: %w", err)
 	}
-
-	settingsProvider := settings.NewKubernetesProvider(kubernetesClient.ClientSet, namespace)
-
 	pvcOrchestrator := executor.NewPVCOrchestrator(
 		kubernetesClient.ClientSet,
 		dynamicClient,
-		repoProvider,
-		config.Get().String("PVC_BACKUP_IMAGE"),
-		settingsProvider,
+		stores.repository,
+		configuration.PVCBackupImage,
+		stores.settings,
 	)
-
-	exec := executor.NewExecutor(
+	return executor.NewExecutor(
 		kubernetesClient.ClientSet,
-		repoProvider,
-		runStore,
+		stores.repository,
+		stores.runStore,
 		pvcOrchestrator,
 		&executor.ExecutorOptions{
-			PSQLBackupImage: config.Get().String("PSQL_BACKUP_IMAGE"),
-			S3BackupImage:   config.Get().String("S3_BACKUP_IMAGE"),
-			PVCBackupImage:  config.Get().String("PVC_BACKUP_IMAGE"),
+			PSQLBackupImage: configuration.PostgresBackupImage,
+			S3BackupImage:   configuration.S3BackupImage,
+			PVCBackupImage:  configuration.PVCBackupImage,
 		},
-		settingsProvider,
+		stores.settings,
+	), nil
+}
+
+// startAlerting sends alert mails for failed runs and overdue jobs while SMTP_HOST is set.
+func startAlerting(ctx context.Context, configuration *Configuration, stores *providers, backupExecutor *executor.Executor) {
+	if configuration.SMTPHost == "" {
+		return
+	}
+	mailer := &alert.Mailer{
+		Host:     configuration.SMTPHost,
+		Port:     configuration.SMTPPort,
+		Username: configuration.SMTPUsername,
+		Password: configuration.SMTPPassword,
+		From:     configuration.AlertEmailFrom,
+		To:       configuration.AlertEmailTo,
+	}
+	alerter := alert.NewAlerter(
+		mailer,
+		configuration.AlertSubjectPrefix,
+		stores.backupJob,
+		stores.runStore,
+		time.Duration(configuration.AlertOverdueHours)*time.Hour,
 	)
+	backupExecutor.OnRunFailed = alerter.RunFailed
+	go alerter.Run(ctx)
+	log.Info().Strs("to", mailer.To).Msg("alert mails enabled")
+}
 
-	sched := scheduler.NewScheduler(backupJobProvider, exec)
-
-	if smtpHost := config.Get().String("SMTP_HOST"); smtpHost != "" {
-		mailer := &alert.Mailer{
-			Host:     smtpHost,
-			Port:     config.Get().Int("SMTP_PORT"),
-			Username: config.Get().String("SMTP_USERNAME"),
-			Password: config.Get().String("SMTP_PASSWORD"),
-			From:     config.Get().String("ALERT_EMAIL_FROM"),
-			To:       config.Get().StringArray("ALERT_EMAIL_TO"),
-		}
-		if mailer.From == "" || len(mailer.To) == 0 {
-			log.Panic().Msg("SMTP_HOST is set but ALERT_EMAIL_FROM or ALERT_EMAIL_TO is empty")
-		}
-		alerter := alert.NewAlerter(
-			mailer,
-			config.Get().String("ALERT_SUBJECT_PREFIX"),
-			backupJobProvider,
-			runStore,
-			time.Duration(config.Get().Int("ALERT_OVERDUE_HOURS"))*time.Hour,
-		)
-		exec.OnRunFailed = alerter.RunFailed
-		go alerter.Run(ctx)
-		log.Info().Strs("to", mailer.To).Msg("alert mails enabled")
+func startNotifier(kubernetesClient *kubernetes.Client, stores *providers, backupScheduler *scheduler.Scheduler) error {
+	ensureRepositoryInitialized := func(namespace, name string) {
+		initializeRepository(context.Background(), stores, namespace, name)
 	}
-
-	ensureRepoInitialized := func(ns, name string) {
-		ctx := context.Background()
-		repo, err := repoProvider.Get(ctx, ns, name)
-		if err != nil {
-			log.Error().Err(err).Str("namespace", ns).Str("name", name).Msg("failed to resolve repository")
-			return
-		}
-		status, err := resticService.Check(ctx, repo)
-		if err != nil {
-			log.Error().Err(err).Str("repository", name).Msg("failed to check repository")
-			return
-		}
-		if status.OK {
-			log.Info().Str("namespace", ns).Str("name", name).Msg("repository verified")
-			return
-		}
-		log.Info().Str("namespace", ns).Str("name", name).Msg("repository not initialized, running restic init")
-		if err := resticService.Init(ctx, repo); err != nil {
-			log.Error().Err(err).Str("namespace", ns).Str("name", name).Msg("failed to initialize repository")
-			return
-		}
-		log.Info().Str("namespace", ns).Str("name", name).Msg("repository initialized successfully")
-	}
-
-	err = kubernetesClient.StartNotifier(&kubernetes.NotifierOptions{
+	err := kubernetesClient.StartNotifier(&kubernetes.NotifierOptions{
 		BackupJob: &kubernetes.WatchCallbacks{
-			OnAdd: func(ns, name string) {
-				sched.SyncJob(context.Background(), ns, name)
+			OnAdd: func(namespace, name string) {
+				backupScheduler.SyncJob(context.Background(), namespace, name)
 			},
-			OnUpdate: func(ns, name string) {
-				sched.SyncJob(context.Background(), ns, name)
+			OnUpdate: func(namespace, name string) {
+				backupScheduler.SyncJob(context.Background(), namespace, name)
 			},
-			OnDelete: func(ns, name string) {
-				sched.RemoveJob(ns, name)
-			},
+			OnDelete: backupScheduler.RemoveJob,
 		},
 		Repository: &kubernetes.WatchCallbacks{
-			OnAdd:    ensureRepoInitialized,
-			OnUpdate: ensureRepoInitialized,
+			OnAdd:    ensureRepositoryInitialized,
+			OnUpdate: ensureRepositoryInitialized,
 		},
 	})
 	if err != nil {
-		log.Panic().Err(err).Msg("error starting kubernetes notifier")
+		return fmt.Errorf("start kubernetes notifier: %w", err)
 	}
+	return nil
+}
 
-	if err := sched.SyncAll(ctx); err != nil {
-		log.Error().Err(err).Msg("error syncing backup job schedules")
-	}
-	sched.Start()
-
-	srv := initServer(&InitServerOptions{
-		HostProvider:       hostProvider,
-		RepositoryProvider: repoProvider,
-		ResticService:      resticService,
-		BackupJobProvider:  backupJobProvider,
-		Scheduler:          sched,
-		RunStore:           runStore,
-		SettingsProvider:   settingsProvider,
-		KubernetesClient:   kubernetesClient,
-		Namespace:          namespace,
-	})
-
-	err = srv.Run()
+// initializeRepository runs restic init on a repository that restic check does not find.
+func initializeRepository(ctx context.Context, stores *providers, namespace, name string) {
+	resticRepository, err := stores.repository.Get(ctx, namespace, name)
 	if err != nil {
-		log.Panic().Err(err).Msg("error running server")
+		log.Error().Err(err).Str("namespace", namespace).Str("name", name).Msg("failed to resolve repository")
+		return
 	}
+	status, err := stores.restic.Check(ctx, resticRepository)
+	if err != nil {
+		log.Error().Err(err).Str("repository", name).Msg("failed to check repository")
+		return
+	}
+	if status.OK {
+		log.Info().Str("namespace", namespace).Str("name", name).Msg("repository verified")
+		return
+	}
+	log.Info().Str("namespace", namespace).Str("name", name).Msg("repository not initialized, running restic init")
+	if err := stores.restic.Init(ctx, resticRepository); err != nil {
+		log.Error().Err(err).Str("namespace", namespace).Str("name", name).Msg("failed to initialize repository")
+		return
+	}
+	log.Info().Str("namespace", namespace).Str("name", name).Msg("repository initialized successfully")
 }
 
-type InitServerOptions struct {
-	HostProvider       repositoryhost.Provider
-	RepositoryProvider repository.Provider
-	ResticService      *restic.Service
-	BackupJobProvider  backupjob.Provider
-	Scheduler          *scheduler.Scheduler
-	RunStore           *executor.RunStore
-	SettingsProvider   settings.Provider
-	KubernetesClient   *kubernetes.Client
-	Namespace          string
-}
-
-func initServer(options *InitServerOptions) *server.Server {
-	devMode := config.Get().Bool("DEV")
-	apiBaseUrl := config.Get().String("API_BASE_URL")
-
-	srv, err := server.NewServer(&server.ServerOptions{
+func newServer(configuration *Configuration, kubernetesClient *kubernetes.Client, stores *providers, backupScheduler *scheduler.Scheduler) (*server.Server, error) {
+	apiServer, err := server.NewServer(&server.ServerOptions{
 		ServiceVersion:     version,
-		DevMode:            devMode,
-		Port:               config.Get().Int("PORT"),
-		AccessLogs:         config.Get().StringArray("ACCESS_LOGS"),
-		ApiBaseUrl:         apiBaseUrl,
-		HealthEndpoint:     config.Get().String("HEALTH_ENDPOINT"),
-		StaticHosting:      config.Get().Bool("STATIC_HOSTING"),
-		UiProxyUrl:         config.Get().String("UI_PROXY_URL"),
-		HostProvider:       options.HostProvider,
-		RepositoryProvider: options.RepositoryProvider,
-		ResticService:      options.ResticService,
-		BackupJobProvider:  options.BackupJobProvider,
-		Scheduler:          options.Scheduler,
-		RunStore:           options.RunStore,
-		SettingsProvider:   options.SettingsProvider,
+		DevMode:            configuration.DevMode,
+		Port:               configuration.Port,
+		AccessLogs:         configuration.AccessLogs,
+		ApiBaseUrl:         configuration.APIBaseURL,
+		HealthEndpoint:     configuration.HealthEndpoint,
+		StaticHosting:      configuration.StaticHosting,
+		UiProxyUrl:         configuration.UIProxyURL,
+		HostProvider:       stores.host,
+		RepositoryProvider: stores.repository,
+		ResticService:      stores.restic,
+		BackupJobProvider:  stores.backupJob,
+		Scheduler:          backupScheduler,
+		RunStore:           stores.runStore,
+		SettingsProvider:   stores.settings,
 	})
 	if err != nil {
-		log.Panic().Err(err).Msg("error initializing server")
+		return nil, fmt.Errorf("create server: %w", err)
 	}
-
-	// Initialize auth handlers and register routes on the engine
-	basicEnabled := config.Get().Bool("AUTH_BASIC_ENABLED")
-	oidcEnabled := config.Get().Bool("AUTH_OIDC_ENABLED")
-
-	if basicEnabled || oidcEnabled {
-		sessionKeys, err := auth.EnsureSessionKeys(
-			options.KubernetesClient.ClientSet,
-			options.Namespace,
-			config.Get().String("AUTH_SESSION_SECRET_NAME"),
-		)
-		if err != nil {
-			log.Panic().Err(err).Msg("error ensuring session keys")
-		}
-
-		if oidcEnabled {
-			scopes := strings.Split(config.Get().String("OIDC_SCOPES"), ",")
-			oidcHandler, err := auth.NewOIDCHandler(srv.Engine, &auth.OIDCHandlerOptions{
-				Issuer:       config.Get().String("OIDC_ISSUER"),
-				ClientID:     config.Get().String("OIDC_CLIENT_ID"),
-				ClientSecret: config.Get().String("OIDC_CLIENT_SECRET"),
-				RedirectURI:  config.Get().String("OIDC_REDIRECT_URI"),
-				Scopes:       scopes,
-				Role:         config.Get().String("OIDC_ROLE"),
-				RolePath:     config.Get().String("OIDC_ROLE_PATH"),
-				SessionKeys:  sessionKeys,
-				DevMode:      devMode,
-			})
-			if err != nil {
-				log.Panic().Err(err).Msg("error setting up OIDC auth")
-			}
-			srv.OidcHandler = oidcHandler
-		}
-
-		if basicEnabled {
-			basicAuthHandler, err := auth.NewBasicAuthHandler(srv.Engine, options.KubernetesClient.ClientSet, options.Namespace, &auth.BasicAuthHandlerOptions{
-				AdminUsername:    config.Get().String("AUTH_ADMIN_USERNAME"),
-				AdminSecretName: config.Get().String("AUTH_ADMIN_SECRET_NAME"),
-				SessionKeys:     sessionKeys,
-				DevMode:         devMode,
-				ApiBaseUrl:      apiBaseUrl,
-			})
-			if err != nil {
-				log.Panic().Err(err).Msg("error setting up basic auth")
-			}
-			srv.BasicAuthHandler = basicAuthHandler
-		}
+	if err := registerAuthentication(configuration, kubernetesClient, apiServer); err != nil {
+		return nil, err
 	}
+	if err := apiServer.RegisterRoutes(); err != nil {
+		return nil, fmt.Errorf("register routes: %w", err)
+	}
+	return apiServer, nil
+}
 
-	err = srv.RegisterRoutes()
+// registerAuthentication mounts the BasicAuth and OIDC handlers that are enabled; with neither the API is open.
+func registerAuthentication(configuration *Configuration, kubernetesClient *kubernetes.Client, apiServer *server.Server) error {
+	if !configuration.BasicAuthEnabled && !configuration.OIDCEnabled {
+		return nil
+	}
+	sessionKeys, err := auth.EnsureSessionKeys(kubernetesClient.ClientSet, configuration.TargetNamespace, configuration.SessionSecretName)
 	if err != nil {
-		log.Panic().Err(err).Msg("error registering routes")
+		return fmt.Errorf("ensure session keys: %w", err)
 	}
-
-	return srv
+	if configuration.OIDCEnabled {
+		oidcHandler, err := auth.NewOIDCHandler(apiServer.Engine, &auth.OIDCHandlerOptions{
+			Issuer:       configuration.OIDCIssuer,
+			ClientID:     configuration.OIDCClientID,
+			ClientSecret: configuration.OIDCClientSecret,
+			RedirectURI:  configuration.OIDCRedirectURI,
+			Scopes:       configuration.OIDCScopes,
+			Role:         configuration.OIDCRole,
+			RolePath:     configuration.OIDCRolePath,
+			SessionKeys:  sessionKeys,
+			DevMode:      configuration.DevMode,
+		})
+		if err != nil {
+			return fmt.Errorf("set up OIDC: %w", err)
+		}
+		apiServer.OidcHandler = oidcHandler
+	}
+	if configuration.BasicAuthEnabled {
+		basicAuthHandler, err := auth.NewBasicAuthHandler(apiServer.Engine, kubernetesClient.ClientSet, configuration.TargetNamespace, &auth.BasicAuthHandlerOptions{
+			AdminUsername:   configuration.AdminUsername,
+			AdminSecretName: configuration.AdminSecretName,
+			SessionKeys:     sessionKeys,
+			DevMode:         configuration.DevMode,
+			ApiBaseUrl:      configuration.APIBaseURL,
+		})
+		if err != nil {
+			return fmt.Errorf("set up basic auth: %w", err)
+		}
+		apiServer.BasicAuthHandler = basicAuthHandler
+	}
+	return nil
 }
