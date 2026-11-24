@@ -13,6 +13,7 @@ import (
 
 // testRepositories are the repository layer on a fake clientset in namespace "ops".
 type testRepositories struct {
+	clientSet          *fake.Clientset
 	hosts              *repository.HostRepository
 	resticRepositories *repository.ResticRepositoryRepository
 }
@@ -30,7 +31,7 @@ func newTestRepositories(t *testing.T) *testRepositories {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &testRepositories{hosts: hosts, resticRepositories: resticRepositories}
+	return &testRepositories{clientSet: clientSet, hosts: hosts, resticRepositories: resticRepositories}
 }
 
 // createHostAndRepository stores host ops/storage and repository ops/nightly on it.

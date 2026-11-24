@@ -18,14 +18,14 @@ type mockExecutor struct {
 	executed []*model.BackupJob
 }
 
-func (m *mockExecutor) Execute(_ context.Context, job *model.BackupJob) (*model.BackupRun, error) {
+func (m *mockExecutor) Execute(_ context.Context, job *model.BackupJob, runName string) (*model.BackupRun, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.executed = append(m.executed, job)
 	return &model.BackupRun{
 		JobName:   job.Name,
 		Namespace: job.Namespace,
-		Name:      "run-1",
+		Name:      runName,
 		Status:    model.BackupRunStatusSucceeded,
 	}, nil
 }

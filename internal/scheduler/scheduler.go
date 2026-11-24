@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/go-cryo/cryo/internal/model"
+	"github.com/go-cryo/cryo/internal/service"
 	"github.com/robfig/cron/v3"
 	"github.com/rs/zerolog/log"
 )
@@ -18,7 +19,7 @@ type BackupJobReader interface {
 }
 
 type Executor interface {
-	Execute(ctx context.Context, job *model.BackupJob) (*model.BackupRun, error)
+	Execute(ctx context.Context, job *model.BackupJob, runName string) (*model.BackupRun, error)
 }
 
 type Scheduler struct {
@@ -107,7 +108,7 @@ func (s *Scheduler) TriggerNow(ctx context.Context, namespace, name string) erro
 	}
 
 	go func() {
-		_, err := s.executor.Execute(context.Background(), job)
+		_, err := s.executor.Execute(context.Background(), job, service.RunName(job, time.Now()))
 		if err != nil {
 			log.Error().Err(err).Str("job", namespace+"/"+name).Msg("manual trigger execution failed")
 		}
@@ -151,7 +152,7 @@ func (s *Scheduler) scheduleJob(job *model.BackupJob) {
 
 	entryID, err := s.cron.AddFunc(job.Schedule, func() {
 		log.Info().Str("job", key).Msg("executing scheduled backup job")
-		_, err := s.executor.Execute(context.Background(), &jobCopy)
+		_, err := s.executor.Execute(context.Background(), &jobCopy, service.RunName(&jobCopy, time.Now()))
 		if err != nil {
 			log.Error().Err(err).Str("job", key).Msg("scheduled backup job execution failed")
 		}

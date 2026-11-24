@@ -26,8 +26,8 @@ import (
 	"github.com/go-cryo/cryo/internal/auth"
 	"github.com/go-cryo/cryo/internal/client/restic"
 	"github.com/go-cryo/cryo/internal/client/workload"
-	"github.com/go-cryo/cryo/internal/executor"
 	"github.com/go-cryo/cryo/internal/kubernetes"
+	"github.com/go-cryo/cryo/internal/model"
 	"github.com/go-cryo/cryo/internal/repository"
 	"github.com/go-cryo/cryo/internal/scheduler"
 	"github.com/go-cryo/cryo/internal/server"
@@ -128,12 +128,12 @@ func run() error {
 		return err
 	}
 
-	backupExecutor, err := newExecutor(configuration, kubernetesClient, stores)
+	onRunFailed := startAlerting(ctx, configuration, stores)
+	backupRuns, err := newBackupRunService(configuration, kubernetesClient, stores, signals, onRunFailed)
 	if err != nil {
 		return err
 	}
-	backupScheduler := scheduler.NewScheduler(stores.backupJob, backupExecutor)
-	startAlerting(ctx, configuration, stores, backupExecutor)
+	backupScheduler := scheduler.NewScheduler(stores.backupJob, backupRuns)
 	services, err := newServices(stores, emitter)
 	if err != nil {
 		return err
@@ -391,7 +391,14 @@ func newProviders(kubernetesClient *kubernetes.Client, namespace string) (*provi
 	}, nil
 }
 
-func newExecutor(configuration *Configuration, kubernetesClient *kubernetes.Client, stores *providers) (*executor.Executor, error) {
+// newBackupRunService builds what executes the backups: the workload client and the run service.
+func newBackupRunService(
+	configuration *Configuration,
+	kubernetesClient *kubernetes.Client,
+	stores *providers,
+	signals *observability,
+	onRunFailed func(job *model.BackupJob, run *model.BackupRun),
+) (*service.BackupRunService, error) {
 	dynamicClient, err := dynamic.NewForConfig(kubernetesClient.RestConfig)
 	if err != nil {
 		return nil, fmt.Errorf("create dynamic kubernetes client: %w", err)
@@ -400,25 +407,29 @@ func newExecutor(configuration *Configuration, kubernetesClient *kubernetes.Clie
 	if err != nil {
 		return nil, fmt.Errorf("create workload client: %w", err)
 	}
-	backupExecutor, err := executor.New(&executor.Options{
+	backupRuns, err := service.NewBackupRunService(&service.BackupRunServiceOptions{
 		Repositories:        stores.repository,
 		Runs:                stores.runStore,
 		Workloads:           workloads,
 		Settings:            stores.settings,
+		Emitter:             signals.emitter,
+		MetricsRegisterer:   signals.registry,
 		PostgresBackupImage: configuration.PostgresBackupImage,
 		S3BackupImage:       configuration.S3BackupImage,
 		PVCBackupImage:      configuration.PVCBackupImage,
+		OnRunFailed:         onRunFailed,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("create executor: %w", err)
+		return nil, fmt.Errorf("create backup run service: %w", err)
 	}
-	return backupExecutor, nil
+	return backupRuns, nil
 }
 
-// startAlerting sends alert mails for failed runs and overdue jobs while SMTP_HOST is set.
-func startAlerting(ctx context.Context, configuration *Configuration, stores *providers, backupExecutor *executor.Executor) {
+// startAlerting sends alert mails for overdue jobs while SMTP_HOST is set and returns the hook that
+// mails failed runs; without SMTP_HOST it returns nil.
+func startAlerting(ctx context.Context, configuration *Configuration, stores *providers) func(job *model.BackupJob, run *model.BackupRun) {
 	if configuration.SMTPHost == "" {
-		return
+		return nil
 	}
 	mailer := &alert.Mailer{
 		Host:     configuration.SMTPHost,
@@ -435,13 +446,13 @@ func startAlerting(ctx context.Context, configuration *Configuration, stores *pr
 		stores.runStore,
 		time.Duration(configuration.AlertOverdueHours)*time.Hour,
 	)
-	backupExecutor.OnRunFailed = alerter.RunFailed
 	go func() {
 		if err := server.Recovering(func() error { alerter.Run(ctx); return nil })(); err != nil {
 			log.Error().Err(err).Msg("alerting stopped")
 		}
 	}()
 	log.Info().Strs("to", mailer.To).Msg("alert mails enabled")
+	return alerter.RunFailed
 }
 
 // watchChanges keeps the schedule and the repositories in step with the cluster: a backup job

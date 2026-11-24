@@ -16,7 +16,6 @@ import (
 	"github.com/go-cryo/cryo/internal/auth"
 	"github.com/go-cryo/cryo/internal/client/restic"
 	"github.com/go-cryo/cryo/internal/client/workload"
-	"github.com/go-cryo/cryo/internal/executor"
 	"github.com/go-cryo/cryo/internal/repository"
 	"github.com/go-cryo/cryo/internal/scheduler"
 	"github.com/go-cryo/cryo/internal/server"
@@ -134,21 +133,23 @@ func TestMain(m *testing.M) {
 	if err != nil {
 		fatal(ctx, "Failed to create workload client: %v\n", err)
 	}
-	exec, err := executor.New(&executor.Options{
+	backupRunService, err := service.NewBackupRunService(&service.BackupRunServiceOptions{
 		Repositories:        resticRepositories,
 		Runs:                backupRuns,
 		Workloads:           workloads,
 		Settings:            settingsRepository,
+		Emitter:             wideevent.EmitterFunc(func(*wideevent.Event) {}),
+		MetricsRegisterer:   prometheus.NewRegistry(),
 		PostgresBackupImage: psqlImage,
 		S3BackupImage:       s3Image,
 		PVCBackupImage:      pvcImage,
 	})
 	if err != nil {
-		fatal(ctx, "Failed to create executor: %v\n", err)
+		fatal(ctx, "Failed to create backup run service: %v\n", err)
 	}
 
 	// Create scheduler
-	sched = scheduler.NewScheduler(backupJobs, exec)
+	sched = scheduler.NewScheduler(backupJobs, backupRunService)
 	sched.Start()
 
 	hostService, err := service.NewHostService(&service.HostServiceOptions{Hosts: hosts, Repositories: resticRepositories})

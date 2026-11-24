@@ -1,0 +1,380 @@
+package service
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/go-cryo/cryo/internal/client/workload"
+	"github.com/go-cryo/cryo/internal/model"
+	wideevent "github.com/govengers/wide-event-logger"
+	"github.com/prometheus/client_golang/prometheus"
+	corev1 "k8s.io/api/core/v1"
+)
+
+// defaultStagingSize is the staging volume of a psql or s3 job without stagingSize.
+const defaultStagingSize = "1Gi"
+
+// BackupRunServiceOptions configures a BackupRunService.
+type BackupRunServiceOptions struct {
+	Repositories        resticRepositoryReader // required
+	Runs                activeRuns             // required
+	Workloads           workloads              // required
+	Settings            settingsReader         // optional; without it the defaults apply
+	Emitter             wideevent.Emitter      // required, receives one backup.run event per run
+	MetricsRegisterer   prometheus.Registerer  // required, receives the run metrics
+	PostgresBackupImage string
+	S3BackupImage       string
+	PVCBackupImage      string
+	// OnRunFailed, if set, is called after every failed run, scheduled or triggered.
+	OnRunFailed func(job *model.BackupJob, run *model.BackupRun)
+}
+
+// BackupRunService executes one backup of a job: it decides what the worker needs per backup type and
+// has the workload client run it.
+type BackupRunService struct {
+	repositories        resticRepositoryReader
+	runs                activeRuns
+	workloads           workloads
+	settings            settingsReader
+	emitter             wideevent.Emitter
+	metrics             *backupRunMetrics
+	postgresBackupImage string
+	s3BackupImage       string
+	pvcBackupImage      string
+	onRunFailed         func(job *model.BackupJob, run *model.BackupRun)
+}
+
+// NewBackupRunService builds the service from options and registers its metrics.
+func NewBackupRunService(options *BackupRunServiceOptions) (*BackupRunService, error) {
+	if options == nil || options.Repositories == nil || options.Runs == nil || options.Workloads == nil ||
+		options.Emitter == nil || options.MetricsRegisterer == nil {
+		return nil, errors.New("backup run service: Repositories, Runs, Workloads, Emitter and MetricsRegisterer are required")
+	}
+	metrics, err := newBackupRunMetrics(options.MetricsRegisterer)
+	if err != nil {
+		return nil, err
+	}
+	return &BackupRunService{
+		repositories:        options.Repositories,
+		runs:                options.Runs,
+		workloads:           options.Workloads,
+		settings:            options.Settings,
+		emitter:             options.Emitter,
+		metrics:             metrics,
+		postgresBackupImage: options.PostgresBackupImage,
+		s3BackupImage:       options.S3BackupImage,
+		pvcBackupImage:      options.PVCBackupImage,
+		onRunFailed:         options.OnRunFailed,
+	}, nil
+}
+
+// RunName names a run, and with it the run's worker Job, after the backup type, the job and the start
+// second.
+func RunName(job *model.BackupJob, started time.Time) string {
+	return fmt.Sprintf("cryo-%s-%s-%s", job.Type, job.Name, started.Format("20060102-150405"))
+}
+
+// Execute runs one backup of job as the run runName and returns the finished run. It is the unit of
+// work of the run (LOG-001): one backup.run event, the run metrics and, on failure, OnRunFailed.
+func (s *BackupRunService) Execute(ctx context.Context, job *model.BackupJob, runName string) (*model.BackupRun, error) {
+	started := time.Now()
+	event := wideevent.Begin(s.emitter, "backup.run").
+		String("backup.job", job.Namespace+"/"+job.Name).
+		String("backup.type", string(job.Type)).
+		String("backup.run", runName)
+	defer event.Emit()
+
+	// The active run is never changed after SetActive: readers may hold it while the run goes on.
+	s.runs.SetActive(&model.BackupRun{
+		JobName: job.Name, Namespace: job.Namespace, Name: runName, Status: model.BackupRunStatusRunning, StartTime: &started,
+	})
+	err := s.execute(wideevent.NewContext(ctx, event), job, runName)
+	s.runs.ClearActive(job.Namespace, job.Name)
+
+	ended := time.Now()
+	run := &model.BackupRun{
+		JobName: job.Name, Namespace: job.Namespace, Name: runName, Status: model.BackupRunStatusSucceeded,
+		StartTime: &started, EndTime: &ended,
+	}
+	s.metrics.observe(job.Type, err, ended.Sub(started))
+	if err != nil {
+		run.Status = model.BackupRunStatusFailed
+		run.Message = err.Error()
+		event.Failure(err).Int("backup.message_bytes", len(run.Message))
+		if s.onRunFailed != nil {
+			s.onRunFailed(job, run)
+		}
+		return run, err
+	}
+	event.Success()
+	return run, nil
+}
+
+// execute runs the backup of the job's type. A panic becomes the run's error, so the run is recorded
+// and alerted like any other failure (CON-001).
+func (s *BackupRunService) execute(ctx context.Context, job *model.BackupJob, runName string) (err error) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			err = fmt.Errorf("backup run panicked: %v", recovered)
+		}
+	}()
+	switch job.Type {
+	case model.BackupJobTypePostgres, model.BackupJobTypeS3:
+		return s.runStaged(ctx, job, runName)
+	case model.BackupJobTypePVC:
+		return s.backupClaim(ctx, job, runName)
+	default:
+		return fmt.Errorf("unknown backup job type: %s", job.Type)
+	}
+}
+
+// runStaged creates the staging PVC, runs the worker on it and deletes the PVC whatever the outcome.
+func (s *BackupRunService) runStaged(ctx context.Context, job *model.BackupJob, runName string) error {
+	resticRepository, err := s.resolveRepository(ctx, job)
+	if err != nil {
+		return err
+	}
+	staged, err := s.stagedWorker(job, resticRepository)
+	if err != nil {
+		return err
+	}
+	settings := s.currentSettings(ctx)
+	claim := stagingClaim(job, runName, staged, settings)
+	wideevent.FromContext(ctx).String("backup.staging_size", claim.Size).String("backup.staging_storage_class", claim.StorageClassName)
+	if err := s.workloads.CreateStagingClaim(ctx, claim); err != nil {
+		return fmt.Errorf("creating staging PVC: %w", err)
+	}
+	defer s.workloads.DeleteClaim(ctx, claim.Namespace, claim.Name)
+	return s.workloads.RunWorkerJob(ctx, stagedWorkerJob(job, runName, staged, claim.Name, settings))
+}
+
+// stagedWorker picks the worker of a psql or s3 job.
+func (s *BackupRunService) stagedWorker(job *model.BackupJob, resticRepository *model.ResticRepository) (*stagedRun, error) {
+	if job.Type == model.BackupJobTypePostgres {
+		return postgresWorker(job, resticRepository, cmp.Or(job.Image, s.postgresBackupImage))
+	}
+	return s3Worker(job, resticRepository, cmp.Or(job.Image, s.s3BackupImage))
+}
+
+func (s *BackupRunService) resolveRepository(ctx context.Context, job *model.BackupJob) (*model.ResticRepository, error) {
+	namespace, name, found := strings.Cut(job.RepositoryRef, "/")
+	if !found {
+		return nil, fmt.Errorf("invalid repositoryRef format: %s", job.RepositoryRef)
+	}
+	resticRepository, err := s.repositories.Get(ctx, namespace, name)
+	if err != nil {
+		return nil, fmt.Errorf("resolving repository %s: %w", job.RepositoryRef, err)
+	}
+	return resticRepository, nil
+}
+
+// currentSettings reads the settings once per run. Without them, or when the read fails, the defaults
+// apply; a failed read is recorded on the wide event.
+func (s *BackupRunService) currentSettings(ctx context.Context) *model.Settings {
+	if s.settings == nil {
+		return model.DefaultSettings()
+	}
+	settings, err := s.settings.Get(ctx)
+	if err != nil {
+		wideevent.FromContext(ctx).Err("backup.settings_error", err)
+		return model.DefaultSettings()
+	}
+	if settings.JobTTLSeconds <= 0 {
+		settings.JobTTLSeconds = model.DefaultJobTTLSeconds
+	}
+	return settings
+}
+
+// stagedRun is a worker that writes its dump to a staging volume before restic reads it.
+type stagedRun struct {
+	image            string
+	env              []corev1.EnvVar
+	size             string // empty means defaultStagingSize
+	storageClassName string // empty means the settings' default storage class
+	tempDirectory    string // under /staging, passed as TEMP_DIR
+}
+
+// postgresWorker is the worker of a psql job: pg_dump into the staging volume, then restic.
+func postgresWorker(job *model.BackupJob, resticRepository *model.ResticRepository, image string) (*stagedRun, error) {
+	postgres := job.Postgres
+	if postgres == nil {
+		return nil, errors.New("psql config is required for psql backup job")
+	}
+	if postgres.CredentialSecretRef == "" {
+		return nil, errors.New("psql credentialSecretRef is required")
+	}
+	env := repositoryEnv(resticRepository)
+	env = append(env, postgresEnv(postgres.CredentialSecretRef)...)
+	env = append(env, retentionEnv(job.Retention)...)
+	return &stagedRun{
+		image:            image,
+		env:              env,
+		size:             postgres.StagingSize,
+		storageClassName: postgres.StagingStorageClassName,
+		tempDirectory:    "/staging/psql-backup",
+	}, nil
+}
+
+// s3Worker is the worker of an s3 job: mirror the bucket into the staging volume, then restic.
+func s3Worker(job *model.BackupJob, resticRepository *model.ResticRepository, image string) (*stagedRun, error) {
+	bucket := job.S3
+	if bucket == nil {
+		return nil, errors.New("s3 config is required for s3 backup job")
+	}
+	env := repositoryEnv(resticRepository)
+	env = append(env,
+		corev1.EnvVar{Name: "S3_ENDPOINT", Value: bucket.Endpoint},
+		corev1.EnvVar{Name: "S3_BUCKET", Value: bucket.Bucket},
+	)
+	if credentials := bucket.CredentialsSecretRef; credentials != nil {
+		env = append(env,
+			secretEnv("S3_ACCESS_KEY", credentials.Name, credentials.AccessKeyKey, false),
+			secretEnv("S3_SECRET_KEY", credentials.Name, credentials.SecretKeyKey, false),
+		)
+	}
+	env = append(env, retentionEnv(job.Retention)...)
+	return &stagedRun{
+		image:            image,
+		env:              env,
+		size:             bucket.StagingSize,
+		storageClassName: bucket.StagingStorageClassName,
+		tempDirectory:    "/staging/s3-backup",
+	}, nil
+}
+
+// stagingClaim is the staging PVC of a run: the job's size and class, else the defaults.
+func stagingClaim(job *model.BackupJob, runName string, staged *stagedRun, settings *model.Settings) *workload.StagingClaim {
+	return &workload.StagingClaim{
+		Namespace:        job.Namespace,
+		Name:             runName + "-staging",
+		Size:             cmp.Or(staged.size, defaultStagingSize),
+		StorageClassName: cmp.Or(staged.storageClassName, settings.DefaultStorageClassName),
+	}
+}
+
+// stagedWorkerJob is the worker Job of a staged run with the staging PVC mounted at /staging.
+func stagedWorkerJob(job *model.BackupJob, runName string, staged *stagedRun, claimName string, settings *model.Settings) *workload.WorkerJob {
+	return &workload.WorkerJob{
+		Namespace:     job.Namespace,
+		Name:          runName,
+		BackupJobName: job.Name,
+		Image:         staged.image,
+		TTLSeconds:    settings.JobTTLSeconds,
+		Env:           append(staged.env, corev1.EnvVar{Name: "TEMP_DIR", Value: staged.tempDirectory}),
+		Volumes: []corev1.Volume{{
+			Name:         "staging",
+			VolumeSource: corev1.VolumeSource{PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: claimName}},
+		}},
+		VolumeMounts: []corev1.VolumeMount{{Name: "staging", MountPath: "/staging"}},
+	}
+}
+
+func secretEnv(name, secretName, key string, optional bool) corev1.EnvVar {
+	selector := &corev1.SecretKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: secretName}, Key: key}
+	if optional {
+		selector.Optional = &optional
+	}
+	return corev1.EnvVar{Name: name, ValueFrom: &corev1.EnvVarSource{SecretKeyRef: selector}}
+}
+
+func postgresEnv(secretName string) []corev1.EnvVar {
+	return []corev1.EnvVar{
+		secretEnv("POSTGRES_HOSTNAME", secretName, "hostname", false),
+		secretEnv("POSTGRES_USERNAME", secretName, "username", false),
+		secretEnv("POSTGRES_DATABASE", secretName, "database", false),
+		secretEnv("POSTGRES_PASSWORD", secretName, "password", false),
+		secretEnv("POSTGRES_PORT", secretName, "port", true),
+	}
+}
+
+// repositoryEnv points the worker at the restic repository. The AWS credentials come from the host
+// Secret, or from the repository Secret in the legacy format.
+func repositoryEnv(resticRepository *model.ResticRepository) []corev1.EnvVar {
+	credentialSecret := cmp.Or(resticRepository.HostSecretName, resticRepository.Name)
+	return []corev1.EnvVar{
+		{Name: "RESTIC_REPOSITORY", Value: resticRepository.URL},
+		secretEnv("RESTIC_PASSWORD", resticRepository.Name, "RESTIC_PASSWORD", false),
+		secretEnv("AWS_ACCESS_KEY_ID", credentialSecret, "AWS_ACCESS_KEY_ID", true),
+		secretEnv("AWS_SECRET_ACCESS_KEY", credentialSecret, "AWS_SECRET_ACCESS_KEY", true),
+		secretEnv("AWS_DEFAULT_REGION", credentialSecret, "AWS_DEFAULT_REGION", true),
+	}
+}
+
+func retentionEnv(retention *model.RetentionPolicy) []corev1.EnvVar {
+	if retention == nil {
+		return nil
+	}
+	var env []corev1.EnvVar
+	for _, keep := range []struct {
+		name  string
+		value int
+	}{
+		{"KEEP_LAST", retention.KeepLast},
+		{"KEEP_DAILY", retention.KeepDaily},
+		{"KEEP_WEEKLY", retention.KeepWeekly},
+		{"KEEP_MONTHLY", retention.KeepMonthly},
+	} {
+		if keep.value > 0 {
+			env = append(env, corev1.EnvVar{Name: keep.name, Value: strconv.Itoa(keep.value)})
+		}
+	}
+	return env
+}
+
+// backupRunMetrics count the runs per type and outcome and time them (MET-006).
+type backupRunMetrics struct {
+	runs     *prometheus.CounterVec
+	duration *prometheus.HistogramVec
+}
+
+func newBackupRunMetrics(registerer prometheus.Registerer) (*backupRunMetrics, error) {
+	metrics := &backupRunMetrics{
+		runs: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "cryo_backup_runs_total",
+			Help: "Backup runs by backup type and outcome (success, failure).",
+		}, []string{"type", "outcome"}),
+		duration: prometheus.NewHistogramVec(prometheus.HistogramOpts{
+			Name:    "cryo_backup_run_duration_seconds",
+			Help:    "Duration of backup runs by backup type, from start to the worker's end.",
+			Buckets: prometheus.ExponentialBuckets(30, 2, 12), // 30 s to about 17 h
+		}, []string{"type"}),
+	}
+	for _, collector := range []prometheus.Collector{metrics.runs, metrics.duration} {
+		if err := registerer.Register(collector); err != nil {
+			return nil, fmt.Errorf("register backup run metrics: %w", err)
+		}
+	}
+	return metrics, nil
+}
+
+func (m *backupRunMetrics) observe(backupType model.BackupJobType, err error, duration time.Duration) {
+	outcome := wideevent.OutcomeSuccess
+	if err != nil {
+		outcome = wideevent.OutcomeFailure
+	}
+	m.runs.WithLabelValues(string(backupType), outcome).Inc()
+	m.duration.WithLabelValues(string(backupType)).Observe(duration.Seconds())
+}
+
+// activeRuns tracks the run each backup job is executing.
+type activeRuns interface {
+	SetActive(run *model.BackupRun)
+	ClearActive(namespace, jobName string)
+}
+
+// workloads runs the Kubernetes side of a backup.
+type workloads interface {
+	CreateStagingClaim(ctx context.Context, claim *workload.StagingClaim) error
+	DeleteClaim(ctx context.Context, namespace, name string)
+	GetClaim(ctx context.Context, namespace, name string) (*corev1.PersistentVolumeClaim, error)
+	CreateSnapshotClaim(ctx context.Context, claim *workload.SnapshotClaim) error
+	CreateVolumeSnapshot(ctx context.Context, snapshot *workload.VolumeSnapshot) error
+	WaitForVolumeSnapshot(ctx context.Context, namespace, name string) error
+	PruneVolumeSnapshots(ctx context.Context, namespace, backupJobName string, keep int)
+	RunWorkerJob(ctx context.Context, worker *workload.WorkerJob) error
+}
