@@ -2,10 +2,10 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/gin-contrib/cors"
 	"github.com/gin-gonic/gin"
@@ -19,6 +19,8 @@ import (
 	"github.com/go-cryo/cryo/internal/scheduler"
 	"github.com/go-cryo/cryo/internal/settings"
 	"github.com/go-cryo/cryo/internal/web"
+	wideevent "github.com/govengers/wide-event-logger"
+	"github.com/govengers/wide-event-logger/ginadapter"
 	"github.com/rs/zerolog/log"
 )
 
@@ -29,8 +31,9 @@ type ServerOptions struct {
 	ApiBaseUrl         string
 	StaticHosting      bool
 	UiProxyUrl         string
-	AccessLogs         []string
 	HealthEndpoint     string
+	Emitter            wideevent.Emitter // receives the wide event of every request; required
+	LogUIRequests      bool              // keeps the events of UI asset requests (ACCESS_LOGS=ui)
 	HostProvider       repositoryhost.Provider
 	RepositoryProvider repository.Provider
 	ResticService      *restic.Service
@@ -58,8 +61,8 @@ type Server struct {
 }
 
 func NewServer(options *ServerOptions) (*Server, error) {
-	if options == nil {
-		return nil, fmt.Errorf("server options cannot be nil")
+	if options == nil || options.Emitter == nil {
+		return nil, errors.New("server options with an Emitter are required")
 	}
 
 	server := &Server{
@@ -81,9 +84,13 @@ func NewServer(options *ServerOptions) (*Server, error) {
 	}
 
 	engine := gin.New()
+	wideEvents, err := ginadapter.NewMiddleware(wideEventOptions(options))
+	if err != nil {
+		return nil, fmt.Errorf("create wide event middleware: %w", err)
+	}
 
 	server.Engine = engine
-	server.Engine.Use(gin.Recovery(), server.zeroLogger())
+	server.Engine.Use(recovery(), wideEvents)
 	server.HttpServer = &http.Server{
 		Addr:    fmt.Sprintf(":%d", options.Port),
 		Handler: engine,
@@ -211,49 +218,4 @@ func (s *Server) Run() error {
 
 func (s *Server) Shutdown(ctx context.Context) {
 	s.HttpServer.Shutdown(ctx)
-}
-
-func (s *Server) accessLogEnabled(category string) bool {
-	for _, c := range s.Options.AccessLogs {
-		if strings.TrimSpace(c) == category {
-			return true
-		}
-	}
-	return false
-}
-
-func (s *Server) isAPIRequest(path string) bool {
-	return strings.HasPrefix(path, "/api/") || strings.HasPrefix(path, "/ws")
-}
-
-func (s *Server) zeroLogger() gin.HandlerFunc {
-	logAPI := s.accessLogEnabled("api")
-	logUI := s.accessLogEnabled("ui")
-
-	return func(c *gin.Context) {
-		start := time.Now()
-		path := c.Request.URL.Path
-		method := c.Request.Method
-
-		c.Next()
-
-		isAPI := s.isAPIRequest(path)
-		if isAPI && !logAPI {
-			return
-		}
-		if !isAPI && !logUI {
-			return
-		}
-
-		status := c.Writer.Status()
-		latency := time.Since(start)
-
-		log.Trace().
-			Str("method", method).
-			Str("path", path).
-			Int("status", status).
-			Str("client_ip", c.ClientIP()).
-			Str("latency", latency.String()).
-			Msg("http_request")
-	}
 }

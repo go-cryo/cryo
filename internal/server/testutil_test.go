@@ -13,6 +13,7 @@ import (
 	"github.com/go-cryo/cryo/internal/repository"
 	"github.com/go-cryo/cryo/internal/repositoryhost"
 	"github.com/go-cryo/cryo/internal/settings"
+	wideevent "github.com/govengers/wide-event-logger"
 )
 
 func init() {
@@ -254,6 +255,8 @@ func (m *mockSettingsProvider) Update(_ context.Context, req *settings.UpdateSet
 
 // --- Test Server Helper ---
 
+var discardEvents = wideevent.EmitterFunc(func(*wideevent.Event) {})
+
 type testServer struct {
 	router           *gin.Engine
 	hostProvider     *mockHostProvider
@@ -276,6 +279,7 @@ func setupTestServer(t *testing.T) *testServer {
 		Port:           0,
 		ApiBaseUrl:     "/api/v1",
 		StaticHosting:  false,
+		Emitter:        discardEvents,
 		HealthEndpoint: "/health",
 		HostProvider:   hp,
 		RepositoryProvider: rp,
@@ -378,6 +382,7 @@ func setupTestServerNoScheduler(t *testing.T) *testServer {
 		Port:               0,
 		ApiBaseUrl:         "/api/v1",
 		StaticHosting:      false,
+		Emitter:            discardEvents,
 		HealthEndpoint:     "/health",
 		HostProvider:       hp,
 		RepositoryProvider: rp,

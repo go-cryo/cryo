@@ -5,10 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/govengers/config/v2"
+	wideevent "github.com/govengers/wide-event-logger"
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 	"github.com/rs/zerolog/pkgerrors"
@@ -99,6 +101,10 @@ func run() error {
 	}
 	config.Print()
 	setupLogging(configuration)
+	emitter, err := newEmitter(configuration)
+	if err != nil {
+		return err
+	}
 
 	kubernetesClient, err := kubernetes.NewClient(&kubernetes.ClientOptions{
 		Namespace:      configuration.TargetNamespace,
@@ -124,7 +130,7 @@ func run() error {
 	}
 	backupScheduler.Start()
 
-	apiServer, err := newServer(configuration, kubernetesClient, stores, backupScheduler)
+	apiServer, err := newServer(configuration, emitter, kubernetesClient, stores, backupScheduler)
 	if err != nil {
 		return err
 	}
@@ -235,6 +241,18 @@ func setupLogging(configuration *Configuration) {
 		logger = logger.Output(zerolog.ConsoleWriter{Out: os.Stdout, TimeFormat: timeLayout})
 	}
 	log.Logger = logger.With().Caller().Logger()
+}
+
+// newEmitter writes wide events as JSON lines, or as readable blocks in development (LOG-013).
+func newEmitter(configuration *Configuration) (wideevent.Emitter, error) {
+	if !configuration.DevMode {
+		return wideevent.NewJSONEmitter(nil), nil
+	}
+	devEmitter, err := wideevent.NewDevEmitter(nil)
+	if err != nil {
+		return nil, fmt.Errorf("create dev emitter: %w", err)
+	}
+	return devEmitter, nil
 }
 
 func newProviders(kubernetesClient *kubernetes.Client, namespace string) *providers {
@@ -349,12 +367,19 @@ func initializeRepository(ctx context.Context, stores *providers, namespace, nam
 	log.Info().Str("namespace", namespace).Str("name", name).Msg("repository initialized successfully")
 }
 
-func newServer(configuration *Configuration, kubernetesClient *kubernetes.Client, stores *providers, backupScheduler *scheduler.Scheduler) (*server.Server, error) {
+func newServer(
+	configuration *Configuration,
+	emitter wideevent.Emitter,
+	kubernetesClient *kubernetes.Client,
+	stores *providers,
+	backupScheduler *scheduler.Scheduler,
+) (*server.Server, error) {
 	apiServer, err := server.NewServer(&server.ServerOptions{
 		ServiceVersion:     version,
 		DevMode:            configuration.DevMode,
 		Port:               configuration.Port,
-		AccessLogs:         configuration.AccessLogs,
+		Emitter:            emitter,
+		LogUIRequests:      slices.Contains(configuration.AccessLogs, "ui"),
 		ApiBaseUrl:         configuration.APIBaseURL,
 		HealthEndpoint:     configuration.HealthEndpoint,
 		StaticHosting:      configuration.StaticHosting,

@@ -21,6 +21,7 @@ import (
 	"github.com/go-cryo/cryo/internal/scheduler"
 	"github.com/go-cryo/cryo/internal/server"
 	"github.com/go-cryo/cryo/internal/settings"
+	wideevent "github.com/govengers/wide-event-logger"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/dynamic"
@@ -127,6 +128,7 @@ func TestMain(m *testing.M) {
 		ApiBaseUrl:         "/api/v1",
 		HealthEndpoint:     "/health",
 		StaticHosting:      false,
+		Emitter:            wideevent.EmitterFunc(func(*wideevent.Event) {}),
 		HostProvider:       hostProvider,
 		RepositoryProvider: repoProvider,
 		BackupJobProvider:  bjProvider,
