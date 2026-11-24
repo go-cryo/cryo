@@ -2,6 +2,7 @@ package kubernetes
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"net"
@@ -35,9 +36,15 @@ var (
 
 func roundTrip(t *testing.T, flaky *flakyTransport, method string) error {
 	t.Helper()
-	rt := &retryTransport{next: flaky, attempts: 3}
-	req, _ := http.NewRequest(method, "https://apiserver/api/v1/namespaces/ops/configmaps", bytes.NewReader([]byte(`{"x":1}`)))
-	_, err := rt.RoundTrip(req)
+	transport := &retryTransport{next: flaky, attempts: 3}
+	request, err := http.NewRequestWithContext(context.Background(), method, "https://apiserver/api/v1/namespaces/ops/configmaps", bytes.NewReader([]byte(`{"x":1}`)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	response, err := transport.RoundTrip(request)
+	if response != nil {
+		_ = response.Body.Close()
+	}
 	return err
 }
 
@@ -55,19 +62,19 @@ func TestRetryTransport(t *testing.T) {
 		{"post does not retry once the request may have been sent", http.MethodPost, []error{errLost}, 1, true},
 		{"gives up after max attempts", http.MethodGet, []error{errLost, errLost, errLost, errLost}, 3, true},
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			flaky := &flakyTransport{errs: tt.errs}
-			err := roundTrip(t, flaky, tt.method)
-			if flaky.calls != tt.wantCalls {
-				t.Errorf("calls = %d, want %d", flaky.calls, tt.wantCalls)
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			flaky := &flakyTransport{errs: test.errs}
+			err := roundTrip(t, flaky, test.method)
+			if flaky.calls != test.wantCalls {
+				t.Errorf("calls = %d, want %d", flaky.calls, test.wantCalls)
 			}
-			if (err != nil) != tt.wantErr {
-				t.Errorf("err = %v, wantErr %v", err, tt.wantErr)
+			if (err != nil) != test.wantErr {
+				t.Errorf("err = %v, wantErr %v", err, test.wantErr)
 			}
-			for i, b := range flaky.bodies {
-				if b != `{"x":1}` {
-					t.Errorf("attempt %d sent body %q, want the full body on every retry", i+1, b)
+			for index, body := range flaky.bodies {
+				if body != `{"x":1}` {
+					t.Errorf("attempt %d sent body %q, want the full body on every retry", index+1, body)
 				}
 			}
 		})

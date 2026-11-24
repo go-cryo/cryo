@@ -111,18 +111,19 @@ func run() error {
 	config.Print()
 	setupLogging(configuration)
 
-	kubernetesClient, err := kubernetes.NewClient(&kubernetes.ClientOptions{
-		Namespace:      configuration.TargetNamespace,
-		KubeconfigPath: configuration.KubeconfigPath,
-	})
+	emitter, err := newEmitter(configuration)
 	if err != nil {
-		return fmt.Errorf("create kubernetes client: %w", err)
+		return err
+	}
+	kubernetesClient, watches, err := newKubernetes(configuration, emitter)
+	if err != nil {
+		return err
 	}
 	stores, err := newProviders(kubernetesClient, configuration.TargetNamespace)
 	if err != nil {
 		return err
 	}
-	signals, err := newObservability(configuration, kubernetesClient)
+	signals, err := newObservability(configuration, emitter, kubernetesReady(kubernetesClient, watches))
 	if err != nil {
 		return err
 	}
@@ -134,12 +135,11 @@ func run() error {
 	backupScheduler := scheduler.NewScheduler(stores.backupJob, backupExecutor)
 	startAlerting(ctx, configuration, stores, backupExecutor)
 
-	if err := startNotifier(kubernetesClient, signals.emitter, stores, backupScheduler); err != nil {
+	// The informers' first list schedules every job and probes every repository.
+	if err := watchChanges(watches, emitter, stores, backupScheduler); err != nil {
 		return err
 	}
-	if err := backupScheduler.SyncAll(ctx); err != nil {
-		log.Error().Err(err).Msg("error syncing backup job schedules")
-	}
+	watches.Start(ctx)
 	backupScheduler.Start()
 
 	apiServer, err := newServer(configuration, signals, kubernetesClient, stores, backupScheduler)
@@ -301,13 +301,9 @@ type observability struct {
 	probes        *health.Health
 }
 
-// newObservability builds the emitter, the metrics registry and server on METRICS_PORT (MET-001,
-// MET-002), and the probes, whose readiness needs the apiserver (LAY-004).
-func newObservability(configuration *Configuration, kubernetesClient *kubernetes.Client) (*observability, error) {
-	emitter, err := newEmitter(configuration)
-	if err != nil {
-		return nil, err
-	}
+// newObservability builds the metrics registry and server on METRICS_PORT (MET-001, MET-002) and the
+// probes, whose readiness is ready (LAY-004).
+func newObservability(configuration *Configuration, emitter wideevent.Emitter, ready health.Check) (*observability, error) {
 	registry := telemetry.NewRegistry()
 	metricsServer, err := telemetry.NewMetricsServer(&telemetry.MetricsServerOptions{
 		Registry: registry,
@@ -317,7 +313,7 @@ func newObservability(configuration *Configuration, kubernetesClient *kubernetes
 		return nil, fmt.Errorf("create metrics server: %w", err)
 	}
 	probes, err := health.New(&health.Options{
-		Checks: map[string]health.Check{"kubernetes": kubernetesClient.Ping},
+		Checks: map[string]health.Check{"kubernetes": ready},
 		OnCheckFailure: func(name string, err error) {
 			wideevent.Begin(emitter, "readiness.check").String("check", name).Failure(err).Emit()
 		},
@@ -326,6 +322,34 @@ func newObservability(configuration *Configuration, kubernetesClient *kubernetes
 		return nil, fmt.Errorf("create health probes: %w", err)
 	}
 	return &observability{emitter: emitter, registry: registry, metricsServer: metricsServer, probes: probes}, nil
+}
+
+// newKubernetes connects to the apiserver and builds the informers over the watched namespace.
+func newKubernetes(configuration *Configuration, emitter wideevent.Emitter) (*kubernetes.Client, *kubernetes.Informers, error) {
+	kubernetesClient, err := kubernetes.NewClient(&kubernetes.ClientOptions{KubeconfigPath: configuration.KubeconfigPath})
+	if err != nil {
+		return nil, nil, fmt.Errorf("create kubernetes client: %w", err)
+	}
+	watches, err := kubernetes.NewInformers(&kubernetes.InformersOptions{
+		ClientSet: kubernetesClient.ClientSet,
+		Namespace: configuration.TargetNamespace,
+		Emitter:   emitter,
+	})
+	if err != nil {
+		return nil, nil, fmt.Errorf("create informers: %w", err)
+	}
+	return kubernetesClient, watches, nil
+}
+
+// kubernetesReady is the readiness check: the informers delivered their first list and the apiserver
+// answers.
+func kubernetesReady(kubernetesClient *kubernetes.Client, watches *kubernetes.Informers) health.Check {
+	return func(ctx context.Context) error {
+		if !watches.Synced() {
+			return errors.New("informers have not synced yet")
+		}
+		return kubernetesClient.Ping(ctx)
+	}
 }
 
 // newEmitter writes wide events as JSON lines, or as readable blocks in development (LOG-013).
@@ -428,29 +452,21 @@ func startAlerting(ctx context.Context, configuration *Configuration, stores *pr
 	log.Info().Strs("to", mailer.To).Msg("alert mails enabled")
 }
 
-func startNotifier(kubernetesClient *kubernetes.Client, emitter wideevent.Emitter, stores *providers, backupScheduler *scheduler.Scheduler) error {
-	ensureRepositoryInitialized := func(namespace, name string) {
-		initializeRepository(emitter, stores, namespace, name)
-	}
-	err := kubernetesClient.StartNotifier(&kubernetes.NotifierOptions{
-		BackupJob: &kubernetes.WatchCallbacks{
-			OnAdd: func(namespace, name string) {
-				backupScheduler.SyncJob(context.Background(), namespace, name)
-			},
-			OnUpdate: func(namespace, name string) {
-				backupScheduler.SyncJob(context.Background(), namespace, name)
-			},
-			OnDelete: backupScheduler.RemoveJob,
-		},
-		Repository: &kubernetes.WatchCallbacks{
-			OnAdd:    ensureRepositoryInitialized,
-			OnUpdate: ensureRepositoryInitialized,
-		},
+// watchChanges keeps the schedule and the repositories in step with the cluster: a backup job
+// ConfigMap that appears or changes is (re)scheduled, one that goes is unscheduled, and a repository
+// that appears or changes is initialized when restic finds nothing there.
+func watchChanges(watches *kubernetes.Informers, emitter wideevent.Emitter, stores *providers, backupScheduler *scheduler.Scheduler) error {
+	syncJob := func(namespace, name string) { backupScheduler.SyncJob(context.Background(), namespace, name) }
+	err := watches.Watch(kubernetes.ResourceBackupJobs, kubernetes.Handlers{
+		OnAdd:    syncJob,
+		OnUpdate: syncJob,
+		OnDelete: backupScheduler.RemoveJob,
 	})
 	if err != nil {
-		return fmt.Errorf("start kubernetes notifier: %w", err)
+		return err
 	}
-	return nil
+	initialize := func(namespace, name string) { initializeRepository(emitter, stores, namespace, name) }
+	return watches.Watch(kubernetes.ResourceRepositories, kubernetes.Handlers{OnAdd: initialize, OnUpdate: initialize})
 }
 
 // initializeRepository is the unit of work for one repository event: restic init when the repository

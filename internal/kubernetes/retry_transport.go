@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/rs/zerolog/log"
+	wideevent "github.com/govengers/wide-event-logger"
 )
 
 // retryTransport retries apiserver requests that failed at the transport level.
@@ -25,42 +25,42 @@ func newRetryTransport(next http.RoundTripper) http.RoundTripper {
 	return &retryTransport{next: next, attempts: 5, backoff: time.Second}
 }
 
-func (t *retryTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+func (t *retryTransport) RoundTrip(request *http.Request) (*http.Response, error) {
 	delay := t.backoff
 	for attempt := 1; ; attempt++ {
-		resp, err := t.next.RoundTrip(req)
-		if err == nil || attempt >= t.attempts || !retryable(req, err) {
-			return resp, err
+		response, err := t.next.RoundTrip(request)
+		if err == nil || attempt >= t.attempts || !retryable(request, err) {
+			return response, err
 		}
 
 		// The failed attempt consumed the body; a retry needs a fresh one.
-		if req.Body != nil && req.Body != http.NoBody {
-			if req.GetBody == nil {
-				return resp, err
+		if request.Body != nil && request.Body != http.NoBody {
+			if request.GetBody == nil {
+				return response, err
 			}
-			body, bodyErr := req.GetBody()
-			if bodyErr != nil {
-				return resp, err
+			body, bodyError := request.GetBody()
+			if bodyError != nil {
+				return response, err
 			}
-			req = req.Clone(req.Context())
-			req.Body = body
+			request = request.Clone(request.Context())
+			request.Body = body
 		}
 
-		log.Warn().Err(err).Str("method", req.Method).Str("path", req.URL.Path).Int("attempt", attempt).Msg("apiserver request failed, retrying")
+		recordRetry(request, attempt, err)
 		select {
-		case <-req.Context().Done():
-			return nil, req.Context().Err()
+		case <-request.Context().Done():
+			return nil, request.Context().Err()
 		case <-time.After(delay):
 		}
 		delay *= 2
 	}
 }
 
-func retryable(req *http.Request, err error) bool {
-	if req.Context().Err() != nil {
+func retryable(request *http.Request, err error) bool {
+	if request.Context().Err() != nil {
 		return false
 	}
-	if req.Method == http.MethodGet || req.Method == http.MethodHead {
+	if request.Method == http.MethodGet || request.Method == http.MethodHead {
 		return true
 	}
 	return notSent(err)
@@ -68,10 +68,19 @@ func retryable(req *http.Request, err error) bool {
 
 // notSent reports errors raised before any request bytes reached the server.
 func notSent(err error) bool {
-	var opErr *net.OpError
-	if errors.As(err, &opErr) && opErr.Op == "dial" {
+	var operationError *net.OpError
+	if errors.As(err, &operationError) && operationError.Op == "dial" {
 		return true
 	}
 	// net/http's tlsHandshakeTimeoutError is unexported; match its message.
 	return strings.Contains(err.Error(), "TLS handshake timeout")
+}
+
+// recordRetry notes the latest retried apiserver request on the wide event of the unit of work.
+func recordRetry(request *http.Request, attempt int, err error) {
+	wideevent.FromContext(request.Context()).
+		String("kubernetes.retry.method", request.Method).
+		String("kubernetes.retry.path", request.URL.Path).
+		Int("kubernetes.retry.attempts", attempt).
+		Err("kubernetes.retry.error", err)
 }
