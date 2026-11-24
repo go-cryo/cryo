@@ -1,0 +1,79 @@
+# govengers/standards profile (README "Profiles"). Every exception names the rule and why.
+profile: service
+exceptions:
+  - rule: DAT-002
+    reason: >-
+      cryo has no database: its state is Kubernetes objects (Secrets, ConfigMaps, batch Jobs) that operators manage
+      through GitOps; the repository layer talks to the Kubernetes API, invariants are enforced by Kubernetes
+      (unique names) and by the service layer
+  - rule: DAT-005
+    reason: >-
+      cryo has no database: its state is Kubernetes objects (Secrets, ConfigMaps, batch Jobs) that operators manage
+      through GitOps; the repository layer talks to the Kubernetes API, invariants are enforced by Kubernetes
+      (unique names) and by the service layer
+  - rule: DAT-006
+    reason: >-
+      cryo has no database: its state is Kubernetes objects (Secrets, ConfigMaps, batch Jobs) that operators manage
+      through GitOps; the repository layer talks to the Kubernetes API, invariants are enforced by Kubernetes
+      (unique names) and by the service layer
+  - rule: DAT-007
+    reason: >-
+      cryo has no database: its state is Kubernetes objects (Secrets, ConfigMaps, batch Jobs) that operators manage
+      through GitOps; the repository layer talks to the Kubernetes API, invariants are enforced by Kubernetes
+      (unique names) and by the service layer
+  - rule: DAT-015
+    reason: >-
+      cryo has no database: its state is Kubernetes objects (Secrets, ConfigMaps, batch Jobs) that operators manage
+      through GitOps; the repository layer talks to the Kubernetes API, invariants are enforced by Kubernetes
+      (unique names) and by the service layer
+  - rule: DAT-016
+    reason: >-
+      cryo has no database: its state is Kubernetes objects (Secrets, ConfigMaps, batch Jobs) that operators manage
+      through GitOps; the repository layer talks to the Kubernetes API, invariants are enforced by Kubernetes
+      (unique names) and by the service layer
+  - rule: DAT-009
+    reason: >-
+      lists are label-selected objects of the watched namespace (tens of items); livewire typed lists carry no
+      paging or sort, the UI sorts client side
+  - rule: API-006
+    reason: >-
+      lists are label-selected objects of the watched namespace (tens of items); livewire typed lists carry no
+      paging or sort, the UI sorts client side
+  - rule: API-007
+    reason: >-
+      lists are label-selected objects of the watched namespace (tens of items); livewire typed lists carry no
+      paging or sort, the UI sorts client side
+  - rule: INT-001
+    reason: >-
+      the Kubernetes API has no transactions; every mutation is recorded on its wide event (livewire outcome:
+      mutation, target, actor, status) and in the Kubernetes API audit log
+  - rule: INT-002
+    reason: >-
+      the Kubernetes API has no transactions; every mutation is recorded on its wide event (livewire outcome:
+      mutation, target, actor, status) and in the Kubernetes API audit log
+  - rule: JOB-001
+    reason: >-
+      govengers/jobs needs PostgreSQL; durable backup work runs as Kubernetes Jobs, the recurring schedule is
+      robfig/cron in the single controller replica
+  - rule: JOB-002
+    reason: >-
+      govengers/jobs needs PostgreSQL; durable backup work runs as Kubernetes Jobs, the recurring schedule is
+      robfig/cron in the single controller replica
+  - rule: JOB-009
+    reason: >-
+      govengers/jobs needs PostgreSQL; durable backup work runs as Kubernetes Jobs, the recurring schedule is
+      robfig/cron in the single controller replica
+  - rule: MAIL-001
+    reason: >-
+      alert mails are short plain-text operator notices sent through govengers/mail's SMTP transport, not MJML
+      templates; there is no job store to enqueue them in
+  - rule: MAIL-002
+    reason: >-
+      alert mails are short plain-text operator notices sent through govengers/mail's SMTP transport, not MJML
+      templates; there is no job store to enqueue them in
+  - rule: TST-002
+    reason: >-
+      the real store is a Kubernetes API: unit tests use client-go's fake clientset, the e2e suite runs against KIND
+  - rule: TST-016
+    reason: >-
+      the real store is a Kubernetes API: unit tests use client-go's fake clientset, the e2e suite runs against KIND
