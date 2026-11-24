@@ -179,6 +179,11 @@ func TestToBackupRunFailed(t *testing.T) {
 	if run.EndTime == nil {
 		t.Fatal("EndTime should not be nil for failed job")
 	}
+
+	job.Annotations = map[string]string{"go-cryo.github.com/run-error": "staging volume exceeded sizeLimit 1Gi: pod evicted"}
+	if run := toBackupRun(job); run.Message != "staging volume exceeded sizeLimit 1Gi: pod evicted" {
+		t.Errorf("Message = %q, want the controller's error from the Job annotation", run.Message)
+	}
 }
 
 func TestToBackupRunRunning(t *testing.T) {

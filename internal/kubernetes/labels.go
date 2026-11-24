@@ -12,3 +12,7 @@ const (
 	LabelManagedBy          = "go-cryo.github.com/managed-by" // credential Secrets cryo wrote, "cryo"
 	LabelStaging            = "go-cryo.github.com/staging"    // staging PVCs, "true"
 )
+
+// AnnotationRunError holds a failed run's error on its worker Job, log tail included, so the run
+// history shows why it failed after the pods are gone.
+const AnnotationRunError = "go-cryo.github.com/run-error"

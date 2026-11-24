@@ -1,6 +1,7 @@
 package repository
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -92,7 +93,8 @@ func toBackupRun(job *batchv1.Job) *model.BackupRun {
 			run.Status = model.BackupRunStatusSucceeded
 		case batchv1.JobFailed:
 			run.Status = model.BackupRunStatusFailed
-			run.Message = condition.Message
+			// The controller's error, log tail included, says more than the Job controller's reason.
+			run.Message = cmp.Or(job.Annotations[cryokubernetes.AnnotationRunError], condition.Message)
 		default:
 			continue
 		}

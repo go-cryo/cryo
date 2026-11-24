@@ -356,6 +356,10 @@ func TestBackupRunServiceExecuteFails(t *testing.T) {
 	if fields := fixture.events.only(t); fields[wideevent.KeyOutcome] != wideevent.OutcomeFailure {
 		t.Errorf("event %v, want a failure", fields)
 	}
+	runs, err := fixture.runs.List(context.Background(), "ops", "bucket")
+	if err != nil || len(runs) != 1 || runs[0].Status != model.BackupRunStatusFailed || runs[0].Message != run.Message {
+		t.Errorf("runs list %+v, %v; want the failed run with the controller's error", runs, err)
+	}
 	if got := testutil.ToFloat64(fixture.service.metrics.runs.WithLabelValues("s3", "failure")); got != 1 {
 		t.Errorf("cryo_backup_runs_total{type=s3,outcome=failure} = %v, want 1", got)
 	}

@@ -219,3 +219,19 @@ func TestRunWorkerJobRetriesAfterOtherEvictions(t *testing.T) {
 		})
 	}
 }
+
+func TestRecordJobFailure(t *testing.T) {
+	clientSet := fake.NewClientset(jobWithCondition(batchv1.JobFailed, "DeadlineExceeded"))
+	client := newTestClient(t, clientSet)
+
+	client.RecordJobFailure(context.Background(), "ops", "run", "staging volume exceeded sizeLimit 1Gi")
+	client.RecordJobFailure(context.Background(), "ops", "never-created", "resolving repository: not found")
+
+	job, err := clientSet.BatchV1().Jobs("ops").Get(context.Background(), "run", metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := job.Annotations["go-cryo.github.com/run-error"]; got != "staging volume exceeded sizeLimit 1Gi" {
+		t.Errorf("run error annotation = %q", got)
+	}
+}

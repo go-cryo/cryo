@@ -110,6 +110,7 @@ func (s *BackupRunService) Execute(ctx context.Context, job *model.BackupJob, ru
 		run.Status = model.BackupRunStatusFailed
 		run.Message = err.Error()
 		event.Failure(err).Int("backup.message_bytes", len(run.Message))
+		s.workloads.RecordJobFailure(wideevent.NewContext(ctx, event), job.Namespace, runName, run.Message)
 		if s.onRunFailed != nil {
 			s.onRunFailed(job, run)
 		}
@@ -424,4 +425,5 @@ type workloads interface {
 	WaitForVolumeSnapshot(ctx context.Context, namespace, name string) error
 	PruneVolumeSnapshots(ctx context.Context, namespace, backupJobName string, keep int)
 	RunWorkerJob(ctx context.Context, worker *workload.WorkerJob) error
+	RecordJobFailure(ctx context.Context, namespace, name, message string)
 }

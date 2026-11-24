@@ -2,6 +2,7 @@ package workload
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
@@ -14,6 +15,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 )
 
 // workerBackoffLimit lets Kubernetes retry a failed worker pod once, so one
@@ -239,6 +241,21 @@ func tailBytes(text string, limit int) string {
 		start += offset
 	}
 	return text[start:]
+}
+
+// RecordJobFailure writes a failed run's error onto its worker Job, where the run history reads it. It
+// is best effort: a run that failed before its Job existed has nowhere to record it, any other failure
+// is recorded on the wide event.
+func (c *Client) RecordJobFailure(ctx context.Context, namespace, name, message string) {
+	patch, err := json.Marshal(map[string]any{
+		"metadata": map[string]any{"annotations": map[string]string{cryokubernetes.AnnotationRunError: message}},
+	})
+	if err == nil {
+		_, err = c.clientSet.BatchV1().Jobs(namespace).Patch(ctx, name, types.MergePatchType, patch, metav1.PatchOptions{})
+	}
+	if err != nil && !apierrors.IsNotFound(err) {
+		wideevent.FromContext(ctx).Err("workload.run_error_record_error", err)
+	}
 }
 
 // deleteJob removes the Job and, in the background, its pods. It is best effort: a failure is recorded
