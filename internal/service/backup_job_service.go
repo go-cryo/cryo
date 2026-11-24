@@ -54,8 +54,11 @@ func (s *BackupJobService) Get(ctx context.Context, namespace, name string) (*mo
 	return s.withRuns(job), nil
 }
 
-// Create stores a new backup job and schedules it.
+// Create stores a new backup job and schedules it. Invalid staging settings are a *model.FieldError.
 func (s *BackupJobService) Create(ctx context.Context, input *model.CreateBackupJobInput) (*model.BackupJob, error) {
+	if err := (&model.BackupJob{Postgres: input.Postgres, S3: input.S3}).Validate(); err != nil {
+		return nil, err
+	}
 	job, err := s.backupJobs.Create(ctx, input)
 	if err != nil {
 		return nil, err
@@ -64,8 +67,12 @@ func (s *BackupJobService) Create(ctx context.Context, input *model.CreateBackup
 	return s.withRuns(job), nil
 }
 
-// Update changes a backup job and reschedules it.
+// Update changes a backup job and reschedules it. A given psql or s3 block replaces the stored one, so
+// its staging settings are validated as given.
 func (s *BackupJobService) Update(ctx context.Context, namespace, name string, input *model.UpdateBackupJobInput) (*model.BackupJob, error) {
+	if err := (&model.BackupJob{Postgres: input.Postgres, S3: input.S3}).Validate(); err != nil {
+		return nil, err
+	}
 	job, err := s.backupJobs.Update(ctx, namespace, name, input)
 	if err != nil {
 		return nil, err

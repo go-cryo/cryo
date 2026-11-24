@@ -2,9 +2,12 @@ package repository
 
 import (
 	"context"
+	"errors"
+	"strings"
 	"testing"
 
 	"github.com/go-cryo/cryo/internal/model"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes/fake"
 )
@@ -310,4 +313,52 @@ func newTestBackupJobs(t *testing.T, clientset *fake.Clientset) *BackupJobReposi
 		t.Fatalf("NewBackupJobRepository: %v", err)
 	}
 	return backupJobs
+}
+
+func TestBackupJobRepositoryStagingVolumeRoundTrip(t *testing.T) {
+	clientset := fake.NewClientset()
+	backupJobs := newTestBackupJobs(t, clientset)
+	ctx := context.Background()
+	input := &model.CreateBackupJobInput{
+		Name: "bucket", Namespace: "test-ns", Type: model.BackupJobTypeS3, Schedule: "0 3 * * *", RepositoryRef: "test-ns/my-repo",
+		S3: &model.S3Config{Endpoint: "s3", Bucket: "data", StagingVolume: model.StagingVolumeEmptyDir, StagingSize: "20Gi"},
+	}
+	if _, err := backupJobs.Create(ctx, input); err != nil {
+		t.Fatal(err)
+	}
+	job, err := backupJobs.Get(ctx, "test-ns", "bucket")
+	if err != nil || job.S3.StagingVolume != model.StagingVolumeEmptyDir || job.S3.StagingSize != "20Gi" {
+		t.Fatalf("Get = %+v, %v; want emptyDir with 20Gi", job, err)
+	}
+
+	input.Name = "default-staging"
+	input.S3 = &model.S3Config{Endpoint: "s3", Bucket: "data"}
+	if _, err := backupJobs.Create(ctx, input); err != nil {
+		t.Fatal(err)
+	}
+	configMap, err := clientset.CoreV1().ConfigMaps("test-ns").Get(ctx, "default-staging", metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(configMap.Data["config"], "stagingVolume") {
+		t.Errorf("an absent stagingVolume was written:\n%s", configMap.Data["config"])
+	}
+}
+
+func TestBackupJobRepositoryRefusesInvalidStaging(t *testing.T) {
+	configMap := &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{Name: "bucket", Namespace: "test-ns", Labels: map[string]string{"go-cryo.github.com/config": "true"}},
+		Data: map[string]string{"config": "type: s3\nschedule: \"0 3 * * *\"\nrepositoryRef: test-ns/my-repo\n" +
+			"s3:\n  endpoint: s3\n  bucket: data\n  stagingVolume: emptyDir\n  stagingStorageClassName: fast\n"},
+	}
+	backupJobs := newTestBackupJobs(t, fake.NewClientset(configMap))
+
+	_, err := backupJobs.Get(context.Background(), "test-ns", "bucket")
+	var fieldError *model.FieldError
+	if !errors.As(err, &fieldError) || fieldError.Field != "s3.stagingStorageClassName" {
+		t.Fatalf("Get = %v, want the FieldError for s3.stagingStorageClassName", err)
+	}
+	if jobs, err := backupJobs.List(context.Background()); err != nil || len(jobs) != 0 {
+		t.Errorf("List = %v, %v; want the invalid job left out", jobs, err)
+	}
 }

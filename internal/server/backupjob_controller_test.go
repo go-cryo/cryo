@@ -227,3 +227,20 @@ func TestListBackupRuns(t *testing.T) {
 		t.Fatalf("expected 1 run, got %d", len(runs))
 	}
 }
+
+func TestCreateBackupJob_InvalidStaging(t *testing.T) {
+	api := setupTestServer(t)
+	body := map[string]any{
+		"name": "bucket", "namespace": "default", "type": "s3", "schedule": "0 2 * * *", "repositoryRef": "default/repo1",
+		"s3": map[string]any{"endpoint": "http://s3", "bucket": "data", "stagingVolume": "emptyDir", "stagingStorageClassName": "fast"},
+	}
+
+	response := api.doJSON("POST", "/api/v1/backupjobs", body)
+	assertStatus(t, response, http.StatusBadRequest)
+
+	var answer map[string]string
+	decodeJSON(t, response, &answer)
+	if answer["field"] != "s3.stagingStorageClassName" {
+		t.Fatalf("answer %v, want the field named", answer)
+	}
+}

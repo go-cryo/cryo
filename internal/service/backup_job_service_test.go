@@ -149,3 +149,23 @@ func TestBackupJobServiceTriggeredRunNamesTheWorkerJob(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 }
+
+func TestBackupJobServiceRefusesInvalidStaging(t *testing.T) {
+	repositories := newTestRepositories(t)
+	schedule := &fakeSchedule{}
+	backupJobs := newTestBackupJobService(t, repositories, schedule, &fakeRunner{})
+	input := *testJobInput
+	input.S3 = &model.S3Config{Endpoint: "http://s3:9000", Bucket: "data", StagingVolume: model.StagingVolumeEmptyDir, StagingStorageClassName: "fast"}
+
+	_, err := backupJobs.Create(context.Background(), &input)
+	var fieldError *model.FieldError
+	if !errors.As(err, &fieldError) || fieldError.Field != "s3.stagingStorageClassName" {
+		t.Fatalf("Create = %v, want the FieldError for s3.stagingStorageClassName", err)
+	}
+	if _, err := backupJobs.Update(context.Background(), "ops", "bucket", &model.UpdateBackupJobInput{S3: input.S3}); !errors.As(err, &fieldError) {
+		t.Fatalf("Update = %v, want a FieldError", err)
+	}
+	if jobs, _ := repositories.backupJobs.List(context.Background()); len(jobs) != 0 || len(schedule.changes) != 0 {
+		t.Errorf("an invalid job was stored (%d) or scheduled (%v)", len(jobs), schedule.changes)
+	}
+}

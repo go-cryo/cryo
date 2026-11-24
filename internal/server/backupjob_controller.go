@@ -62,6 +62,9 @@ func (s *Server) createBackupJobHandler() gin.HandlerFunc {
 		}
 
 		job, err := s.BackupJobProvider.Create(c.Request.Context(), &req)
+		if invalidField(c, err) {
+			return
+		}
 		if err != nil {
 			log.Error().Err(err).Str("name", req.Name).Msg("failed to create backup job")
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to create backup job"})
@@ -84,6 +87,9 @@ func (s *Server) updateBackupJobHandler() gin.HandlerFunc {
 		}
 
 		job, err := s.BackupJobProvider.Update(c.Request.Context(), namespace, name, &req)
+		if invalidField(c, err) {
+			return
+		}
 		if err != nil {
 			log.Error().Err(err).Str("namespace", namespace).Str("name", name).Msg("failed to update backup job")
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to update backup job"})
@@ -144,4 +150,14 @@ func (s *Server) listBackupRunsHandler() gin.HandlerFunc {
 
 		c.JSON(http.StatusOK, runs)
 	}
+}
+
+// invalidField answers 400 naming the field when err is a *model.FieldError, and reports whether it did.
+func invalidField(ginContext *gin.Context, err error) bool {
+	var fieldError *model.FieldError
+	if !errors.As(err, &fieldError) {
+		return false
+	}
+	ginContext.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "field": fieldError.Field})
+	return true
 }

@@ -257,7 +257,7 @@ func toBackupJob(configMap *corev1.ConfigMap) (*model.BackupJob, error) {
 	if err != nil {
 		return nil, fmt.Errorf("parsing config from config map %s/%s: %w", configMap.Namespace, configMap.Name, err)
 	}
-	return &model.BackupJob{
+	job := &model.BackupJob{
 		Name:          configMap.Name,
 		Namespace:     configMap.Namespace,
 		Type:          config.Type,
@@ -270,5 +270,9 @@ func toBackupJob(configMap *corev1.ConfigMap) (*model.BackupJob, error) {
 		S3:            config.S3,
 		PVC:           config.PVC,
 		CreatedAt:     configMap.CreationTimestamp.Time,
-	}, nil
+	}
+	if err := job.Validate(); err != nil {
+		return nil, fmt.Errorf("config from config map %s/%s: %w", configMap.Namespace, configMap.Name, err)
+	}
+	return job, nil
 }

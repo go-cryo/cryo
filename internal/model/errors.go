@@ -27,3 +27,17 @@ func (e *ReferencedError) Error() string {
 func (e *ReferencedError) Unwrap() error {
 	return ErrReferenced
 }
+
+// FieldError is ErrInvalid for one field, named by its JSON path such as "s3.stagingVolume".
+type FieldError struct {
+	Field  string
+	Reason string
+}
+
+func (e *FieldError) Error() string {
+	return e.Field + ": " + e.Reason
+}
+
+func (e *FieldError) Unwrap() error {
+	return ErrInvalid
+}

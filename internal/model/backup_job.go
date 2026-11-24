@@ -1,6 +1,12 @@
 package model
 
-import "time"
+import (
+	"errors"
+	"fmt"
+	"time"
+
+	"k8s.io/apimachinery/pkg/api/resource"
+)
 
 // BackupJobType is what a backup job backs up. The values are the wire and YAML format.
 type BackupJobType string
@@ -10,6 +16,26 @@ const (
 	BackupJobTypeS3       BackupJobType = "s3"
 	BackupJobTypePVC      BackupJobType = "pvc"
 )
+
+// StagingVolume is where a psql or s3 worker writes its dump before restic reads it. The values are the
+// wire and YAML format.
+type StagingVolume string
+
+const (
+	// StagingVolumePVC is a PVC created for the run and deleted after it; the default.
+	StagingVolumePVC StagingVolume = "pvc"
+	// StagingVolumeEmptyDir is an emptyDir on the node with stagingSize as its sizeLimit: no
+	// provisioner, gone with the pod, but it consumes the node's ephemeral storage.
+	StagingVolumeEmptyDir StagingVolume = "emptyDir"
+)
+
+// OrDefault is the volume, with absent meaning StagingVolumePVC.
+func (v StagingVolume) OrDefault() StagingVolume {
+	if v == "" {
+		return StagingVolumePVC
+	}
+	return v
+}
 
 // BackupJob is a scheduled backup into a restic repository. LastRun and NextRun are filled by the
 // reader, not stored.
@@ -41,14 +67,15 @@ type RetentionPolicy struct {
 // PostgresConfig is the database a psql job dumps. Password is write-only: it goes into the job's
 // credential Secret and never into the stored config.
 type PostgresConfig struct {
-	Hostname                string `json:"hostname" yaml:"hostname"`
-	Port                    int    `json:"port,omitempty" yaml:"port,omitempty"`
-	Username                string `json:"username" yaml:"username"`
-	Database                string `json:"database" yaml:"database"`
-	Password                string `json:"password,omitempty" yaml:"-"`
-	CredentialSecretRef     string `json:"credentialSecretRef,omitempty" yaml:"credentialSecretRef,omitempty"`
-	StagingSize             string `json:"stagingSize,omitempty" yaml:"stagingSize,omitempty"`
-	StagingStorageClassName string `json:"stagingStorageClassName,omitempty" yaml:"stagingStorageClassName,omitempty"`
+	Hostname                string        `json:"hostname" yaml:"hostname"`
+	Port                    int           `json:"port,omitempty" yaml:"port,omitempty"`
+	Username                string        `json:"username" yaml:"username"`
+	Database                string        `json:"database" yaml:"database"`
+	Password                string        `json:"password,omitempty" yaml:"-"`
+	CredentialSecretRef     string        `json:"credentialSecretRef,omitempty" yaml:"credentialSecretRef,omitempty"`
+	StagingVolume           StagingVolume `json:"stagingVolume,omitempty" yaml:"stagingVolume,omitempty"`
+	StagingSize             string        `json:"stagingSize,omitempty" yaml:"stagingSize,omitempty"`
+	StagingStorageClassName string        `json:"stagingStorageClassName,omitempty" yaml:"stagingStorageClassName,omitempty"`
 }
 
 // S3Config is the bucket an s3 job copies. AccessKey and SecretKey are write-only like
@@ -59,6 +86,7 @@ type S3Config struct {
 	CredentialsSecretRef    *S3CredentialRef `json:"credentialsSecretRef,omitempty" yaml:"credentialsSecretRef,omitempty"`
 	AccessKey               string           `json:"accessKey,omitempty" yaml:"-"`
 	SecretKey               string           `json:"secretKey,omitempty" yaml:"-"`
+	StagingVolume           StagingVolume    `json:"stagingVolume,omitempty" yaml:"stagingVolume,omitempty"`
 	StagingSize             string           `json:"stagingSize,omitempty" yaml:"stagingSize,omitempty"`
 	StagingStorageClassName string           `json:"stagingStorageClassName,omitempty" yaml:"stagingStorageClassName,omitempty"`
 }
@@ -108,4 +136,41 @@ type UpdateBackupJobInput struct {
 	Postgres      *PostgresConfig  `json:"psql,omitempty"`
 	S3            *S3Config        `json:"s3,omitempty"`
 	PVC           *PVCConfig       `json:"pvc,omitempty"`
+}
+
+// Validate checks the rules of the job's fields that the YAML structure cannot express: the staging
+// settings of the psql and s3 blocks. Every problem is a *FieldError.
+func (j *BackupJob) Validate() error {
+	var problems []error
+	if j.Postgres != nil {
+		problems = append(problems, validateStaging("psql", j.Postgres.StagingVolume, j.Postgres.StagingSize, j.Postgres.StagingStorageClassName)...)
+	}
+	if j.S3 != nil {
+		problems = append(problems, validateStaging("s3", j.S3.StagingVolume, j.S3.StagingSize, j.S3.StagingStorageClassName)...)
+	}
+	return errors.Join(problems...)
+}
+
+// validateStaging checks one block's staging settings; block is its JSON and YAML key.
+func validateStaging(block string, volume StagingVolume, size, storageClassName string) []error {
+	var problems []error
+	switch volume {
+	case "", StagingVolumePVC:
+	case StagingVolumeEmptyDir:
+		if storageClassName != "" {
+			// Silently ignoring it would hide a config that does not do what its author thinks.
+			problems = append(problems, &FieldError{Field: block + ".stagingStorageClassName", Reason: "applies to pvc staging only"})
+		}
+	default:
+		problems = append(problems, &FieldError{
+			Field:  block + ".stagingVolume",
+			Reason: fmt.Sprintf("%q is not one of %s, %s", volume, StagingVolumePVC, StagingVolumeEmptyDir),
+		})
+	}
+	if size != "" {
+		if _, err := resource.ParseQuantity(size); err != nil {
+			problems = append(problems, &FieldError{Field: block + ".stagingSize", Reason: fmt.Sprintf("%q is not a Kubernetes quantity such as 20Gi", size)})
+		}
+	}
+	return problems
 }

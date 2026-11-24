@@ -209,6 +209,9 @@ func (m *mockBackupJobProvider) Get(_ context.Context, namespace, name string) (
 }
 
 func (m *mockBackupJobProvider) Create(_ context.Context, req *model.CreateBackupJobInput) (*model.BackupJob, error) {
+	if err := (&model.BackupJob{Postgres: req.Postgres, S3: req.S3}).Validate(); err != nil {
+		return nil, err
+	}
 	ns := req.Namespace
 	if ns == "" {
 		ns = "default"
