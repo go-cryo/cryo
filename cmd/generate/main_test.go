@@ -13,5 +13,5 @@ func TestGeneratedClientsAreCurrent(t *testing.T) {
 	t.Parallel()
 	registry, err := controller.Contract()
 	require.NoError(t, err)
-	livewiretest.GeneratedIsCurrent(t, registry, options("../.."))
+	livewiretest.GeneratedIsCurrentStrict(t, registry, options("../.."))
 }
