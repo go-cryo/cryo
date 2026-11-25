@@ -191,8 +191,17 @@ func TestWaitForVolumeSnapshot(t *testing.T) {
 			}
 			return false, nil, nil
 		})
-		if err := client.WaitForVolumeSnapshot(context.Background(), "ops", "snap"); err != nil {
+		ctx, event := eventContext()
+		if err := client.WaitForVolumeSnapshot(ctx, "ops", "snap"); err != nil {
 			t.Fatalf("WaitForVolumeSnapshot = %v, want nil after transient errors", err)
+		}
+		fields := workloadFields(event)
+		if fields["snapshot"] != "ops/snap" || fields["snapshot_result"] != "succeeded" || fields["snapshot_poll_errors"] != 2 ||
+			fields["snapshot_poll_error"] != "etcdserver: request timed out" {
+			t.Errorf("workload fields %v, want the snapshot, its result and the two read errors", fields)
+		}
+		if _, timed := fields["snapshot_wait_duration"].(time.Duration); !timed {
+			t.Errorf("workload.snapshot_wait_duration = %v, want a duration", fields["snapshot_wait_duration"])
 		}
 	})
 	t.Run("never ready times out", func(t *testing.T) {

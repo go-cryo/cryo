@@ -158,10 +158,18 @@ func TestRunWorkerJobFailure(t *testing.T) {
 	t.Run("log capture failure keeps the original error", func(t *testing.T) {
 		clientSet := fake.NewClientset()
 		failOnCreate(clientSet)
+		ctx, event := eventContext()
 
-		err := newTestClient(t, clientSet).RunWorkerJob(context.Background(), &WorkerJob{Namespace: "ops", Name: "run", BackupJobName: "nightly", Image: "img", TTLSeconds: 60})
+		err := newTestClient(t, clientSet).RunWorkerJob(ctx, &WorkerJob{Namespace: "ops", Name: "run", BackupJobName: "nightly", Image: "img", TTLSeconds: 60})
 		if err == nil || err.Error() != "job ops/run failed: BackoffLimitExceeded" {
 			t.Fatalf("want the unchanged job error, got %v", err)
+		}
+		fields := workloadFields(event)
+		if fields["job"] != "ops/run" || fields["job_result"] != "failed" {
+			t.Errorf("workload fields %v, want the job and its failed result", fields)
+		}
+		if _, timed := fields["job_wait_duration"].(time.Duration); !timed {
+			t.Errorf("workload.job_wait_duration = %v, want a duration", fields["job_wait_duration"])
 		}
 	})
 }

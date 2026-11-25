@@ -1,6 +1,7 @@
 package workload
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"sort"
@@ -139,8 +140,20 @@ func (c *Client) CreateVolumeSnapshot(ctx context.Context, snapshot *VolumeSnaps
 }
 
 // WaitForVolumeSnapshot polls until the snapshot is ready to use, up to the snapshot timeout. Read
-// errors and a missing status are retried.
-func (c *Client) WaitForVolumeSnapshot(ctx context.Context, namespace, name string) error {
+// errors and a missing status are retried; how long the wait took, its result and the read errors go on
+// the wide event.
+func (c *Client) WaitForVolumeSnapshot(ctx context.Context, namespace, name string) (err error) {
+	started := time.Now()
+	pollErrors, firstPollError := 0, error(nil)
+	defer func() {
+		we := wideevent.FromContext(ctx).
+			String("workload.snapshot", namespace+"/"+name).
+			Duration("workload.snapshot_wait_duration", time.Since(started)).
+			String("workload.snapshot_result", resultOf(err))
+		if pollErrors > 0 {
+			we.Int("workload.snapshot_poll_errors", pollErrors).Err("workload.snapshot_poll_error", firstPollError)
+		}
+	}()
 	timeout := time.After(c.snapshotTimeout)
 	ticker := time.NewTicker(c.snapshotPollInterval)
 	defer ticker.Stop()
@@ -153,6 +166,8 @@ func (c *Client) WaitForVolumeSnapshot(ctx context.Context, namespace, name stri
 		case <-ticker.C:
 			snapshot, err := c.dynamicClient.Resource(volumeSnapshotResource).Namespace(namespace).Get(ctx, name, metav1.GetOptions{})
 			if err != nil {
+				pollErrors++
+				firstPollError = cmp.Or(firstPollError, err)
 				continue
 			}
 			if ready, found, _ := unstructured.NestedBool(snapshot.Object, "status", "readyToUse"); found && ready {

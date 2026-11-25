@@ -71,9 +71,15 @@ func (c *Client) RunWorkerJob(ctx context.Context, worker *WorkerJob) error {
 // AwaitWorkerJob waits until the worker Job finished and deletes its pods; a
 // finished Job answers at once. On failure the log tail of the newest failed
 // pod is wrapped into the error first: deleting the pods takes the real error
-// with it. sizeLimitedVolume is the WorkerJob's SizeLimitedVolume.
+// with it. sizeLimitedVolume is the WorkerJob's SizeLimitedVolume. The Job, how
+// long the wait took and its result go on the wide event.
 func (c *Client) AwaitWorkerJob(ctx context.Context, namespace, name, sizeLimitedVolume string) error {
+	started := time.Now()
 	err := c.waitForJob(ctx, namespace, name, sizeLimitedVolume)
+	wideevent.FromContext(ctx).
+		String("workload.job", namespace+"/"+name).
+		Duration("workload.job_wait_duration", time.Since(started)).
+		String("workload.job_result", resultOf(err))
 	if err != nil {
 		err = c.withFailedPodLogs(ctx, namespace, name, err)
 	}
@@ -82,6 +88,18 @@ func (c *Client) AwaitWorkerJob(ctx context.Context, namespace, name, sizeLimite
 	}
 	c.deleteJobPods(ctx, namespace, name)
 	return err
+}
+
+// resultOf names how a wait ended, for the wide event.
+func resultOf(err error) string {
+	switch {
+	case err == nil:
+		return "succeeded"
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		return "cancelled"
+	default:
+		return "failed"
+	}
 }
 
 func newWorkerJob(worker *WorkerJob) *batchv1.Job {
