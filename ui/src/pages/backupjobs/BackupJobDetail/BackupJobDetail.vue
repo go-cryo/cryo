@@ -151,11 +151,11 @@ useAgentAction(deleteBackupJob, () => remove())
         </span>
       </template>
       <template v-if="job" #actions>
-        <Button :to="{ name: 'backupjob-edit', params: { namespace, name } }">
-          <template #icon><Icon name="pencil" /></template>{{ t('backupjobs.detail.edit') }}
-        </Button>
         <Button data-action="deleteBackupJob" @click="confirming = true">
           <template #icon><Icon name="trash" /></template>{{ t('backupjobs.detail.delete') }}
+        </Button>
+        <Button :to="{ name: 'backupjob-edit', params: { namespace, name } }">
+          <template #icon><Icon name="pencil" /></template>{{ t('backupjobs.detail.edit') }}
         </Button>
         <Button variant="primary" data-action="triggerBackupJob" :loading="triggering" @click="trigger">
           <template #icon><Icon name="play" /></template>{{ t('backupjobs.detail.runNow') }}
@@ -239,7 +239,7 @@ useAgentAction(deleteBackupJob, () => remove())
       :description="t('backupjobs.detail.deleteDescription')" :persistent="deleting">
       <template #actions>
         <Button :disabled="deleting" @click="confirming = false">{{ t('ui.cancel') }}</Button>
-        <Button variant="danger" data-action="deleteBackupJob" :loading="deleting" @click="remove">{{ t('backupjobs.detail.delete') }}</Button>
+        <Button variant="danger" data-action="deleteBackupJob" :loading="deleting" @click="remove">{{ t('backupjobs.detail.deleteConfirm') }}</Button>
       </template>
     </Dialog>
   </Page>

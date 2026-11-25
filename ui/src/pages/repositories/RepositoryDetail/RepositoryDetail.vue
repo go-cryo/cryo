@@ -116,10 +116,10 @@ useAgentAction(deleteRepository, () => remove())
         {{ namespace }}
       </template>
       <template v-if="item" #actions>
-        <Button :to="editRoute"><template #icon><Icon name="pencil" /></template>{{ t('repositories.detail.edit') }}</Button>
         <Button data-action="deleteRepository" @click="confirming = true">
           <template #icon><Icon name="trash" /></template>{{ t('repositories.detail.delete') }}
         </Button>
+        <Button :to="editRoute"><template #icon><Icon name="pencil" /></template>{{ t('repositories.detail.edit') }}</Button>
       </template>
     </PageHeader>
 
@@ -230,7 +230,7 @@ useAgentAction(deleteRepository, () => remove())
       <p>{{ t('repositories.detail.deleteUsedBy', { n: usedBy.length, names: usedBy.map(job => job.name).join(', ') }, usedBy.length) }}</p>
       <template #actions>
         <Button :disabled="deleting" @click="confirming = false">{{ t('ui.cancel') }}</Button>
-        <Button variant="danger" data-action="deleteRepository" :loading="deleting" @click="remove">{{ t('repositories.detail.delete') }}</Button>
+        <Button variant="danger" data-action="deleteRepository" :loading="deleting" @click="remove">{{ t('repositories.detail.deleteConfirm') }}</Button>
       </template>
     </Dialog>
   </Page>

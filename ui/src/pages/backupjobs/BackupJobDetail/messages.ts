@@ -12,6 +12,7 @@ export const messages = {
         started: 'Started run {run}',
         edit: 'Edit',
         delete: 'Delete',
+        deleteConfirm: 'Delete backup job',
         deleteTitle: 'Delete {name}?',
         deleteDescription: "The schedule stops and the job's ConfigMap is deleted. Its credential Secrets, the snapshots in the repository and the finished runs stay.",
         deleted: 'Backup job {name} deleted',

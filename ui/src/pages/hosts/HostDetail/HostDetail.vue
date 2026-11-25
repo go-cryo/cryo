@@ -83,11 +83,11 @@ useAgentAction(deleteHost, () => remove())
   <Page data-page="hosts.detail">
     <PageHeader :title="host.data.value?.name ?? name" :subtitle="namespace" :back="listRoute" :back-label="t('hosts.detail.back')">
       <template v-if="host.data.value" #actions>
-        <Button :to="{ name: 'host-edit', params: { namespace, name } }">
-          <template #icon><Icon name="pencil" /></template>{{ t('hosts.detail.edit') }}
-        </Button>
         <Button data-action="deleteHost" @click="ask">
           <template #icon><Icon name="trash" /></template>{{ t('hosts.detail.delete') }}
+        </Button>
+        <Button :to="{ name: 'host-edit', params: { namespace, name } }">
+          <template #icon><Icon name="pencil" /></template>{{ t('hosts.detail.edit') }}
         </Button>
       </template>
     </PageHeader>
@@ -154,7 +154,7 @@ useAgentAction(deleteHost, () => remove())
         <Button v-if="blocked" @click="confirming = false">{{ t('ui.close') }}</Button>
         <template v-else>
           <Button :disabled="deleting" @click="confirming = false">{{ t('ui.cancel') }}</Button>
-          <Button variant="danger" data-action="deleteHost" :loading="deleting" @click="remove">{{ t('hosts.detail.delete') }}</Button>
+          <Button variant="danger" data-action="deleteHost" :loading="deleting" @click="remove">{{ t('hosts.detail.deleteConfirm') }}</Button>
         </template>
       </template>
     </Dialog>

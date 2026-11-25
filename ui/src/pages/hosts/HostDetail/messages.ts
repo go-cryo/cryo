@@ -10,6 +10,7 @@ export const messages = {
         back: 'Back to hosts',
         edit: 'Edit',
         delete: 'Delete',
+        deleteConfirm: 'Delete host',
         details: 'Details',
         repositories: 'Repositories on this host',
         repositoriesEmpty: 'No repository uses this host yet.',

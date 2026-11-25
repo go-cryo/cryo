@@ -9,6 +9,7 @@ export const messages = {
         back: 'Back to repositories',
         edit: 'Edit',
         delete: 'Delete',
+        deleteConfirm: 'Delete repository',
         notFound: 'This repository does not exist',
         notFoundHint: 'It may have been deleted, or the link is wrong.',
         loadFailed: 'Could not read the repository.',
