@@ -226,7 +226,9 @@ func (l *lazyOIDC) serve(path string, writer http.ResponseWriter, request *http.
 		writer.Header().Set("Content-Type", "application/json")
 		writer.Header().Set("Cache-Control", "no-store")
 		writer.WriteHeader(http.StatusServiceUnavailable)
-		_ = json.NewEncoder(writer).Encode(answer) // the client hung up: nothing left to do
+		if err := json.NewEncoder(writer).Encode(answer); err != nil { // the client hung up: nothing left to answer
+			wideevent.FromContext(request.Context()).Err("response.write_error", err)
+		}
 		return
 	}
 	handler, found := (*handlers)[path]

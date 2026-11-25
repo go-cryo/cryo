@@ -27,9 +27,13 @@ func TestDirectChildrenKeepsOnlyTheDirectChildrenOnce(t *testing.T) {
 		`{"name":"a.txt","type":"file","path":"/data/a.txt","size":3}`,
 	}, "\n")
 
-	entries, err := directChildren(strings.NewReader(output), "/data")
+	listing, err := directChildren(strings.NewReader(output), "/data")
 	if err != nil {
 		t.Fatalf("directChildren: %v", err)
+	}
+	entries := listing.entries
+	if listing.skipped != 1 || listing.parseError == nil {
+		t.Errorf("skipped %d lines (%v), want the one that is not JSON counted with its error", listing.skipped, listing.parseError)
 	}
 	paths := make([]string, 0, len(entries))
 	for _, entry := range entries {

@@ -162,7 +162,7 @@ type Info struct {
 	OIDCDisabledReason string `json:"oidcDisabledReason,omitempty"`
 }
 
-func (a *Service) info(writer http.ResponseWriter, _ *http.Request) {
+func (a *Service) info(writer http.ResponseWriter, request *http.Request) {
 	info := Info{PasswordEnabled: a.password != nil, OIDCEnabled: a.oidc != nil}
 	if info.OIDCEnabled {
 		info.OIDCAvailable = a.oidc.ready()
@@ -173,5 +173,7 @@ func (a *Service) info(writer http.ResponseWriter, _ *http.Request) {
 	}
 	writer.Header().Set("Content-Type", "application/json")
 	writer.Header().Set("Cache-Control", "no-store")
-	_ = json.NewEncoder(writer).Encode(info) // the client hung up: nothing left to do
+	if err := json.NewEncoder(writer).Encode(info); err != nil { // the client hung up: nothing left to answer
+		wideevent.FromContext(request.Context()).Err("response.write_error", err)
+	}
 }

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	wideevent "github.com/govengers/wide-event-logger"
 )
 
 // shutdownTimeout bounds the drain of in-flight requests; with the drain delay and the metrics server it
@@ -54,7 +55,9 @@ func (s *Server) Run(ctx context.Context) error {
 // withoutWriteDeadline lifts the server's WriteTimeout for a route that runs restic: check and ls on a
 // large repository take minutes. Without support for deadlines the timeout stays.
 func withoutWriteDeadline(ginContext *gin.Context) {
-	_ = http.NewResponseController(ginContext.Writer).SetWriteDeadline(time.Time{}) // unsupported: the timeout stays, as documented
+	if err := http.NewResponseController(ginContext.Writer).SetWriteDeadline(time.Time{}); err != nil { // unsupported: the timeout stays, as documented
+		wideevent.FromContext(ginContext.Request.Context()).Err("server.write_deadline_error", err)
+	}
 	ginContext.Next()
 }
 

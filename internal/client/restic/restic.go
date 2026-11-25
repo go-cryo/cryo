@@ -4,6 +4,7 @@ package restic
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -173,17 +174,20 @@ func (c *Client) Browse(ctx context.Context, repository *model.ResticRepository,
 		return nil, fmt.Errorf("starting restic ls: %w", err)
 	}
 	started := time.Now()
-	entries, scanError := directChildren(stdout, directory)
+	listing, scanError := directChildren(stdout, directory)
 	_, _ = io.Copy(io.Discard, stdout) // a reader that stopped early must not leave restic blocked on a full pipe
 	err = command.Wait()
 	record(ctx, repository, "ls", started, err)
+	if listing.skipped > 0 { // a restic whose ls output changed shows a partial folder, and this says why
+		wideevent.FromContext(ctx).Int("restic.ls.skipped_lines", listing.skipped).Err("restic.ls.parse_error", listing.parseError)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("restic ls: %w", failure(err, stderr.String()))
 	}
 	if scanError != nil {
 		return nil, fmt.Errorf("reading restic ls output: %w", scanError)
 	}
-	return &model.SnapshotDirectory{SnapshotID: snapshotID, Path: directory, Entries: entries}, nil
+	return &model.SnapshotDirectory{SnapshotID: snapshotID, Path: directory, Entries: listing.entries}, nil
 }
 
 // cleanDirectory makes directory an absolute, clean path; empty means the root.
@@ -198,11 +202,19 @@ func cleanDirectory(directory string) string {
 	return directory
 }
 
+// lsListing is what directChildren read: the entries, and how many lines it skipped for not parsing,
+// with the first such error.
+type lsListing struct {
+	entries    []*model.SnapshotEntry
+	skipped    int
+	parseError error
+}
+
 // directChildren reads restic ls JSON lines and keeps the nodes directly below directory, once each.
-// The first line describes the snapshot and lines that do not parse are skipped.
-func directChildren(output io.Reader, directory string) ([]*model.SnapshotEntry, error) {
+// The first line describes the snapshot and lines that do not parse are skipped, counted in the listing.
+func directChildren(output io.Reader, directory string) (*lsListing, error) {
 	seen := make(map[string]bool)
-	var entries []*model.SnapshotEntry
+	listing := &lsListing{}
 	scanner := bufio.NewScanner(output)
 	firstLine := true
 	for scanner.Scan() {
@@ -212,15 +224,17 @@ func directChildren(output io.Reader, directory string) ([]*model.SnapshotEntry,
 		}
 		var entry model.SnapshotEntry
 		if err := json.Unmarshal(scanner.Bytes(), &entry); err != nil {
+			listing.skipped++
+			listing.parseError = cmp.Or(listing.parseError, err)
 			continue
 		}
 		if path.Dir(entry.Path) != directory || seen[entry.Path] {
 			continue
 		}
 		seen[entry.Path] = true
-		entries = append(entries, &entry)
+		listing.entries = append(listing.entries, &entry)
 	}
-	return entries, scanner.Err()
+	return listing, scanner.Err()
 }
 
 // run executes restic and returns its stdout; a failure carries restic's stderr.
