@@ -86,7 +86,11 @@ useAgentAction(deleteHost, () => remove())
 
 <template>
   <Page data-page="hosts.detail">
-    <PageHeader :title="host.data.value?.name ?? name" :subtitle="namespace" :back="listRoute" :back-label="t('hosts.detail.back')">
+    <PageHeader :title="host.data.value?.name ?? name" :back="listRoute" :back-label="t('hosts.detail.back')">
+      <template #subtitle>
+        <Badge v-if="host.data.value">{{ t(`hosts.types.${host.data.value.type}`) }}</Badge>
+        {{ namespace }}
+      </template>
       <template v-if="host.data.value" #actions>
         <Button data-action="deleteHost" @click="ask">
           <template #icon><Icon name="trash" /></template>{{ t('hosts.detail.delete') }}
@@ -108,18 +112,11 @@ useAgentAction(deleteHost, () => remove())
       <Banner v-if="stale" icon="clock">{{ t('ui.stale') }}</Banner>
       <Card :title="t('hosts.detail.details')" as="section">
         <Facts :aria-busy="host.loading.value || undefined">
-          <dt>{{ t('hosts.fields.type') }}</dt>
-          <dd>
-            <Badge v-if="host.data.value">{{ t(`hosts.types.${host.data.value.type}`) }}</Badge>
-            <Skeleton v-else width="5rem" />
-          </dd>
           <dt>{{ t('hosts.fields.baseUrl') }}</dt>
           <dd>
             <code v-if="host.data.value" class="url">{{ host.data.value.baseUrl }}</code>
             <Skeleton v-else width="16rem" />
           </dd>
-          <dt>{{ t('hosts.fields.namespace') }}</dt>
-          <dd>{{ namespace }}</dd>
         </Facts>
       </Card>
       <Card v-if="host.data.value" :title="t('hosts.detail.repositories')" as="section" :flush="referencing.length > 0">

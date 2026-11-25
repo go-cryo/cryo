@@ -135,8 +135,6 @@ useAgentAction(deleteRepository, () => remove())
       <div class="columns">
         <Card :title="t('repositories.detail.details')" as="section">
           <Facts v-if="item">
-            <dt>{{ t('repositories.detail.fields.type') }}</dt>
-            <dd>{{ t(`repositories.detail.types.${item.type}`) }}</dd>
             <template v-if="item.hostRef">
               <dt>{{ t('repositories.detail.fields.host') }}</dt>
               <dd><RouterLink :to="{ name: 'host-detail', params: refParams(item.hostRef) }">{{ item.hostRef }}</RouterLink></dd>

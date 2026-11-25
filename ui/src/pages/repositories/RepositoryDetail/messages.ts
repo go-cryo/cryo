@@ -16,7 +16,6 @@ export const messages = {
         types: { s3: 'S3', sftp: 'SFTP', rest: 'REST', local: 'Local' },
         details: 'Details',
         fields: {
-          type: 'Type',
           host: 'Host',
           path: 'Path',
           url: 'URL',
