@@ -342,9 +342,9 @@ func (c *Client) LimitWorkerJob(ctx context.Context, namespace, name string, dea
 // recordPatchError records a failed worker Job patch on the wide event; a refusal by RBAC also names
 // the missing permission, which a chart upgrade grants.
 func recordPatchError(ctx context.Context, key, namespace string, err error) {
-	event := wideevent.FromContext(ctx).Err(key, err)
+	we := wideevent.FromContext(ctx).Err(key, err)
 	if apierrors.IsForbidden(err) {
-		event.String("workload.hint", "the controller's role lacks patch on batch/jobs in namespace "+namespace)
+		we.String("workload.hint", "the controller's role lacks patch on batch/jobs in namespace "+namespace)
 	}
 }
 

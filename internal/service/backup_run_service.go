@@ -92,10 +92,10 @@ func RunName(job *model.BackupJob, started time.Time) string {
 // the run becomes its error (CON-001).
 func (s *BackupRunService) Execute(ctx context.Context, job *model.BackupJob, runName string) (run *model.BackupRun, err error) {
 	started := time.Now()
-	event := s.beginRun(job.Namespace, job.Name, runName).String("backup.type", string(job.Type))
-	defer event.Emit()
-	defer s.recoverRun(event, job.Namespace, job.Name, runName, &err)
-	ctx = wideevent.NewContext(ctx, event)
+	we := s.beginRun(job.Namespace, job.Name, runName).String("backup.type", string(job.Type))
+	defer we.Emit()
+	defer s.recoverRun(we, job.Namespace, job.Name, runName, &err)
+	ctx = wideevent.NewContext(ctx, we)
 
 	// The active run is never changed after SetActive: readers may hold it while the run goes on. One run
 	// per job at a time, as the CronJob's concurrencyPolicy Forbid that cryo replaces: a schedule that
@@ -104,12 +104,12 @@ func (s *BackupRunService) Execute(ctx context.Context, job *model.BackupJob, ru
 	// stuck active run fails at its worker deadline and alerts then.
 	active := &model.BackupRun{JobName: job.Name, Namespace: job.Namespace, Name: runName, Status: model.BackupRunStatusRunning, StartTime: &started}
 	if !s.runs.SetActive(active) {
-		event.String("backup.skipped", "run_in_progress").Success()
+		we.String("backup.skipped", "run_in_progress").Success()
 		return nil, fmt.Errorf("backup job %s/%s has a run in progress: %w", job.Namespace, job.Name, model.ErrInProgress)
 	}
 	if live := s.liveWorkerJob(ctx, job, runName); live != "" {
 		s.runs.ClearActive(job.Namespace, job.Name, runName)
-		event.String("backup.skipped", "run_in_progress").String("backup.live_run", live).Success()
+		we.String("backup.skipped", "run_in_progress").String("backup.live_run", live).Success()
 		return nil, fmt.Errorf("backup job %s/%s has the run %s in progress: %w", job.Namespace, job.Name, live, model.ErrInProgress)
 	}
 	resticRepository, err := s.resolveRepository(ctx, job)
@@ -127,11 +127,11 @@ func (s *BackupRunService) beginRun(namespace, jobName, runName string) *wideeve
 // recoverRun turns a panic of a run's unit of work into its error and frees the job's active slot when
 // the run holds it: a panic must neither take the controller and every schedule down nor skip the job's
 // runs for good (CON-001). Defer it directly.
-func (s *BackupRunService) recoverRun(event *wideevent.Event, namespace, jobName, runName string, err *error) {
+func (s *BackupRunService) recoverRun(we *wideevent.Event, namespace, jobName, runName string, err *error) {
 	if recovered := recover(); recovered != nil {
 		s.runs.ClearActive(namespace, jobName, runName)
 		*err = fmt.Errorf("backup run panicked: %v", recovered)
-		event.Failure(*err)
+		we.Failure(*err)
 	}
 }
 
@@ -178,15 +178,15 @@ func (s *BackupRunService) finish(ctx context.Context, job *model.BackupJob, act
 	s.runs.ClearActive(job.Namespace, job.Name, runName)
 
 	s.metrics.observe(job.Type, err, ended.Sub(started))
-	event := wideevent.FromContext(ctx)
+	we := wideevent.FromContext(ctx)
 	if err != nil {
-		event.Failure(errors.New(run.Message)).Int("backup.message_bytes", len(run.Message))
+		we.Failure(errors.New(run.Message)).Int("backup.message_bytes", len(run.Message))
 		if s.onRunFailed != nil {
 			s.onRunFailed(ctx, job, run)
 		}
 		return run, err
 	}
-	event.Success()
+	we.Success()
 	return run, nil
 }
 
@@ -216,18 +216,18 @@ func (s *BackupRunService) runStaged(ctx context.Context, job *model.BackupJob, 
 		return err
 	}
 	settings := s.currentSettings(ctx)
-	event := wideevent.FromContext(ctx).String("backup.staging_volume", string(staged.volume)).String("backup.staging_size", staged.size.String())
+	we := wideevent.FromContext(ctx).String("backup.staging_volume", string(staged.volume)).String("backup.staging_size", staged.size.String())
 	if staged.volume == model.StagingVolumeEmptyDir {
 		err := s.workloads.RunWorkerJob(ctx, stagedWorkerJob(job, runName, staged, "", settings))
 		if errors.Is(err, workload.ErrStagingLimitExceeded) {
-			event.String("backup.failure", "staging_limit_exceeded")
+			we.String("backup.failure", "staging_limit_exceeded")
 			return fmt.Errorf("staging volume exceeded sizeLimit %s: %w", staged.size.String(), err)
 		}
 		return err
 	}
 
 	claim := stagingClaim(job, runName, staged, settings)
-	event.String("backup.staging_storage_class", claim.StorageClassName)
+	we.String("backup.staging_storage_class", claim.StorageClassName)
 	if err := s.workloads.CreateStagingClaim(ctx, claim); err != nil {
 		return fmt.Errorf("creating staging PVC: %w", err)
 	}

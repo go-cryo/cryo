@@ -48,12 +48,12 @@ func (s *BackupRunService) Run(ctx context.Context, namespace string) {
 // is tried once per process (cleaned). Its snapshot stays: it is one of the job's kept snapshots, which
 // the next successful run prunes.
 func (s *BackupRunService) cleanAbandonedClaims(ctx context.Context, namespace string, cleaned map[string]bool, now time.Time) {
-	event := wideevent.Begin(s.emitter, "backup.cleanup").String("backup.namespace", namespace)
-	defer event.Emit()
-	ctx = wideevent.NewContext(ctx, event)
+	we := wideevent.Begin(s.emitter, "backup.cleanup").String("backup.namespace", namespace)
+	defer we.Emit()
+	ctx = wideevent.NewContext(ctx, we)
 	abandoned, err := s.workloads.AbandonedSnapshotRuns(ctx, namespace, now.Add(-abandonedAfter))
 	if err != nil {
-		event.Failure(err)
+		we.Failure(err)
 		return
 	}
 	deleted := 0
@@ -66,7 +66,7 @@ func (s *BackupRunService) cleanAbandonedClaims(ctx context.Context, namespace s
 		cleaned[key] = true
 		deleted++
 	}
-	event.Int("backup.abandoned_claims", deleted).Success()
+	we.Int("backup.abandoned_claims", deleted).Success()
 }
 
 // Recover adopts the runs a controller left behind in namespace (empty is every namespace) when it
@@ -91,11 +91,11 @@ func (s *BackupRunService) Recover(ctx context.Context, namespace string) {
 // recoverOnce is the unit of work backup.recover: it lists the left runs and adopts each but the ones
 // this controller executes itself.
 func (s *BackupRunService) recoverOnce(ctx context.Context, namespace string) error {
-	event := wideevent.Begin(s.emitter, "backup.recover").String("backup.namespace", namespace)
-	defer event.Emit()
-	left, err := s.workloads.LeftRuns(wideevent.NewContext(ctx, event), namespace)
+	we := wideevent.Begin(s.emitter, "backup.recover").String("backup.namespace", namespace)
+	defer we.Emit()
+	left, err := s.workloads.LeftRuns(wideevent.NewContext(ctx, we), namespace)
 	if err != nil {
-		event.Failure(err)
+		we.Failure(err)
 		return err
 	}
 	adopted := 0
@@ -114,20 +114,20 @@ func (s *BackupRunService) recoverOnce(ctx context.Context, namespace string) er
 		adopted++
 		go func() { _ = s.adopt(runContext, run, active) }()
 	}
-	event.Int("backup.left_runs", len(left)).Int("backup.adopted", adopted).Success()
+	we.Int("backup.left_runs", len(left)).Int("backup.adopted", adopted).Success()
 	return nil
 }
 
 // adopt sees one left run through to its end as its own backup.run unit of work (LOG-001), with the
 // metrics and the failure mail of any run. A panic becomes the run's error (CON-001).
 func (s *BackupRunService) adopt(ctx context.Context, left workload.LeftRun, active *model.BackupRun) (err error) {
-	event := s.beginRun(left.Namespace, left.BackupJobName, left.Name).Bool("backup.adopted", true)
-	defer event.Emit()
-	defer s.recoverRun(event, left.Namespace, left.BackupJobName, left.Name, &err)
-	ctx = wideevent.NewContext(ctx, event)
+	we := s.beginRun(left.Namespace, left.BackupJobName, left.Name).Bool("backup.adopted", true)
+	defer we.Emit()
+	defer s.recoverRun(we, left.Namespace, left.BackupJobName, left.Name, &err)
+	ctx = wideevent.NewContext(ctx, we)
 
 	job := s.leftJob(ctx, left)
-	event.String("backup.type", string(job.Type))
+	we.String("backup.type", string(job.Type))
 	err = s.awaitLeftRun(ctx, job, left)
 	var credentials map[string]string
 	if resticRepository, resolveError := s.resolveRepository(ctx, job); resolveError == nil {

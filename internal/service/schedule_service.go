@@ -120,11 +120,11 @@ func (s *ScheduleService) Run(ctx context.Context) {
 // a run that is about to fire), and the entry of a job that is gone, suspended or invalid is removed.
 // It answers the first error, also recorded on its schedule.sync event.
 func (s *ScheduleService) SyncAll(ctx context.Context) error {
-	event := wideevent.Begin(s.emitter, "schedule.sync").String("schedule.scope", "all")
-	defer event.Emit()
-	jobs, err := s.backupJobs.List(wideevent.NewContext(ctx, event))
+	we := wideevent.Begin(s.emitter, "schedule.sync").String("schedule.scope", "all")
+	defer we.Emit()
+	jobs, err := s.backupJobs.List(wideevent.NewContext(ctx, we))
 	if err != nil {
-		event.Failure(err)
+		we.Failure(err)
 		return err
 	}
 
@@ -163,12 +163,12 @@ func (s *ScheduleService) SyncAll(ctx context.Context) error {
 			s.removeLocked(entry.job.Namespace, entry.job.Name)
 		}
 	}
-	event.Int("schedule.scheduled", scheduled).Int("schedule.suspended", suspended).Int("schedule.invalid", invalid).Int("schedule.failed", failed)
+	we.Int("schedule.scheduled", scheduled).Int("schedule.suspended", suspended).Int("schedule.invalid", invalid).Int("schedule.failed", failed)
 	if firstError != nil {
-		event.Failure(firstError)
+		we.Failure(firstError)
 		return firstError
 	}
-	event.Success()
+	we.Success()
 	return nil
 }
 
@@ -180,20 +180,20 @@ func (s *ScheduleService) SyncJob(ctx context.Context, namespace, name string) {
 }
 
 func (s *ScheduleService) syncJob(ctx context.Context, namespace, name string, attempt int) {
-	event := wideevent.Begin(s.emitter, "schedule.sync").String("schedule.job", namespace+"/"+name)
-	defer event.Emit()
+	we := wideevent.Begin(s.emitter, "schedule.sync").String("schedule.job", namespace+"/"+name)
+	defer we.Emit()
 	if attempt > 0 {
-		event.Int("schedule.attempt", attempt+1)
+		we.Int("schedule.attempt", attempt+1)
 	}
 
-	job, err := s.backupJobs.Get(wideevent.NewContext(ctx, event), namespace, name)
+	job, err := s.backupJobs.Get(wideevent.NewContext(ctx, we), namespace, name)
 	if errors.Is(err, model.ErrNotFound) {
 		s.remove(namespace, name)
-		event.String("schedule.action", "removed").Success()
+		we.String("schedule.action", "removed").Success()
 		return
 	}
 	if err != nil {
-		event.String("schedule.action", "kept").Duration("schedule.retry_in", s.retry(ctx, namespace, name, attempt+1)).Failure(err)
+		we.String("schedule.action", "kept").Duration("schedule.retry_in", s.retry(ctx, namespace, name, attempt+1)).Failure(err)
 		return
 	}
 
@@ -203,18 +203,18 @@ func (s *ScheduleService) syncJob(ctx context.Context, namespace, name string, a
 	defer s.mutex.Unlock()
 	s.removeLocked(namespace, name)
 	if job.ConfigError != "" {
-		event.String("schedule.action", "invalid").Failure(errors.New(job.ConfigError))
+		we.String("schedule.action", "invalid").Failure(errors.New(job.ConfigError))
 		return
 	}
 	if job.Suspend {
-		event.String("schedule.action", "suspended").Success()
+		we.String("schedule.action", "suspended").Success()
 		return
 	}
 	if err := s.scheduleLocked(job); err != nil {
-		event.String("schedule.action", "removed").Failure(err)
+		we.String("schedule.action", "removed").Failure(err)
 		return
 	}
-	event.String("schedule.action", "scheduled").String("schedule.cron", job.Schedule).Success()
+	we.String("schedule.action", "scheduled").String("schedule.cron", job.Schedule).Success()
 }
 
 // retry syncs the job again after a delay that doubles with every attempt up to reconcileInterval, and

@@ -246,11 +246,11 @@ func (s *ResticRepositoryService) Initialize(ctx context.Context, namespace, nam
 }
 
 func (s *ResticRepositoryService) initialize(ctx context.Context, namespace, name string, attempt int) {
-	event := wideevent.Begin(s.emitter, "repository.initialize").
+	we := wideevent.Begin(s.emitter, "repository.initialize").
 		String("repository.namespace", namespace).
 		String("repository.name", name).
 		Int("repository.attempt", attempt+1)
-	defer event.Emit()
+	defer we.Emit()
 	s.cancelRetry(namespace, name)
 	if attempt == 0 {
 		s.resetInitialization(namespace, name) // the event may be a URL change; a retry keeps the failed state
@@ -258,20 +258,20 @@ func (s *ResticRepositoryService) initialize(ctx context.Context, namespace, nam
 	started := time.Now()
 	attemptContext, cancel := context.WithTimeout(ctx, s.timeout)
 	defer cancel()
-	resticRepository, err := s.ensureInitialized(wideevent.NewContext(attemptContext, event), namespace, name)
+	resticRepository, err := s.ensureInitialized(wideevent.NewContext(attemptContext, we), namespace, name)
 	url, credentials := "", map[string]string(nil)
 	if resticRepository != nil {
 		url, credentials = resticRepository.URL, resticRepository.Credentials
 	}
 	if err == nil {
 		s.setInitialization(namespace, name, url, model.Initialization{State: model.InitializationReady, LastAttempt: &started})
-		event.Success()
+		we.Success()
 		return
 	}
 	if errors.Is(attemptContext.Err(), context.DeadlineExceeded) {
-		event.Duration("repository.timeout", s.timeout)
+		we.Duration("repository.timeout", s.timeout)
 	}
-	event.Failure(err)
+	we.Failure(err)
 	// A deleted repository needs no retry and no state; one whose host is missing waits for it.
 	if errors.Is(err, model.ErrNotFound) && !errors.Is(err, model.ErrHostMissing) {
 		s.resetInitialization(namespace, name)
@@ -281,7 +281,7 @@ func (s *ResticRepositoryService) initialize(ctx context.Context, namespace, nam
 		return
 	}
 	delay := s.scheduleRetry(ctx, namespace, name, attempt+1)
-	event.Duration("repository.retry_in", delay)
+	we.Duration("repository.retry_in", delay)
 	next := started.Add(delay)
 	s.setInitialization(namespace, name, url, model.Initialization{
 		State: model.InitializationFailed, LastError: redact(err.Error(), credentials), LastAttempt: &started, NextAttempt: &next,

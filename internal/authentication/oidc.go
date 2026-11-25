@@ -257,10 +257,10 @@ func (l *lazyOIDC) ready() bool {
 // discover is one discovery attempt, a unit of work of its own (LOG-001): a failure is recorded with its
 // classification.
 func (l *lazyOIDC) discover(ctx context.Context, attempt int) discoveryOutcome {
-	event := wideevent.Begin(l.emitter, "oidc.discovery").
+	we := wideevent.Begin(l.emitter, "oidc.discovery").
 		String("oidc.issuer", l.options.Issuer).
 		Int("oidc.attempt", attempt)
-	defer event.Emit()
+	defer we.Emit()
 	l.transport.outage.Store(false)
 	// ctx lives as long as the controller: the provider may keep it for later key set fetches.
 	provider, err := oidc.New(ctx, &l.options)
@@ -269,7 +269,7 @@ func (l *lazyOIDC) discover(ctx context.Context, attempt int) discoveryOutcome {
 		if l.transport.outage.Load() {
 			outcome = discoveryOutage
 		}
-		event.String("oidc.classification", string(outcome)).Failure(err)
+		we.String("oidc.classification", string(outcome)).Failure(err)
 		return outcome
 	}
 	handlers := make(map[string]http.Handler, len(oidcRouteSuffixes))
@@ -277,6 +277,6 @@ func (l *lazyOIDC) discover(ctx context.Context, attempt int) discoveryOutcome {
 		handlers[route.Path] = route.Handler
 	}
 	l.handlers.Store(&handlers)
-	event.Success()
+	we.Success()
 	return discoveryBuilt
 }
