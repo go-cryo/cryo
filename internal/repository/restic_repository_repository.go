@@ -27,6 +27,7 @@ const (
 
 // hostReader resolves a repository's HOST_REF.
 type hostReader interface {
+	List(ctx context.Context) ([]*model.Host, error)
 	Get(ctx context.Context, namespace, name string) (*model.Host, error)
 }
 
@@ -59,10 +60,18 @@ func (r *ResticRepositoryRepository) List(ctx context.Context) ([]*model.ResticR
 	if err != nil {
 		return nil, fmt.Errorf("listing repository secrets: %w", mapError(err))
 	}
+	hosts, err := r.hosts.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	listed := make(map[string]*model.Host, len(hosts))
+	for _, host := range hosts {
+		listed[host.Namespace+"/"+host.Name] = host
+	}
 	repositories := make([]*model.ResticRepository, 0, len(secrets.Items))
 	skipped, firstError := 0, error(nil)
 	for index := range secrets.Items {
-		resticRepository, err := r.resolve(ctx, &secrets.Items[index])
+		resticRepository, err := r.resolve(ctx, &secrets.Items[index], listed)
 		if err != nil {
 			skipped++
 			if firstError == nil {
@@ -83,7 +92,7 @@ func (r *ResticRepositoryRepository) Get(ctx context.Context, namespace, name st
 	if err != nil {
 		return nil, fmt.Errorf("getting repository secret %s/%s: %w", namespace, name, mapError(err))
 	}
-	return r.resolve(ctx, secret)
+	return r.resolve(ctx, secret, nil)
 }
 
 // Create stores a new repository on a host.
@@ -106,7 +115,7 @@ func (r *ResticRepositoryRepository) Create(ctx context.Context, input *model.Cr
 	if err != nil {
 		return nil, fmt.Errorf("creating repository secret %s/%s: %w", namespace, input.Name, mapError(err))
 	}
-	return r.resolve(ctx, created)
+	return r.resolve(ctx, created, nil)
 }
 
 // Update changes the non-empty values of input. The write carries the read resourceVersion, so a
@@ -128,7 +137,7 @@ func (r *ResticRepositoryRepository) Update(ctx context.Context, namespace, name
 	if err != nil {
 		return nil, fmt.Errorf("updating repository secret %s/%s: %w", namespace, name, mapError(err))
 	}
-	return r.resolve(ctx, updated)
+	return r.resolve(ctx, updated, nil)
 }
 
 // Delete removes the repository's Secret; the restic data stays on the host.
@@ -140,11 +149,13 @@ func (r *ResticRepositoryRepository) Delete(ctx context.Context, namespace, name
 	return nil
 }
 
-func (r *ResticRepositoryRepository) resolve(ctx context.Context, secret *corev1.Secret) (*model.ResticRepository, error) {
+// resolve reads the repository from its Secret; a host reference is looked up in listed first (List reads
+// every host once) and read on its own when it is not there, such as a host of another namespace.
+func (r *ResticRepositoryRepository) resolve(ctx context.Context, secret *corev1.Secret, listed map[string]*model.Host) (*model.ResticRepository, error) {
 	data := stringData(secret)
 	switch {
 	case data[keyHostRef] != "":
-		return r.resolveViaHost(ctx, secret, data)
+		return r.resolveViaHost(ctx, secret, data, listed)
 	case data[keyResticRepository] != "":
 		url := data[keyResticRepository]
 		return &model.ResticRepository{
@@ -159,13 +170,16 @@ func (r *ResticRepositoryRepository) resolve(ctx context.Context, secret *corev1
 	}
 }
 
-func (r *ResticRepositoryRepository) resolveViaHost(ctx context.Context, secret *corev1.Secret, data map[string]string) (*model.ResticRepository, error) {
+func (r *ResticRepositoryRepository) resolveViaHost(ctx context.Context, secret *corev1.Secret, data map[string]string, listed map[string]*model.Host) (*model.ResticRepository, error) {
 	hostRef := data[keyHostRef]
 	hostNamespace, hostName, found := strings.Cut(hostRef, "/")
 	if !found {
 		return nil, fmt.Errorf("invalid %s %q in secret %s/%s: %w", keyHostRef, hostRef, secret.Namespace, secret.Name, model.ErrInvalid)
 	}
-	host, err := r.hosts.Get(ctx, hostNamespace, hostName)
+	host, err := listed[hostRef], error(nil)
+	if host == nil {
+		host, err = r.hosts.Get(ctx, hostNamespace, hostName)
+	}
 	if errors.Is(err, model.ErrNotFound) {
 		err = model.ErrHostMissing
 	}

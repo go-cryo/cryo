@@ -346,3 +346,29 @@ func TestResticRepositoryRepositoryGetMissing(t *testing.T) {
 		t.Fatalf("Get error = %v, want model.ErrNotFound", err)
 	}
 }
+
+// The list reads every host once, not one host per repository (DAT-013).
+func TestResticRepositoryRepositoryListReadsTheHostsOnce(t *testing.T) {
+	clientset := fake.NewClientset()
+	createHostSecret(t, clientset, "my-host", "s3:https://bucket.example.com", nil)
+	resticRepositories := newTestResticRepositories(t, clientset, newTestHosts(t, clientset, "test-ns"))
+	ctx := context.Background()
+	for _, name := range []string{"first", "second", "third"} {
+		if _, err := resticRepositories.Create(ctx, &model.CreateResticRepositoryInput{
+			Name: name, Namespace: "test-ns", HostRef: "test-ns/my-host", Path: name, ResticPassword: "pass",
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	clientset.ClearActions()
+
+	listed, err := resticRepositories.List(ctx)
+	if err != nil || len(listed) != 3 || listed[0].URL != "s3:https://bucket.example.com/"+listed[0].Path {
+		t.Fatalf("List = %v, %v; want the three repositories resolved against the host", listed, err)
+	}
+	for _, action := range clientset.Actions() {
+		if action.GetVerb() == "get" {
+			t.Errorf("List read %s on its own: one host list is enough", action.GetResource().Resource)
+		}
+	}
+}
