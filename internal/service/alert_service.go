@@ -88,7 +88,7 @@ func (s *AlertService) RunFailed(job *model.BackupJob, run *model.BackupRun) {
 	}
 	fmt.Fprintf(&body, "\nError:\n%s\n", run.Message)
 
-	if err := s.send(context.Background(), fmt.Sprintf("%s backup failed: %s", s.prefix, key), body.String()); err != nil {
+	if err := s.send(wideevent.NewContext(context.Background(), event), fmt.Sprintf("%s backup failed: %s", s.prefix, key), body.String()); err != nil {
 		event.Failure(err)
 		return
 	}
@@ -290,8 +290,21 @@ func (s *AlertService) currentSettings(ctx context.Context) *model.Settings {
 	return settings
 }
 
+// send mails subject and body to every recipient. The send's subject, recipient count, duration and
+// result go on the wide event (LOG-004); the caller records the error.
 func (s *AlertService) send(ctx context.Context, subject, body string) error {
-	if err := s.mailer.Send(ctx, &mail.Message{To: s.to, Subject: subject, Text: body}); err != nil {
+	started := time.Now()
+	err := s.mailer.Send(ctx, &mail.Message{To: s.to, Subject: subject, Text: body})
+	result := "sent"
+	if err != nil {
+		result = "failed"
+	}
+	wideevent.FromContext(ctx).
+		String("email.subject", subject).
+		Int("email.recipients", len(s.to)).
+		Duration("email.duration", time.Since(started)).
+		String("email.result", result)
+	if err != nil {
 		return fmt.Errorf("sending alert mail %q: %w", subject, err)
 	}
 	return nil

@@ -129,8 +129,16 @@ func TestAlertServiceRunFailedMailCarriesTheLogTail(t *testing.T) {
 			t.Errorf("mail text missing %q:\n%s", want, messages[0].Message.Text)
 		}
 	}
-	if fields := events.only(t); fields[wideevent.KeyName] != "alert.run_failed" || fields[wideevent.KeyOutcome] != wideevent.OutcomeSuccess {
+	fields := events.only(t)
+	if fields[wideevent.KeyName] != "alert.run_failed" || fields[wideevent.KeyOutcome] != wideevent.OutcomeSuccess {
 		t.Errorf("event %v", fields)
+	}
+	email, _ := fields["email"].(map[string]any)
+	if email["subject"] != "[cryo] backup failed: ops/db" || email["recipients"] != 2 || email["result"] != "sent" {
+		t.Errorf("email fields %v, want the subject, two recipients and sent", email)
+	}
+	if _, timed := email["duration"].(time.Duration); !timed {
+		t.Errorf("email.duration = %v, want a duration", email["duration"])
 	}
 }
 
@@ -182,7 +190,7 @@ func TestAlertServiceCheckOverdueAlertsOnceAndRetriesFailedSends(t *testing.T) {
 	if len(server.Messages()) != 0 {
 		t.Fatal("a rejected mail counted as sent")
 	}
-	if fields := events.last(t); fields[wideevent.KeyOutcome] != wideevent.OutcomeFailure {
+	if fields := events.last(t); fields[wideevent.KeyOutcome] != wideevent.OutcomeFailure || fields["email"].(map[string]any)["result"] != "failed" {
 		t.Errorf("event %v, want the failed send recorded", fields)
 	}
 
