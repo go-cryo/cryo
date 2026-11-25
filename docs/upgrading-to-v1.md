@@ -337,7 +337,9 @@ condition, a finished one whose pods still exist, or a failed v1 Job without its
 
 A pvc run that was still restoring its VolumeSnapshot (before its worker Job existed) is lost with the
 old process; the next schedule runs the job again. Its `-tmp` PVC (a full volume clone) is deleted once
-its snapshot is older than an hour: the controller checks after the start and every 5 minutes. The
+its snapshot is older than an hour: the controller checks after the start and every 5 minutes. Only a
+PVC restored from that run's VolumeSnapshot (`spec.dataSource`) under a run name of the labelled job
+(`cryo-pvc-<job>-<yyyymmdd-hhmmss>`) counts; any other PVC of that name stays. The
 snapshot stays as one of the job's kept snapshots, and the next successful run prunes it.
 
 Claims of runs whose pods are already gone are not touched. v0 left the claims of runs it lost behind;
