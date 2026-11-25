@@ -104,8 +104,15 @@ func (s *BackupRunService) recoverOnce(ctx context.Context, namespace string) er
 		if active := s.runs.GetActive(run.Namespace, run.BackupJobName); active != nil && active.Name == run.Name {
 			continue // started by this controller since its start
 		}
+		// The slot is taken before Recover returns, so a trigger right after the start answers in progress.
+		// A trigger may have claimed it since the start; its run then finds this worker Job live and skips,
+		// and this run goes on without the slot.
+		active := &model.BackupRun{
+			JobName: run.BackupJobName, Namespace: run.Namespace, Name: run.Name, Status: model.BackupRunStatusRunning, StartTime: &run.StartTime,
+		}
+		s.runs.SetActive(active)
 		adopted++
-		go func() { _ = s.adopt(runContext, run) }()
+		go func() { _ = s.adopt(runContext, run, active) }()
 	}
 	event.Int("backup.left_runs", len(left)).Int("backup.adopted", adopted).Success()
 	return nil
@@ -113,7 +120,7 @@ func (s *BackupRunService) recoverOnce(ctx context.Context, namespace string) er
 
 // adopt sees one left run through to its end as its own backup.run unit of work (LOG-001), with the
 // metrics and the failure mail of any run. A panic becomes the run's error (CON-001).
-func (s *BackupRunService) adopt(ctx context.Context, left workload.LeftRun) (err error) {
+func (s *BackupRunService) adopt(ctx context.Context, left workload.LeftRun, active *model.BackupRun) (err error) {
 	event := s.beginRun(left.Namespace, left.BackupJobName, left.Name).Bool("backup.adopted", true)
 	defer event.Emit()
 	defer s.recoverRun(event, left.Namespace, left.BackupJobName, left.Name, &err)
@@ -121,10 +128,6 @@ func (s *BackupRunService) adopt(ctx context.Context, left workload.LeftRun) (er
 
 	job := s.leftJob(ctx, left)
 	event.String("backup.type", string(job.Type))
-	// A trigger may have claimed the slot since the start; its run then finds this worker Job live and
-	// skips, so this run goes on without the slot.
-	active := &model.BackupRun{JobName: job.Name, Namespace: job.Namespace, Name: left.Name, Status: model.BackupRunStatusRunning, StartTime: &left.StartTime}
-	s.runs.SetActive(active)
 	err = s.awaitLeftRun(ctx, job, left)
 	var credentials map[string]string
 	if resticRepository, resolveError := s.resolveRepository(ctx, job); resolveError == nil {
