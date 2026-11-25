@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"time"
 
@@ -124,7 +125,8 @@ func (s *BackupJobService) Delete(ctx context.Context, namespace, name string) e
 }
 
 // Trigger starts a run of the job now and returns it as it starts: running, under the name its worker
-// Job will carry. The run goes on after the caller's request ends.
+// Job will carry. The run goes on after the caller's request ends. While a run of the job is active it
+// answers model.ErrInProgress.
 func (s *BackupJobService) Trigger(ctx context.Context, namespace, name string) (*model.BackupRun, error) {
 	job, err := s.backupJobs.Get(ctx, namespace, name)
 	if err != nil {
@@ -137,6 +139,10 @@ func (s *BackupJobService) Trigger(ctx context.Context, namespace, name string) 
 		Name:      RunName(job, started),
 		Status:    model.BackupRunStatusRunning,
 		StartTime: &started,
+	}
+	// Claimed here, so a second trigger answers in progress instead of a run that never starts
+	if !s.runs.Claim(run) {
+		return nil, fmt.Errorf("backup job %s/%s has a run in progress: %w", namespace, name, model.ErrInProgress)
 	}
 	// The run outlives the request; Execute records and alerts its own outcome and recovers its panics.
 	runContext := context.WithoutCancel(ctx)
@@ -248,6 +254,7 @@ type backupRunStore interface {
 	backupRunLister
 	ListNamespace(ctx context.Context, namespace string) ([]*model.BackupRun, error)
 	GetActive(namespace, jobName string) *model.BackupRun
+	Claim(run *model.BackupRun) bool
 }
 
 // jobSchedule is the cron schedule of the backup jobs.

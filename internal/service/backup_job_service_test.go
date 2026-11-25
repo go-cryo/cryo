@@ -106,6 +106,10 @@ func TestBackupJobServiceTriggerAnswersTheRunItStarts(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the triggered run never started")
 	}
+	// The fake runner never ends the run, so it is still active: a second trigger is refused at once
+	if _, err := backupJobs.Trigger(context.Background(), "ops", "bucket"); !errors.Is(err, model.ErrInProgress) {
+		t.Errorf("Trigger while a run is active = %v, want ErrInProgress", err)
+	}
 	if _, err := backupJobs.Trigger(context.Background(), "ops", "gone"); !errors.Is(err, model.ErrNotFound) {
 		t.Errorf("Trigger of an unknown job = %v, want ErrNotFound", err)
 	}

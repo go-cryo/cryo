@@ -451,3 +451,24 @@ func TestBackupRunServiceExecuteFailsVisiblyWhenTheJobPatchIsForbidden(t *testin
 		t.Errorf("event workload fields %v, want a hint naming the missing permission", workloadFields)
 	}
 }
+
+func TestBackupRunServiceExecuteSkipsWhileAnotherRunIsActive(t *testing.T) {
+	fixture := newRunFixture(t, batchv1.JobComplete)
+	fixture.runs.SetActive(&model.BackupRun{JobName: "bucket", Namespace: "ops", Name: "cryo-s3-bucket-0", Status: model.BackupRunStatusRunning})
+
+	if _, err := fixture.service.Execute(context.Background(), testS3Job, "cryo-s3-bucket-1"); !errors.Is(err, model.ErrInProgress) {
+		t.Fatalf("Execute = %v, want ErrInProgress", err)
+	}
+	if jobs, _ := fixture.clientSet.BatchV1().Jobs("ops").List(context.Background(), metav1.ListOptions{}); len(jobs.Items) != 0 {
+		t.Errorf("a worker Job was created beside the active run")
+	}
+	if active := fixture.runs.GetActive("ops", "bucket"); active == nil || active.Name != "cryo-s3-bucket-0" {
+		t.Errorf("active run = %+v, want the first run untouched", active)
+	}
+	if len(fixture.failedRuns) != 0 {
+		t.Errorf("OnRunFailed got %v for a skipped run", fixture.failedRuns)
+	}
+	if fields := fixture.events.only(t); fields["backup"].(map[string]any)["skipped"] != "run_in_progress" {
+		t.Errorf("event %v, want backup.skipped run_in_progress", fields)
+	}
+}

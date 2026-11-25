@@ -71,31 +71,47 @@ func TestBackupRunRepositoryClearActiveNonexistent(t *testing.T) {
 	backupRuns.ClearActive("default", "nonexistent")
 }
 
-func TestBackupRunRepositoryOverwriteActive(t *testing.T) {
+func TestBackupRunRepositorySetActiveRefusesASecondRun(t *testing.T) {
 	backupRuns := newTestBackupRuns(t)
+	first := &model.BackupRun{JobName: "my-backup", Namespace: "default", Name: "my-backup-11111", Status: model.BackupRunStatusRunning}
+	second := &model.BackupRun{JobName: "my-backup", Namespace: "default", Name: "my-backup-22222", Status: model.BackupRunStatusRunning}
 
-	firstRun := &model.BackupRun{
-		JobName:   "my-backup",
-		Namespace: "default",
-		Name:      "my-backup-11111",
-		Status:    model.BackupRunStatusRunning,
+	if !backupRuns.SetActive(first) {
+		t.Fatal("SetActive of the first run = false")
 	}
-	secondRun := &model.BackupRun{
-		JobName:   "my-backup",
-		Namespace: "default",
-		Name:      "my-backup-22222",
-		Status:    model.BackupRunStatusRunning,
+	if backupRuns.SetActive(second) {
+		t.Error("SetActive of a second run while the first is active = true")
 	}
+	if got := backupRuns.GetActive("default", "my-backup"); got != first {
+		t.Errorf("active run = %+v, want the first", got)
+	}
+	again := *first
+	if backupRuns.SetActive(&again) {
+		t.Error("SetActive of the same run name while it executes = true")
+	}
+	backupRuns.ClearActive("default", "my-backup")
+	if !backupRuns.SetActive(second) {
+		t.Error("SetActive after the first run ended = false")
+	}
+}
 
-	backupRuns.SetActive(firstRun)
-	backupRuns.SetActive(secondRun)
+func TestBackupRunRepositoryAClaimedRunIsTakenOverOnce(t *testing.T) {
+	backupRuns := newTestBackupRuns(t)
+	claimed := &model.BackupRun{JobName: "my-backup", Namespace: "default", Name: "my-backup-11111", Status: model.BackupRunStatusRunning}
 
-	got := backupRuns.GetActive("default", "my-backup")
-	if got == nil {
-		t.Fatal("expected active run, got nil")
+	if !backupRuns.Claim(claimed) {
+		t.Fatal("Claim without an active run = false")
 	}
-	if got.Name != "my-backup-22222" {
-		t.Errorf("Name = %q, want %q (should be overwritten)", got.Name, "my-backup-22222")
+	sameSecond := *claimed // a second trigger in the same second names the same run
+	if backupRuns.Claim(&sameSecond) {
+		t.Error("Claim while a run is claimed = true")
+	}
+	execution := *claimed
+	if !backupRuns.SetActive(&execution) || backupRuns.GetActive("default", "my-backup") != &execution {
+		t.Error("the claimed run's execution did not take it over")
+	}
+	if backupRuns.SetActive(&sameSecond) {
+		t.Error("a second execution of the claimed run started")
 	}
 }
 

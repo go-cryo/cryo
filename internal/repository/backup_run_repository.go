@@ -30,6 +30,7 @@ type BackupRunRepository struct {
 	onActiveChange func(namespace, runName string)
 	mutex          sync.RWMutex
 	active         map[string]*model.BackupRun // namespace/job name -> the run in progress
+	claimed        map[string]bool             // namespace/job name -> its active run is claimed, not started
 	failed         map[string]*model.BackupRun // namespace/job name -> its newest failed run no Job carries
 }
 
@@ -42,15 +43,40 @@ func NewBackupRunRepository(options *BackupRunRepositoryOptions) (*BackupRunRepo
 	if onActiveChange == nil {
 		onActiveChange = func(string, string) {}
 	}
-	return &BackupRunRepository{clientSet: options.ClientSet, onActiveChange: onActiveChange, active: make(map[string]*model.BackupRun), failed: make(map[string]*model.BackupRun)}, nil
+	return &BackupRunRepository{clientSet: options.ClientSet, onActiveChange: onActiveChange, active: make(map[string]*model.BackupRun), claimed: make(map[string]bool), failed: make(map[string]*model.BackupRun)}, nil
 }
 
-// SetActive records run as the run its job is executing.
-func (r *BackupRunRepository) SetActive(run *model.BackupRun) {
+// Claim records run as the run its job is about to execute and answers true, unless a run of the job is
+// active: then it answers false and changes nothing. The run's execution then takes it over with
+// SetActive; a trigger claims, so a second trigger is refused before its run would start.
+func (r *BackupRunRepository) Claim(run *model.BackupRun) bool {
+	key := run.Namespace + "/" + run.JobName
 	r.mutex.Lock()
-	r.active[run.Namespace+"/"+run.JobName] = run
+	if r.active[key] != nil {
+		r.mutex.Unlock()
+		return false
+	}
+	r.active[key], r.claimed[key] = run, true
 	r.mutex.Unlock()
 	r.onActiveChange(run.Namespace, run.Name)
+	return true
+}
+
+// SetActive records run as the run its job is executing and answers true, unless another run of the job
+// is active: then it answers false and changes nothing. A run its trigger claimed is taken over once, so
+// two executions of one run name never both start.
+func (r *BackupRunRepository) SetActive(run *model.BackupRun) bool {
+	key := run.Namespace + "/" + run.JobName
+	r.mutex.Lock()
+	if active := r.active[key]; active != nil && (!r.claimed[key] || active.Name != run.Name) {
+		r.mutex.Unlock()
+		return false
+	}
+	r.active[key] = run
+	delete(r.claimed, key)
+	r.mutex.Unlock()
+	r.onActiveChange(run.Namespace, run.Name)
+	return true
 }
 
 // ClearActive forgets the run in progress of a job.
@@ -58,6 +84,7 @@ func (r *BackupRunRepository) ClearActive(namespace, jobName string) {
 	r.mutex.Lock()
 	run := r.active[namespace+"/"+jobName]
 	delete(r.active, namespace+"/"+jobName)
+	delete(r.claimed, namespace+"/"+jobName)
 	r.mutex.Unlock()
 	if run != nil {
 		r.onActiveChange(namespace, run.Name)

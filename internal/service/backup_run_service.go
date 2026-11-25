@@ -84,7 +84,8 @@ func RunName(job *model.BackupJob, started time.Time) string {
 }
 
 // Execute runs one backup of job as the run runName and returns the finished run. It is the unit of
-// work of the run (LOG-001): one backup.run event, the run metrics and, on failure, OnRunFailed.
+// work of the run (LOG-001): one backup.run event, the run metrics and, on failure, OnRunFailed. While
+// another run of the job is active it runs nothing and answers model.ErrInProgress.
 func (s *BackupRunService) Execute(ctx context.Context, job *model.BackupJob, runName string) (*model.BackupRun, error) {
 	started := time.Now()
 	event := wideevent.Begin(s.emitter, "backup.run").
@@ -93,10 +94,16 @@ func (s *BackupRunService) Execute(ctx context.Context, job *model.BackupJob, ru
 		String("backup.run", runName)
 	defer event.Emit()
 
-	// The active run is never changed after SetActive: readers may hold it while the run goes on.
-	s.runs.SetActive(&model.BackupRun{
+	// The active run is never changed after SetActive: readers may hold it while the run goes on. One run
+	// per job at a time, as the CronJob's concurrencyPolicy Forbid that cryo replaces: a schedule that
+	// fires while the previous run goes on skips.
+	if !s.runs.SetActive(&model.BackupRun{
 		JobName: job.Name, Namespace: job.Namespace, Name: runName, Status: model.BackupRunStatusRunning, StartTime: &started,
-	})
+	}) {
+		err := fmt.Errorf("backup job %s/%s has a run in progress: %w", job.Namespace, job.Name, model.ErrInProgress)
+		event.String("backup.skipped", "run_in_progress").Failure(err)
+		return nil, err
+	}
 	err := s.execute(wideevent.NewContext(ctx, event), job, runName)
 	ended := time.Now()
 	run := &model.BackupRun{
@@ -432,7 +439,7 @@ func (m *backupRunMetrics) observe(backupType model.BackupJobType, err error, du
 
 // activeRuns tracks the run each backup job is executing, and keeps the failed runs no Job carries.
 type activeRuns interface {
-	SetActive(run *model.BackupRun)
+	SetActive(run *model.BackupRun) bool
 	KeepFailed(run *model.BackupRun)
 	ClearActive(namespace, jobName string)
 }
