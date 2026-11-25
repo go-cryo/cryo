@@ -89,6 +89,7 @@ doherty-threshold, jakobs-law, serial-position-effect, mental-model (`docs/ui/kn
 | LoginPage | no forgot-password and no imprint link; footer shows the version only | cryo has neither page |
 | Icon | `archive`, `database`, `hard-drive`, `server` added (Lucide) | backup jobs, repositories, PVCs, hosts; reported upstream as collection candidates |
 | Dashboard (home.dashboard) | no greeting, no JobProgress card and no billing card; the four tiles and the table read the one live list of backup jobs and are counted in the browser (`overview.ts`) | a typed livewire list has no filter or `total` per figure; cryo's runs have no progress |
+| AppShell | the More sheet draws its item list and the divider above the footer only when items overflow | with four items and a nav footer the sheet showed an empty list and two dividers; upstream candidate |
 | SettingsPage (settings.general) | no tabs, profile, notifications or danger zone: one form for the backup job defaults and an Appearance card with the theme | the settings are four values of one record; two forms stacked two sticky save bars |
 
 ## Decisions

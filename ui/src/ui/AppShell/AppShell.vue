@@ -71,7 +71,7 @@ const { more, moreCurrent, sheetFooter, open, swallowRepeat, holdMore, onFocusOu
           <span class="ui-app-shell__label">{{ t('ui.more') }}</span>
         </button>
         <Sheet v-model="more" :title="t('ui.more')" @click.capture="swallowRepeat" @keydown.capture="swallowRepeat" @keyup.capture="swallowRepeat">
-          <div class="ui-app-shell__more-list">
+          <div v-if="nav.length > 4" class="ui-app-shell__more-list">
             <RouterLink v-for="item in nav.slice(4)" :key="item.label" :to="item.to" class="ui-app-shell__link">
               <Icon :name="item.icon" />
               <span class="ui-app-shell__label">{{ item.label }}</span>
@@ -175,7 +175,8 @@ const { more, moreCurrent, sheetFooter, open, swallowRepeat, holdMore, onFocusOu
 .ui-app-shell__count { font-size: var(--ui-text-xs); padding: 0 var(--ui-space-2); border-radius: var(--ui-radius-pill); background: var(--ui-surface-2); color: var(--ui-muted); }
 .ui-app-shell__nav-footer { margin-top: auto; }
 .ui-app-shell__more-list { display: flex; flex-direction: column; gap: var(--ui-space-1); }
-.ui-app-shell__more-footer { margin-top: var(--ui-space-3); padding-top: var(--ui-space-3); border-top: var(--ui-border-width) solid var(--ui-divider); }
+/* cryo: the divider separates overflow items from the footer, so a sheet with only the footer has none. */
+.ui-app-shell__more-list + .ui-app-shell__more-footer { margin-top: var(--ui-space-3); padding-top: var(--ui-space-3); border-top: var(--ui-border-width) solid var(--ui-divider); }
 
 .ui-app-shell__body { grid-area: body; display: flex; flex-direction: column; min-width: 0; }
 .ui-app-shell__main { flex: 1; min-width: 0; outline: none; }
