@@ -1,5 +1,4 @@
 // The strings of the backup job form (BackupJobFields), shared by the create and the edit page.
-// Angle brackets are literals ({'<'}): vue-i18n warns about HTML in a message otherwise.
 export const messages = {
   en: {
     backupjobs: {
@@ -16,14 +15,14 @@ export const messages = {
         suspendHint: 'The schedule starts no runs; Run now still does.',
         psql: 'PostgreSQL database',
         portHint: 'Empty: 5432.',
-        passwordHint: "Stored in the Secret {'<'}job{'>'}-psql-credentials.",
+        passwordHint: 'Stored in the Secret <job>-psql-credentials.',
         passwordKeep: 'Empty keeps the stored password.',
         s3: 'S3 bucket',
         endpointHint: 'The S3 API URL, for example https://s3.example.com.',
         credentialsLabel: 'Credentials',
         credentials: {
           keys: 'Access keys',
-          keysHint: "Cryo stores them in the Secret {'<'}job{'>'}-s3-credentials.",
+          keysHint: 'Cryo stores them in the Secret <job>-s3-credentials.',
           secret: 'Existing Secret',
           secretHint: 'A Secret in the job\'s namespace that holds both keys.',
         },
