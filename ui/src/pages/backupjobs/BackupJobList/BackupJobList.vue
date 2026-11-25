@@ -111,7 +111,7 @@ const repository = (ref: string): RouteLocationRaw => { const [namespace = '', n
         <template #cell-repositoryRef="{ row }"><RouterLink :to="repository(row.repositoryRef)" class="ref"><template v-for="(part, index) in row.repositoryRef.split('/')" :key="index"><template v-if="index > 0">/<wbr></template><span>{{ part }}</span></template></RouterLink></template>
         <template #cell-schedule="{ row }"><code>{{ row.schedule }}</code></template>
         <template #cell-nextRun="{ row }">
-          <Badge v-if="row.suspend" variant="neutral">{{ t('backupjobs.job.suspended') }}</Badge>
+          <Badge v-if="row.suspend" variant="warning">{{ t('backupjobs.job.suspended') }}</Badge>
           <time v-else-if="row.nextRun" :datetime="row.nextRun" :title="formatDateTime(row.nextRun, locale)">{{ formatAge(row.nextRun, locale, now) }}</time>
           <Badge v-else variant="warning">{{ t('backupjobs.list.unscheduled') }}</Badge>
         </template>
