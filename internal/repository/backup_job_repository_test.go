@@ -54,11 +54,9 @@ func TestBackupJobRepositoryCreatePSQL(t *testing.T) {
 	if job.Postgres.Hostname != "postgres.svc" {
 		t.Errorf("expected hostname postgres.svc, got %s", job.Postgres.Hostname)
 	}
-	// Password should be cleared after secret creation
 	if job.Postgres.Password != "" {
 		t.Errorf("expected password to be cleared from config, got %s", job.Postgres.Password)
 	}
-	// CredentialSecretRef should be set
 	expectedSecretRef := "psql-backup-psql-credentials"
 	if job.Postgres.CredentialSecretRef != expectedSecretRef {
 		t.Errorf("expected credentialSecretRef %s, got %s", expectedSecretRef, job.Postgres.CredentialSecretRef)
@@ -115,7 +113,6 @@ func TestBackupJobRepositoryCreateS3(t *testing.T) {
 	if job.S3 == nil {
 		t.Fatal("expected S3 config to be set")
 	}
-	// Inline credentials should be cleared
 	if job.S3.AccessKey != "" {
 		t.Errorf("expected AccessKey to be cleared, got %s", job.S3.AccessKey)
 	}
@@ -228,7 +225,6 @@ func TestBackupJobRepositoryUpdate_PreservesPassword(t *testing.T) {
 	if string(secret.Data["password"]) != "original-pass" {
 		t.Errorf("expected password to be preserved as original-pass, got %s", string(secret.Data["password"]))
 	}
-	// Hostname should be updated
 	if string(secret.Data["hostname"]) != "new-postgres.svc" {
 		t.Errorf("expected hostname to be updated to new-postgres.svc, got %s", string(secret.Data["hostname"]))
 	}

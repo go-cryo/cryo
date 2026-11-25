@@ -28,7 +28,6 @@ func TestSettingsRepositoryGetCreatesDefaults(t *testing.T) {
 		t.Errorf("expected nil DefaultRetention, got %+v", settings.DefaultRetention)
 	}
 
-	// Second Get should return the same defaults (reading from existing ConfigMap)
 	reread, err := settingsRepository.Get(ctx)
 	if err != nil {
 		t.Fatalf("second Get error: %v", err)
@@ -96,7 +95,6 @@ func TestSettingsRepositoryJobTTLMinimum(t *testing.T) {
 	settingsRepository := newTestSettings(t, clientset, "test-ns")
 	ctx := context.Background()
 
-	// Get to create defaults
 	_, err := settingsRepository.Get(ctx)
 	if err != nil {
 		t.Fatalf("Get error: %v", err)
@@ -140,7 +138,6 @@ func TestSettingsRepositoryPartialUpdate(t *testing.T) {
 	settingsRepository := newTestSettings(t, clientset, "test-ns")
 	ctx := context.Background()
 
-	// Create defaults
 	_, err := settingsRepository.Get(ctx)
 	if err != nil {
 		t.Fatalf("Get error: %v", err)
@@ -161,7 +158,6 @@ func TestSettingsRepositoryPartialUpdate(t *testing.T) {
 	if settings.DefaultStorageClassName != "premium" {
 		t.Errorf("expected premium, got %s", settings.DefaultStorageClassName)
 	}
-	// TTL should still be default
 	if settings.JobTTLSeconds != 604800 {
 		t.Errorf("expected JobTTLSeconds to remain 604800, got %d", settings.JobTTLSeconds)
 	}

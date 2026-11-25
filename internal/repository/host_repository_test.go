@@ -72,7 +72,6 @@ func TestHostRepositoryCRUD(t *testing.T) {
 	if host.BaseURL != "s3:https://new-bucket.s3.amazonaws.com" {
 		t.Errorf("expected updated baseURL, got %s", host.BaseURL)
 	}
-	// Credentials should still be present
 	if host.Credentials["AWS_ACCESS_KEY_ID"] != "AKID" {
 		t.Errorf("expected AWS_ACCESS_KEY_ID preserved, got %s", host.Credentials["AWS_ACCESS_KEY_ID"])
 	}

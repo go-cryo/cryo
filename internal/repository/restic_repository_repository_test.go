@@ -152,7 +152,6 @@ func TestResticRepositoryRepositoryHostResolution(t *testing.T) {
 		t.Errorf("expected URL %s, got %s", expectedURL, resticRepository.URL)
 	}
 
-	// Credentials should be merged from host
 	if resticRepository.Credentials["RESTIC_REPOSITORY"] != expectedURL {
 		t.Errorf("expected RESTIC_REPOSITORY credential, got %s", resticRepository.Credentials["RESTIC_REPOSITORY"])
 	}
@@ -214,7 +213,6 @@ func TestResticRepositoryRepositoryLegacyFormat(t *testing.T) {
 	if resticRepository.Credentials["AWS_ACCESS_KEY_ID"] != "old-key" {
 		t.Errorf("expected AWS_ACCESS_KEY_ID=old-key, got %s", resticRepository.Credentials["AWS_ACCESS_KEY_ID"])
 	}
-	// Legacy format should have no host ref
 	if resticRepository.HostRef != "" {
 		t.Errorf("expected empty HostRef for legacy format, got %s", resticRepository.HostRef)
 	}

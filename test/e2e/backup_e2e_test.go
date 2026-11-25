@@ -106,7 +106,7 @@ func TestE2E_BackupExecution_PVC(t *testing.T) {
 	t.Log("PVC backup succeeded")
 }
 
-// createHost creates a repository host pointing to MinIO via the API.
+// createHost creates a repository host pointing to the in-cluster RustFS via the API.
 func createHost(tb testing.TB, name string) {
 	tb.Helper()
 	call(tb, http.MethodPost, serverURL+"/api/v1/hosts", controller.CreateHostPayload{
