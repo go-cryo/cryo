@@ -58,7 +58,7 @@ useAgentAction(updateBackupJob, async (params) => {
 
 <template>
   <Page data-page="backupjobs.edit" width="content">
-    <PageHeader :title="t('backupjobs.edit.title', { name })" :subtitle="job ? `${namespace} · ${t(`backupjobs.job.types.${job.type}`)}` : namespace"
+    <PageHeader :title="t('backupjobs.edit.title', { name })" :subtitle="job ? t('backupjobs.edit.subtitle', { namespace, type: t(`backupjobs.job.types.${job.type}`) }) : namespace"
       :back="detailRoute" :back-label="t('backupjobs.edit.back')" />
 
     <EmptyState v-if="notFound" icon="archive" :title="t('backupjobs.edit.notFound')" :description="t('backupjobs.edit.notFoundHint')">

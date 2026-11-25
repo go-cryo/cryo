@@ -41,6 +41,7 @@ export const messages = {
           caption: 'Snapshots, newest first',
           readAt: 'Read {age}',
           error: 'Could not list the snapshots.',
+          notFound: 'This repository does not exist.',
           emptyTitle: 'No snapshots yet',
           emptyDescription: 'The repository is empty. A backup job that writes to it creates the first snapshot.',
           browse: 'Browse files',

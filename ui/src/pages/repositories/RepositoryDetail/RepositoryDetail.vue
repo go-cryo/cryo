@@ -192,7 +192,7 @@ useAgentAction(deleteRepository, () => remove())
         <Banner v-else-if="snapshots.error.value" variant="danger">
           {{ t('repositories.detail.snapshots.error') }}
           <template v-if="snapshotFailure === 'unreachable'">{{ t('repositories.restic.unreachable') }}</template>
-          <template v-else-if="snapshotFailure === 'notFound'">{{ t('repositories.detail.notFound') }}.</template>
+          <template v-else-if="snapshotFailure === 'notFound'">{{ t('repositories.detail.snapshots.notFound') }}</template>
           <template v-else>{{ reason(snapshots.error.value) }}</template>
           <template #action><Button size="sm" @click="snapshots.run()">{{ t('ui.retry') }}</Button></template>
         </Banner>

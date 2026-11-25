@@ -10,6 +10,7 @@ export const messages = {
       form: form.en.backupjobs.form,
       edit: {
         title: 'Edit {name}',
+        subtitle: '{namespace} · {type}',
         back: 'Back to the backup job',
         card: 'Configuration',
         saved: 'Changes to {name} saved',
