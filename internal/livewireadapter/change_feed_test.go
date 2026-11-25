@@ -59,7 +59,9 @@ func TestChangeFeedReportsChangesByTableAndNamespacedName(t *testing.T) {
 	require.NoError(t, err)
 
 	ctx, cancel := context.WithCancel(t.Context())
-	informers.Start(ctx)
+	if err := informers.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
 	collected := &changes{}
 	stopped := make(chan error, 1)
 	go func() { stopped <- feed.Run(ctx, collected.change, collected.resync) }()
@@ -102,7 +104,9 @@ func TestChangeFeedReportsWhatTheInformersCannotSee(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	informers.Start(ctx)
+	if err := informers.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
 	collected := &changes{}
 	go func() { _ = feed.Run(ctx, collected.change, collected.resync) }()
 	require.Eventually(t, func() bool { _, resyncs := collected.snapshot(); return resyncs == 1 }, 5*time.Second, 10*time.Millisecond)

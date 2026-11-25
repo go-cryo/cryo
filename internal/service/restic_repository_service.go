@@ -275,7 +275,10 @@ func (s *ResticRepositoryService) initialize(ctx context.Context, namespace, nam
 		s.resetInitialization(namespace, name)
 		return
 	}
-	delay := s.scheduleRetry(namespace, name, attempt+1)
+	if ctx.Err() != nil { // the informers stopped: no retry outlives them
+		return
+	}
+	delay := s.scheduleRetry(ctx, namespace, name, attempt+1)
 	event.Duration("repository.retry_in", delay)
 	next := started.Add(delay)
 	s.setInitialization(namespace, name, url, model.Initialization{
@@ -313,8 +316,9 @@ func redactCredentials(message string, credentials map[string]string) string {
 	return userinfo.ReplaceAllString(message, "${1}[redacted]@")
 }
 
-// scheduleRetry starts the next attempt after a delay that doubles with every attempt, and answers it.
-func (s *ResticRepositoryService) scheduleRetry(namespace, name string, attempt int) time.Duration {
+// scheduleRetry starts the next attempt under ctx after a delay that doubles with every attempt, and
+// answers the delay.
+func (s *ResticRepositoryService) scheduleRetry(ctx context.Context, namespace, name string, attempt int) time.Duration {
 	delay := s.retryDelay << min(attempt-1, 5)
 	delay = min(delay, maximumInitializeRetryDelay)
 	s.mutex.Lock()
@@ -323,7 +327,7 @@ func (s *ResticRepositoryService) scheduleRetry(namespace, name string, attempt 
 	if pending := s.retries[key]; pending != nil {
 		pending.Stop()
 	}
-	s.retries[key] = time.AfterFunc(delay, func() { s.initialize(context.Background(), namespace, name, attempt) })
+	s.retries[key] = time.AfterFunc(delay, func() { s.initialize(ctx, namespace, name, attempt) })
 	return delay
 }
 

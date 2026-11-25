@@ -191,7 +191,7 @@ func (s *ScheduleService) syncJob(ctx context.Context, namespace, name string, a
 		return
 	}
 	if err != nil {
-		event.String("schedule.action", "kept").Duration("schedule.retry_in", s.retry(namespace, name, attempt+1)).Failure(err)
+		event.String("schedule.action", "kept").Duration("schedule.retry_in", s.retry(ctx, namespace, name, attempt+1)).Failure(err)
 		return
 	}
 
@@ -216,8 +216,10 @@ func (s *ScheduleService) syncJob(ctx context.Context, namespace, name string, a
 }
 
 // retry syncs the job again after a delay that doubles with every attempt up to reconcileInterval, and
-// answers the delay.
-func (s *ScheduleService) retry(namespace, name string, attempt int) time.Duration {
+// answers the delay. The retry outlives the caller, such as the API request that changed the job, and
+// keeps its context's values (CON-003); Stop ends it.
+func (s *ScheduleService) retry(ctx context.Context, namespace, name string, attempt int) time.Duration {
+	detached := context.WithoutCancel(ctx)
 	delay := min(s.retryDelay<<min(attempt-1, 10), reconcileInterval)
 	s.mutex.Lock()
 	defer s.mutex.Unlock()
@@ -231,7 +233,7 @@ func (s *ScheduleService) retry(namespace, name string, attempt int) time.Durati
 				wideevent.Begin(s.emitter, "schedule.sync").String("schedule.job", key).Failure(fmt.Errorf("sync panicked: %v", recovered)).Emit()
 			}
 		}()
-		s.syncJob(context.Background(), namespace, name, attempt)
+		s.syncJob(detached, namespace, name, attempt)
 	})
 	return delay
 }

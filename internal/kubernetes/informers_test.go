@@ -19,8 +19,8 @@ type changes struct {
 	received []string
 }
 
-func (c *changes) handler(operation string) func(namespace, name string) {
-	return func(namespace, name string) {
+func (c *changes) handler(operation string) Handler {
+	return func(_ context.Context, namespace, name string) {
 		c.mutex.Lock()
 		defer c.mutex.Unlock()
 		c.received = append(c.received, operation+" "+namespace+"/"+name)
@@ -43,7 +43,7 @@ func repositorySecret(resourceVersion string) *corev1.Secret {
 }
 
 // startInformers watches repositories with handlers that record into the returned changes.
-func startInformers(t *testing.T, clientSet *fake.Clientset, emitter wideevent.Emitter, onAdd func(namespace, name string)) (*Informers, *changes) {
+func startInformers(t *testing.T, clientSet *fake.Clientset, emitter wideevent.Emitter, onAdd Handler) (*Informers, *changes) {
 	t.Helper()
 	informers, err := NewInformers(&InformersOptions{ClientSet: clientSet, Namespace: "ops", Emitter: emitter})
 	if err != nil {
@@ -59,7 +59,9 @@ func startInformers(t *testing.T, clientSet *fake.Clientset, emitter wideevent.E
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	informers.Start(ctx)
+	if err := informers.Start(ctx); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
 	waitFor(t, "sync", informers.Synced)
 	return informers, recorded
 }
@@ -111,7 +113,7 @@ func TestInformersRecoverAPanickingHandler(t *testing.T) {
 		}
 	})
 	clientSet := fake.NewClientset(repositorySecret("1"))
-	_, recorded := startInformers(t, clientSet, emitter, func(string, string) { panic("boom") })
+	_, recorded := startInformers(t, clientSet, emitter, func(context.Context, string, string) { panic("boom") })
 
 	waitFor(t, "the panic event", func() bool {
 		mutex.Lock()
@@ -160,5 +162,32 @@ func TestInformersWaitForSync(t *testing.T) {
 	end()
 	if unstarted.WaitForSync(ended) {
 		t.Error("WaitForSync of informers that never started = true after ctx ended, want false")
+	}
+}
+
+func TestInformersHandTheContextOfStartToTheHandlers(t *testing.T) {
+	informers, err := NewInformers(&InformersOptions{ClientSet: fake.NewClientset(repositorySecret("1")), Namespace: "ops", Emitter: wideevent.EmitterFunc(func(*wideevent.Event) {})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	received := make(chan context.Context, 1)
+	if err := informers.Watch(ResourceRepositories, Handlers{OnAdd: func(ctx context.Context, _, _ string) { received <- ctx }}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := informers.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	handlerContext := <-received
+	if handlerContext.Err() != nil {
+		t.Fatalf("the handler's context ended while the informers run: %v", handlerContext.Err())
+	}
+	cancel()
+	select {
+	case <-handlerContext.Done():
+	case <-time.After(5 * time.Second):
+		t.Error("the handler's context did not end when the informers stopped")
 	}
 }

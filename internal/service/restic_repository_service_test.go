@@ -485,3 +485,19 @@ func (s *ResticRepositoryService) storedState(namespace, name string) model.Init
 	}
 	return model.Initialization{State: model.InitializationPending}
 }
+
+func TestResticRepositoryServiceDoesNotRetryOnceItsContextEnded(t *testing.T) {
+	repositories := newTestRepositories(t)
+	repositories.createHostAndRepository(t)
+	resticRepositories := newTestResticRepositoryService(t, repositories, &fakeRestic{probeError: errors.New("connection refused")}, &eventRecorder{})
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel() // the informers stopped
+
+	resticRepositories.Initialize(ctx, "ops", "nightly")
+
+	resticRepositories.mutex.Lock()
+	defer resticRepositories.mutex.Unlock()
+	if pending := len(resticRepositories.retries); pending != 0 {
+		t.Errorf("%d retries pending after the context ended, want none", pending)
+	}
+}

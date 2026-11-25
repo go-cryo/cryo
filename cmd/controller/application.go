@@ -189,7 +189,9 @@ func (a *application) newBackupServices(options *applicationOptions, stores *pro
 // returns once all of them stopped; the first error of one cancels the group's context.
 func (a *application) start(ctx context.Context) (*errgroup.Group, context.Context) {
 	group, groupContext := errgroup.WithContext(ctx)
-	a.watches.Start(groupContext)
+	if err := a.watches.Start(groupContext); err != nil {
+		group.Go(func() error { return err }) // fails the group: the server stops and serve answers err
+	}
 	a.scheduler.Start()
 	group.Go(server.Recovering(func() error {
 		a.backupRuns.Run(groupContext, a.namespace)
@@ -378,28 +380,23 @@ func smtpSecurity(port int) smtp.Security {
 // ConfigMap that appears or changes is (re)scheduled, one that goes is unscheduled, and a repository
 // that appears or changes, or whose host does, is initialized when restic finds nothing there.
 func watchChanges(watches *kubernetes.Informers, services *serviceLayer, backupScheduler *service.ScheduleService) error {
-	syncJob := func(namespace, name string) { backupScheduler.SyncJob(context.Background(), namespace, name) }
 	err := watches.Watch(kubernetes.ResourceBackupJobs, kubernetes.Handlers{
-		OnAdd:    syncJob,
-		OnUpdate: syncJob,
-		OnDelete: backupScheduler.RemoveJob,
+		OnAdd:    backupScheduler.SyncJob,
+		OnUpdate: backupScheduler.SyncJob,
+		OnDelete: func(_ context.Context, namespace, name string) { backupScheduler.RemoveJob(namespace, name) },
 	})
 	if err != nil {
 		return err
 	}
-	initialize := func(namespace, name string) { services.repositories.Initialize(context.Background(), namespace, name) }
+	initialize := services.repositories.Initialize
 	if err := watches.Watch(kubernetes.ResourceRepositories, kubernetes.Handlers{OnAdd: initialize, OnUpdate: initialize}); err != nil {
 		return err
 	}
 	// A host that appears lets the repositories waiting for it initialize; a changed host re-probes all of
 	// its repositories at the new URL or with the new credentials.
 	return watches.Watch(kubernetes.ResourceHosts, kubernetes.Handlers{
-		OnAdd: func(namespace, name string) {
-			services.repositories.InitializeWaitingRepositories(context.Background(), namespace, name)
-		},
-		OnUpdate: func(namespace, name string) {
-			services.repositories.InitializeHostRepositories(context.Background(), namespace, name)
-		},
+		OnAdd:    services.repositories.InitializeWaitingRepositories,
+		OnUpdate: services.repositories.InitializeHostRepositories,
 	})
 }
 

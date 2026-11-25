@@ -101,8 +101,8 @@ func (f *ChangeFeed) setOnChange(onChange func(livewire.Change)) {
 
 // reporter is the informer handler of one table and operation. The informers call it from one
 // goroutine each; the mutex hands the engine one change at a time.
-func (f *ChangeFeed) reporter(table string, operation livewire.ChangeOperation) func(namespace, name string) {
-	return func(namespace, name string) {
+func (f *ChangeFeed) reporter(table string, operation livewire.ChangeOperation) kubernetes.Handler {
+	return func(_ context.Context, namespace, name string) {
 		f.mutex.Lock()
 		defer f.mutex.Unlock()
 		if f.onChange != nil {

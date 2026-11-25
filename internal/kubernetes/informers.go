@@ -35,13 +35,16 @@ var labelSelectors = map[Resource]string{
 	ResourceBackupRuns:   LabelBackupJob,
 }
 
-// Handlers receive the changes of one resource by namespace and name. A nil handler ignores its
-// operation.
+// Handlers receive the changes of one resource by namespace and name, with the context Start runs the
+// informers under. A nil handler ignores its operation.
 type Handlers struct {
-	OnAdd    func(namespace, name string)
-	OnUpdate func(namespace, name string)
-	OnDelete func(namespace, name string)
+	OnAdd    Handler
+	OnUpdate Handler
+	OnDelete Handler
 }
+
+// Handler receives one change; ctx ends when the informers stop.
+type Handler func(ctx context.Context, namespace, name string)
 
 // InformersOptions configures Informers.
 type InformersOptions struct {
@@ -62,6 +65,14 @@ type Informers struct {
 	mutex     sync.Mutex
 	factories map[Resource]informers.SharedInformerFactory
 	informers []cache.SharedIndexInformer
+	watches   []watch // registered by Watch, handed to their informers by Start
+}
+
+// watch is the handlers of one resource and the informer that reports its changes.
+type watch struct {
+	resource Resource
+	informer cache.SharedIndexInformer
+	handlers Handlers
 }
 
 // NewInformers builds the informers from options.
@@ -83,28 +94,40 @@ func (i *Informers) Watch(resource Resource, handlers Handlers) error {
 	if err != nil {
 		return err
 	}
-	_, err = informer.AddEventHandler(cache.ResourceEventHandlerFuncs{
-		AddFunc: func(object any) { i.dispatch(resource, "add", handlers.OnAdd, object) },
-		UpdateFunc: func(previous, current any) {
-			if !resourceVersionChanged(previous, current) {
-				return
-			}
-			i.dispatch(resource, "update", handlers.OnUpdate, current)
-		},
-		DeleteFunc: func(object any) { i.dispatch(resource, "delete", handlers.OnDelete, object) },
-	})
-	if err != nil {
-		return fmt.Errorf("watch %s: %w", resource, err)
+	i.mutex.Lock()
+	defer i.mutex.Unlock()
+	i.watches = append(i.watches, watch{resource: resource, informer: informer, handlers: handlers})
+	return nil
+}
+
+// Start runs the informers until ctx ends; each first lists its objects, which reach OnAdd. The handlers
+// receive ctx with every change.
+func (i *Informers) Start(ctx context.Context) error {
+	i.mutex.Lock()
+	defer i.mutex.Unlock()
+	for _, registered := range i.watches {
+		if _, err := registered.informer.AddEventHandler(i.eventHandler(ctx, registered)); err != nil {
+			return fmt.Errorf("watch %s: %w", registered.resource, err)
+		}
+	}
+	for _, factory := range i.factories {
+		factory.Start(ctx.Done())
 	}
 	return nil
 }
 
-// Start runs the informers until ctx ends; each first lists its objects, which reach OnAdd.
-func (i *Informers) Start(ctx context.Context) {
-	i.mutex.Lock()
-	defer i.mutex.Unlock()
-	for _, factory := range i.factories {
-		factory.Start(ctx.Done())
+// eventHandler hands the informer's changes of one watch to its handlers.
+func (i *Informers) eventHandler(ctx context.Context, registered watch) cache.ResourceEventHandler {
+	resource, handlers := registered.resource, registered.handlers
+	return cache.ResourceEventHandlerFuncs{
+		AddFunc: func(object any) { i.dispatch(ctx, resource, "add", handlers.OnAdd, object) },
+		UpdateFunc: func(previous, current any) {
+			if !resourceVersionChanged(previous, current) {
+				return
+			}
+			i.dispatch(ctx, resource, "update", handlers.OnUpdate, current)
+		},
+		DeleteFunc: func(object any) { i.dispatch(ctx, resource, "delete", handlers.OnDelete, object) },
 	}
 }
 
@@ -165,7 +188,7 @@ func (i *Informers) informer(resource Resource) (cache.SharedIndexInformer, erro
 
 // dispatch hands one change to its handler. A panicking handler is recovered and recorded on its own
 // wide event (CON-001): the informer's goroutine would otherwise take the process down.
-func (i *Informers) dispatch(resource Resource, operation string, handler func(namespace, name string), object any) {
+func (i *Informers) dispatch(ctx context.Context, resource Resource, operation string, handler Handler, object any) {
 	if handler == nil {
 		return
 	}
@@ -188,7 +211,7 @@ func (i *Informers) dispatch(resource Resource, operation string, handler func(n
 				Emit()
 		}
 	}()
-	handler(namespace, name)
+	handler(ctx, namespace, name)
 }
 
 // resourceVersionChanged tells a real update from a resync or re-list of an unchanged object.
