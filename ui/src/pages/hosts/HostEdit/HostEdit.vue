@@ -1,7 +1,8 @@
 <script setup lang="ts">
 // hosts.edit (DetailPage recipe, the edit form on its own route): DetailForm over useLiveForm on
-// the live host; Save sends only the touched fields (an empty one keeps the server's value, the
-// credentials are never read back, so they start empty), then back to the host.
+// the live host; Save sends only the touched fields (an empty one keeps the server's value; the
+// access keys are never read back, so they start empty, the region shows the stored one), then
+// back to the host.
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter, type RouteLocationRaw } from 'vue-router'
@@ -36,7 +37,7 @@ const form = useLiveForm({
   target: live.host,
   params,
   call: calls.updateHost,
-  pick: (host: HostItem): Required<Omit<UpdateHostPayload, 'clearAwsCredentials' | 'clearAwsDefaultRegion'>> => ({ baseUrl: host.baseUrl, awsAccessKeyId: '', awsSecretAccessKey: '', awsDefaultRegion: '' }),
+  pick: (host: HostItem): Required<Omit<UpdateHostPayload, 'clearAwsCredentials' | 'clearAwsDefaultRegion'>> => ({ baseUrl: host.baseUrl, awsAccessKeyId: '', awsSecretAccessKey: '', awsDefaultRegion: host.awsDefaultRegion ?? '' }),
 })
 const { error } = form
 const notFound = computed(() => error.value instanceof ApiError && error.value.code === 'not_found')
@@ -76,7 +77,7 @@ useAgentAction(updateHost, body => connection.value.call(calls.updateHost, param
           <Field :label="t('hosts.fields.awsSecretAccessKey')" :error="errors['awsSecretAccessKey']">
             <Input v-model="fields.awsSecretAccessKey" type="password" name="awsSecretAccessKey" autocomplete="new-password" :disabled="disabled" />
           </Field>
-          <Field :label="t('hosts.fields.awsDefaultRegion')" :error="errors['awsDefaultRegion']">
+          <Field :label="t('hosts.fields.awsDefaultRegion')" :hint="t('hosts.edit.regionKeep')" :error="errors['awsDefaultRegion']">
             <Input v-model="fields.awsDefaultRegion" name="awsDefaultRegion" autocomplete="off" :disabled="disabled" />
           </Field>
         </template>
