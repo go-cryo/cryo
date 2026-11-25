@@ -70,7 +70,7 @@ type application struct {
 	scheduler      *service.ScheduleService
 	backupRuns     *service.BackupRunService
 	alerts         *service.AlertService // nil without SMTP_HOST
-	authentication *authentication.Authentication
+	authentication *authentication.Service
 	idempotency    *livewireadapter.IdempotencyStore
 	runs           *repository.BackupRunRepository // the active runs, which the change feed cannot see
 	engine         *livewire.Engine
@@ -139,7 +139,7 @@ func newApplication(ctx context.Context, options *applicationOptions) (*applicat
 	if app.engine, err = newEngine(options, services, app.authentication, feed, app.idempotency); err != nil {
 		return nil, err
 	}
-	app.server, err = server.NewServer(&server.Options{
+	app.server, err = server.New(&server.Options{
 		ServiceVersion:    version,
 		DevMode:           configuration.DevMode,
 		Port:              configuration.Port,
@@ -434,7 +434,7 @@ func newServices(options *applicationOptions, stores *providers, backupScheduler
 // newAuthentication builds the logins that are on: the password login on the user Secrets (creating
 // the admin on first start) and the OIDC login, on sessions encrypted with the key Secret's key. With
 // both off every request acts as the anonymous operator.
-func newAuthentication(ctx context.Context, options *applicationOptions) (*authentication.Authentication, error) {
+func newAuthentication(ctx context.Context, options *applicationOptions) (*authentication.Service, error) {
 	configuration := options.configuration
 	if !configuration.BasicAuthEnabled && !configuration.OIDCEnabled {
 		return authentication.New(&authentication.Options{})
@@ -512,7 +512,7 @@ func newUsers(ctx context.Context, options *applicationOptions) (*repository.Use
 }
 
 // oidcReadyGauge is cryo_oidc_provider_ready: 1 once the OIDC discovery succeeded, 0 before.
-func oidcReadyGauge(authenticator *authentication.Authentication) prometheus.GaugeFunc {
+func oidcReadyGauge(authenticator *authentication.Service) prometheus.GaugeFunc {
 	return prometheus.NewGaugeFunc(prometheus.GaugeOpts{
 		Namespace: "cryo",
 		Name:      "oidc_provider_ready",

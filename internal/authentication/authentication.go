@@ -36,8 +36,8 @@ type Options struct {
 	Observer        auth.Observer     // optional: every authentication outcome, e.g. ginadapter.Observe
 }
 
-// Authentication serves the login routes and authenticates the API's requests and sockets.
-type Authentication struct {
+// Service serves the login routes and authenticates the API's requests and sockets.
+type Service struct {
 	password *password.Provider // nil without the password login
 	oidc     *lazyOIDC          // nil without the OIDC login
 	guard    *session.Guard     // nil while authentication is off
@@ -47,12 +47,12 @@ type Authentication struct {
 // invalid OIDC options do not fail New but turn the OIDC login off (/auth/info and the oidc.discovery event name why), so they never
 // stop the backups. With both logins off, authentication is off: every request acts as the anonymous
 // operator.
-func New(options *Options) (*Authentication, error) {
+func New(options *Options) (*Service, error) {
 	if options == nil {
 		return nil, errors.New("authentication: options are required")
 	}
 	if !options.PasswordEnabled && options.OIDC == nil {
-		return &Authentication{}, nil
+		return &Service{}, nil
 	}
 	backend, err := session.NewMemoryBackend(nil)
 	if err != nil {
@@ -67,7 +67,7 @@ func New(options *Options) (*Authentication, error) {
 	if err != nil {
 		return nil, err
 	}
-	authentication := &Authentication{}
+	authentication := &Service{}
 	var refreshers []session.Refresher
 	if options.PasswordEnabled {
 		if authentication.password, err = newPassword(options, store); err != nil {
@@ -102,7 +102,7 @@ func newPassword(options *Options, store *session.Store) (*password.Provider, er
 // at once. It returns nil once the provider exists or ctx ended, never an error: backups must not depend on
 // the identity provider. Run it next to the server: until it succeeded, the OIDC routes answer 503 and
 // /auth/info reports OIDC as unavailable.
-func (a *Authentication) Run(ctx context.Context) error {
+func (a *Service) Run(ctx context.Context) error {
 	if a.oidc != nil {
 		a.oidc.run(ctx)
 	}
@@ -110,13 +110,13 @@ func (a *Authentication) Run(ctx context.Context) error {
 }
 
 // OIDCReady reports whether the OIDC login serves: discovery succeeded. It is false without OIDC.
-func (a *Authentication) OIDCReady() bool {
+func (a *Service) OIDCReady() bool {
 	return a.oidc != nil && a.oidc.ready()
 }
 
 // Routes are GET /auth/info (public), GET /auth/me (behind the Guard) and the providers' login and logout
 // routes. Register them on the router root.
-func (a *Authentication) Routes() []auth.Route {
+func (a *Service) Routes() []auth.Route {
 	routes := []auth.Route{
 		{Method: http.MethodGet, Path: "/auth/info", Handler: http.HandlerFunc(a.info)},
 		{Method: http.MethodGet, Path: "/auth/me", Handler: a.Middleware(auth.IdentityHandler())},
@@ -133,7 +133,7 @@ func (a *Authentication) Routes() []auth.Route {
 // Middleware lets a request with a valid session through with its identity in the context and answers
 // every other one 401 JSON; while authentication is off, every request goes through as the anonymous
 // operator.
-func (a *Authentication) Middleware(next http.Handler) http.Handler {
+func (a *Service) Middleware(next http.Handler) http.Handler {
 	if a.guard == nil {
 		return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 			next.ServeHTTP(writer, request.WithContext(auth.WithIdentity(request.Context(), anonymousIdentity())))
@@ -144,7 +144,7 @@ func (a *Authentication) Middleware(next http.Handler) http.Handler {
 
 // Identify re-validates a socket by the cookies of its upgrade request (livewire.IdentitySource); while
 // authentication is off, it answers the anonymous operator.
-func (a *Authentication) Identify(ctx context.Context, request *http.Request) (*auth.Identity, error) {
+func (a *Service) Identify(ctx context.Context, request *http.Request) (*auth.Identity, error) {
 	if a.guard == nil {
 		return anonymousIdentity(), nil
 	}
@@ -162,7 +162,7 @@ type Info struct {
 	OIDCDisabledReason string `json:"oidcDisabledReason,omitempty"`
 }
 
-func (a *Authentication) info(writer http.ResponseWriter, _ *http.Request) {
+func (a *Service) info(writer http.ResponseWriter, _ *http.Request) {
 	info := Info{PasswordEnabled: a.password != nil, OIDCEnabled: a.oidc != nil}
 	if info.OIDCEnabled {
 		info.OIDCAvailable = a.oidc.ready()

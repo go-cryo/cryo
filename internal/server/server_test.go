@@ -56,7 +56,7 @@ type item struct {
 	ID string `json:"id"`
 }
 
-// fixture is the production router through NewServer on a one-list API, behind the password login
+// testServer is the production router through New on a one-list API, behind the password login
 // without any user: every guarded request is refused.
 type testServer struct {
 	*Server
@@ -90,7 +90,7 @@ func newTestServer(t *testing.T, logUIRequests bool) *testServer {
 	require.NoError(t, err)
 	recorder := &eventRecorder{}
 	registry := prometheus.NewRegistry()
-	built, err := NewServer(&Options{
+	built, err := New(&Options{
 		ServiceVersion:    "test",
 		HealthEndpoint:    "/health",
 		Emitter:           recorder,

@@ -14,7 +14,7 @@ func TestAnonymousOperatorWhenAuthenticationIsOff(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New with both logins off: %v", err)
 	}
-	server := startServer(t, func(string) *Authentication { return authentication })
+	server := startServer(t, func(string) *Service { return authentication })
 
 	if status, body := server.do(t, http.MethodGet, protectedPath, ""); status != http.StatusOK || body != "operator" {
 		t.Fatalf("protected route = %d %q, want the anonymous operator", status, body)

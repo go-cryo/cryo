@@ -195,10 +195,10 @@ func (r *recordedEvents) outcomes(name string) []any {
 
 // startOIDCServer serves an OIDC-only authentication against issuer, with discovery retried every
 // millisecond; it does not run discovery yet.
-func startOIDCServer(t *testing.T, issuer *fakeIssuer, role string, events *recordedEvents) (*testServer, *Authentication) {
+func startOIDCServer(t *testing.T, issuer *fakeIssuer, role string, events *recordedEvents) (*testServer, *Service) {
 	t.Helper()
-	var authentication *Authentication
-	server := startServer(t, func(baseURL string) *Authentication {
+	var authentication *Service
+	server := startServer(t, func(baseURL string) *Service {
 		var err error
 		authentication, err = New(&Options{
 			OIDC: &OIDCOptions{
@@ -220,7 +220,7 @@ func startOIDCServer(t *testing.T, issuer *fakeIssuer, role string, events *reco
 }
 
 // runDiscovery runs Run until the test ends and waits for the provider.
-func runDiscovery(t *testing.T, authentication *Authentication) {
+func runDiscovery(t *testing.T, authentication *Service) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
@@ -366,8 +366,8 @@ func TestAnInvalidOIDCConfigurationTurnsOnlyTheOIDCLoginOff(t *testing.T) {
 			testCase.change(&options)
 			events := &recordedEvents{}
 			clientset := fake.NewClientset(adminSecret(legacyDefaultHash))
-			var authentication *Authentication
-			server := startServer(t, func(string) *Authentication {
+			var authentication *Service
+			server := startServer(t, func(string) *Service {
 				var err error
 				authentication, err = New(&Options{
 					PasswordEnabled: true,
@@ -390,7 +390,7 @@ func TestAnInvalidOIDCConfigurationTurnsOnlyTheOIDCLoginOff(t *testing.T) {
 
 // assertOIDCLoginOff runs Run and checks that only the OIDC login is off: one disabled oidc.discovery
 // event, /auth/info naming wantReason, the OIDC routes 503 oidc_disabled, the password login working.
-func assertOIDCLoginOff(t *testing.T, server *testServer, authentication *Authentication, events *recordedEvents, wantReason string) {
+func assertOIDCLoginOff(t *testing.T, server *testServer, authentication *Service, events *recordedEvents, wantReason string) {
 	t.Helper()
 	if err := authentication.Run(t.Context()); err != nil {
 		t.Fatalf("Run: %v", err)

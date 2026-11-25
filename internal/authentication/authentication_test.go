@@ -73,7 +73,7 @@ type testServer struct {
 }
 
 // startServer builds the authentication for the server's base URL and serves it.
-func startServer(t *testing.T, build func(baseURL string) *Authentication) *testServer {
+func startServer(t *testing.T, build func(baseURL string) *Service) *testServer {
 	t.Helper()
 	server := httptest.NewUnstartedServer(nil)
 	authentication := build("http://" + server.Listener.Addr().String())
@@ -103,7 +103,7 @@ func startPasswordServer(t *testing.T, clientset *fake.Clientset) *testServer {
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	return startServer(t, func(string) *Authentication { return authentication })
+	return startServer(t, func(string) *Service { return authentication })
 }
 
 func (s *testServer) do(t *testing.T, method, path, body string) (int, string) {

@@ -43,7 +43,7 @@ type Authentication interface {
 	Middleware(next http.Handler) http.Handler
 }
 
-// Options configures NewServer.
+// Options configures New.
 type Options struct {
 	ServiceVersion    string
 	DevMode           bool
@@ -66,10 +66,10 @@ type Server struct {
 	drainDelay time.Duration
 }
 
-// NewServer builds the router with every route, in this order: the probes (no authentication, no
+// New builds the router with every route, in this order: the probes (no authentication, no
 // events), the version, the login routes, the API behind the authentication, the socket outside it
 // (its identity comes from the engine, a gone one closes 4401) and the UI for every other path.
-func NewServer(options *Options) (*Server, error) {
+func New(options *Options) (*Server, error) {
 	if options == nil || options.Emitter == nil || options.Health == nil || options.MetricsRegisterer == nil || options.Engine == nil || options.Authentication == nil {
 		return nil, errors.New("server: options with Emitter, Health, MetricsRegisterer, Engine and Authentication are required")
 	}
