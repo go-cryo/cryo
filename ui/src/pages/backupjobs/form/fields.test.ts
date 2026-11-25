@@ -47,11 +47,38 @@ describe('jobFields', () => {
       s3: { endpoint: 'e', bucket: 'b', credentialsSecretRef: { name: 'c', accessKeyKey: 'a', secretKeyKey: 's' }, stagingSize: '2Gi' },
     }
     expect(jobFields(job)).toEqual({
-      schedule: '@daily', suspend: false, repositoryRef: 'ns/repo', image: '', deadlineSeconds: null,
+      type: 's3', schedule: '@daily', suspend: false, repositoryRef: 'ns/repo', image: '', deadlineSeconds: null,
       retention: { keepLast: null, keepDaily: null, keepWeekly: null, keepMonthly: null },
       clearImage: false, clearRetention: false, clearDeadlineSeconds: false,
       s3: { endpoint: 'e', bucket: 'b', credentialsSecretRef: { name: 'c', accessKeyKey: 'a', secretKeyKey: 's' }, accessKey: '', secretKey: '', stagingVolume: 'pvc', stagingSize: '2Gi', stagingStorageClassName: '' },
     })
+  })
+
+  // A GitOps config that misses its block or its type is repaired through the edit form (dual minor 9).
+  const broken = (extra: Partial<BackupJobItem>): BackupJobItem => ({
+    id: 'ns/x', name: 'x', namespace: 'ns', type: 'pvc', schedule: '', suspend: false, repositoryRef: '', createdAt: '2026-11-25T00:00:00Z', effectiveRetention: defaultRetention, configError: 'invalid', ...extra,
+  })
+
+  test('a config that misses the block of its type gets that block empty, and only that one', () => {
+    const fields = jobFields(broken({}))
+    expect(fields.pvc).toEqual({ claimName: '', volumeSnapshotClassName: '', snapshotRetention: null, stagingStorageClassName: '', stagingAccessMode: '' })
+    expect(fields.psql).toBeUndefined()
+    expect(fields.s3).toBeUndefined()
+  })
+
+  test('a config without a known type gets every block, for the type the operator picks', () => {
+    for (const type of ['', 'tape']) {
+      const fields = jobFields(broken({ type: type as BackupJobItem['type'] }))
+      expect(fields.type as string).toBe(type)
+      expect([fields.psql?.port, fields.s3?.bucket, fields.pvc?.claimName]).toEqual([5432, '', ''])
+    }
+  })
+
+  test('a valid job keeps its own block, the others stay absent', () => {
+    const { configError: _, ...valid } = broken({ schedule: '@daily', repositoryRef: 'ns/repo', pvc: { claimName: 'data' } })
+    const fields = jobFields(valid)
+    expect(fields.pvc?.claimName).toBe('data')
+    expect([fields.psql, fields.s3]).toEqual([undefined, undefined])
   })
 })
 

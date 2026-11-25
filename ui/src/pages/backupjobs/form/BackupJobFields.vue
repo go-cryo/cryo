@@ -24,7 +24,8 @@ import { messages } from './messages'
 
 const props = defineProps<{
   fields: JobFields
-  type: BackupJobType
+  /** Undefined (or unknown) while an invalid stored config names no type: no type block shows. */
+  type: BackupJobType | undefined
   errors: Record<string, string>
   disabled: boolean
   /** The edit page: write-only and keep-on-empty fields say so. */

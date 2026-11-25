@@ -5,6 +5,7 @@
 import { calls, type UpdateBackupJobParameters } from '@/api/api'
 import type { MutationTarget } from '@/api/runtime'
 import type { BackupJobItem, BackupJobType, CreateBackupJobPayload, Retention, StagingVolume } from '@/api/types'
+import { knownType } from '../backupjobs'
 
 export interface RetentionFields { keepLast: number | null; keepDaily: number | null; keepWeekly: number | null; keepMonthly: number | null }
 
@@ -43,6 +44,8 @@ export interface PVCFields {
 
 /** The editable fields of a job: the body of updateBackupJob, the common part of createBackupJob. */
 export interface JobFields {
+  /** Edit: the stored type, sent only to repair a config that names none or an unknown one (the server refuses a change). */
+  type?: BackupJobType | undefined
   schedule: string
   suspend: boolean
   repositoryRef: string
@@ -86,20 +89,30 @@ export const retentionFields = (retention: Retention | undefined): RetentionFiel
   keepMonthly: retention?.keepMonthly ?? null,
 })
 
+/** Every type's block, empty: the create draft's, and the edit form's for a block the stored config misses. */
+const emptyBlocks = (): Pick<JobDraft, 'psql' | 's3' | 'pvc'> => ({
+  psql: { hostname: '', port: 5432, username: '', database: '', password: '', stagingVolume: 'pvc', stagingSize: '', stagingStorageClassName: '' },
+  s3: { endpoint: '', bucket: '', accessKey: '', secretKey: '', stagingVolume: 'pvc', stagingSize: '', stagingStorageClassName: '' },
+  pvc: { claimName: '', volumeSnapshotClassName: '', snapshotRetention: null, stagingStorageClassName: '', stagingAccessMode: '' },
+})
+
 export function emptyDraft(): JobDraft {
   return {
     name: '', namespace: '', type: 'psql', schedule: '', suspend: false, repositoryRef: '', image: '', deadlineSeconds: null,
     retention: retentionFields(undefined),
-    psql: { hostname: '', port: 5432, username: '', database: '', password: '', stagingVolume: 'pvc', stagingSize: '', stagingStorageClassName: '' },
-    s3: { endpoint: '', bucket: '', accessKey: '', secretKey: '', stagingVolume: 'pvc', stagingSize: '', stagingStorageClassName: '' },
-    pvc: { claimName: '', volumeSnapshotClassName: '', snapshotRetention: null, stagingStorageClassName: '', stagingAccessMode: '' },
+    ...emptyBlocks(),
     s3Credentials: 'keys',
   }
 }
 
-/** The edit form's fields from the stored job: the common fields and the block of its type. */
+/**
+ * The edit form's fields from the stored job: the common fields and the block of its type. An invalid
+ * config that misses its block gets an empty one to fill in; one without a known type gets every
+ * type's, for the type the operator picks. An untouched empty block is not sent.
+ */
 export function jobFields(job: BackupJobItem): JobFields {
   const fields: JobFields = {
+    type: job.type,
     schedule: job.schedule,
     suspend: job.suspend,
     repositoryRef: job.repositoryRef,
@@ -129,6 +142,11 @@ export function jobFields(job: BackupJobItem): JobFields {
       stagingAccessMode: stagingAccessMode ?? '',
     }
   }
+  const empty = emptyBlocks()
+  const misses = (type: BackupJobType): boolean => fields[type] === undefined && (job.type === type || !knownType(job.type))
+  if (misses('psql')) fields.psql = empty.psql
+  if (misses('s3')) fields.s3 = empty.s3
+  if (misses('pvc')) fields.pvc = empty.pvc
   return fields
 }
 

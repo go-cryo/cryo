@@ -18,6 +18,8 @@ export const messages = {
         notFoundHint: 'It may have been deleted, or the link is wrong.',
         toList: 'Back to backup jobs',
         invalidConfig: 'The stored config of this job is invalid. Fix the field the error names and save:',
+        unreadableConfig: "The YAML of this job's ConfigMap does not parse, so this form cannot read or save it. Fix the ConfigMap directly:",
+        typeHint: 'The stored config names no type this controller runs. Choose one and fill in its block.',
       },
     },
   },

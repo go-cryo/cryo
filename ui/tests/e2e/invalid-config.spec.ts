@@ -58,3 +58,56 @@ test('an invalid GitOps config is shown and fixed through the edit form', async 
     expect(configOf(job)).not.toContain('stagingStorageClassName')
   })
 })
+
+// A GitOps config that misses a required field cannot run; the edit form supplies it. A missing schedule
+// is typed in, a missing type is chosen (the s3 block is still stored), and each save makes the job valid.
+test('a config missing its schedule or type is repaired through the edit form', async ({ page, api, cleanup }) => {
+  const { repository } = await seedRepository(api, cleanup)
+  const job = uniqueName('ui-repair')
+  cleanup(`/backupjobs/${NAMESPACE}/${job}`)
+  await write(api, 'POST', '/backupjobs', {
+    name: job, namespace: NAMESPACE, type: 's3', schedule: '0 0 1 1 *', repositoryRef: `${NAMESPACE}/${repository}`,
+    s3: { endpoint: RUSTFS.endpoint, bucket: RUSTFS.bucket, accessKey: RUSTFS.key, secretKey: RUSTFS.key, stagingVolume: 'emptyDir' },
+  })
+  const valid = configOf(job)
+  await signIn(page)
+  const edit = page.locator('[data-page="backupjobs.edit"]')
+  const save = page.locator('[data-action=updateBackupJob]')
+
+  await test.step('a missing schedule is typed in', async () => {
+    applyConfig(job, valid.replace(/^schedule: .*\n/m, ''))
+    await page.goto(`/backupjobs/${NAMESPACE}/${job}/edit`)
+    await expect(edit.locator('[data-config-error]')).toContainText('schedule: is required')
+    await page.getByRole('textbox', { name: 'Schedule' }).fill('0 0 1 1 *')
+    await save.click()
+    await expect(page).toHaveURL(`/backupjobs/${NAMESPACE}/${job}`)
+    await expect(page.locator('[data-config-error]')).toHaveCount(0)
+  })
+
+  await test.step('a missing type is chosen', async () => {
+    applyConfig(job, configOf(job).replace(/^type: .*\n/m, ''))
+    await page.goto(`/backupjobs/${NAMESPACE}/${job}/edit`)
+    await expect(edit.locator('[data-config-error]')).toContainText('type')
+    await edit.getByRole('radio', { name: 'S3 bucket' }).check()
+    await expect(page.getByRole('textbox', { name: 'Bucket' })).toHaveValue(RUSTFS.bucket)
+    await save.click()
+    await expect(page).toHaveURL(`/backupjobs/${NAMESPACE}/${job}`)
+    await expect(page.locator('[data-config-error]')).toHaveCount(0)
+    expect(configOf(job)).toMatch(/^type: s3$/m)
+  })
+})
+
+// YAML that does not parse cannot be read by the form: the edit page says to fix the ConfigMap itself.
+test('an unparsable config sends the operator to the ConfigMap', async ({ page, api, cleanup }) => {
+  const { repository } = await seedRepository(api, cleanup)
+  const job = uniqueName('ui-yaml')
+  cleanup(`/backupjobs/${NAMESPACE}/${job}`)
+  await write(api, 'POST', '/backupjobs', {
+    name: job, namespace: NAMESPACE, type: 's3', schedule: '0 0 1 1 *', repositoryRef: `${NAMESPACE}/${repository}`,
+    s3: { endpoint: RUSTFS.endpoint, bucket: RUSTFS.bucket, accessKey: RUSTFS.key, secretKey: RUSTFS.key, stagingVolume: 'emptyDir' },
+  })
+  applyConfig(job, 'type: [s3\n')
+  await signIn(page)
+  await page.goto(`/backupjobs/${NAMESPACE}/${job}/edit`)
+  await expect(page.locator('[data-page="backupjobs.edit"] [data-config-error]')).toContainText('Fix the ConfigMap directly')
+})
