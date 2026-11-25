@@ -179,6 +179,7 @@ func (s *ResticRepositoryService) resticError(ctx context.Context, resticReposit
 	if err == nil {
 		return nil
 	}
+	err = redactError(err, resticRepository.Credentials) // restic's stderr can echo the repository URL with its password
 	var condition error
 	var failure string
 	switch {
@@ -193,7 +194,7 @@ func (s *ResticRepositoryService) resticError(ctx context.Context, resticReposit
 	case errors.Is(err, restic.ErrWrongPassword):
 		condition, failure = model.ErrConflict, "wrong_password"
 	default:
-		return err // the request's outcome records it, restic's stderr included
+		return err // the request's outcome records it, restic's stderr included, redacted
 	}
 	wideevent.FromContext(ctx).String("restic.failure", failure).Err("restic.error", err)
 	return fmt.Errorf("%w: %w", condition, err)
@@ -271,6 +272,7 @@ func (s *ResticRepositoryService) initialize(ctx context.Context, namespace, nam
 	if errors.Is(attemptContext.Err(), context.DeadlineExceeded) {
 		we.Duration("repository.timeout", s.timeout)
 	}
+	err = redactError(err, credentials)
 	we.Failure(err)
 	// A deleted repository needs no retry and no state; one whose host is missing waits for it.
 	if errors.Is(err, model.ErrNotFound) && !errors.Is(err, model.ErrHostMissing) {
@@ -316,6 +318,21 @@ func redactCredentials(message string, credentials map[string]string) string {
 		}
 	}
 	return userinfo.ReplaceAllString(message, "${1}[redacted]@")
+}
+
+// redactedError is an error whose text went through redactCredentials; errors.Is and errors.As still
+// see the error it redacts.
+type redactedError struct {
+	error
+	message string
+}
+
+func (e *redactedError) Error() string { return e.message }
+func (e *redactedError) Unwrap() error { return e.error }
+
+// redactError is err with redactCredentials applied to its text, for a wide event or an answer.
+func redactError(err error, credentials map[string]string) error {
+	return &redactedError{error: err, message: redactCredentials(err.Error(), credentials)}
 }
 
 // scheduleRetry starts the next attempt under ctx after a delay that doubles with every attempt, and

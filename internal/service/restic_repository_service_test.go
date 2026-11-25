@@ -503,3 +503,54 @@ func TestResticRepositoryServiceDoesNotRetryOnceItsContextEnded(t *testing.T) {
 		t.Errorf("%d retries pending after the context ended, want none", pending)
 	}
 }
+
+// restic's stderr can echo the repository URL with its password: the repository.initialize event and the
+// request event of a failed snapshot read or browse carry it redacted (LOG-009), and the answered error
+// still matches what restic reported.
+func TestResticRepositoryServiceRedactsResticErrorsOnItsEvents(t *testing.T) {
+	repositories := newTestRepositories(t)
+	repositories.createHostAndRepository(t)
+	stored, err := repositories.resticRepositories.Get(context.Background(), "ops", "nightly")
+	if err != nil {
+		t.Fatal(err)
+	}
+	password := stored.Credentials["RESTIC_PASSWORD"]
+	stderr := "Fatal: rest:https://admin:hunter22@storage/nightly: key " + password + " refused"
+	client := &fakeRestic{probeError: errors.New(stderr)}
+	events := &eventRecorder{}
+	resticRepositories := newTestResticRepositoryService(t, repositories, client, events)
+	ctx := context.Background()
+
+	resticRepositories.Initialize(ctx, "ops", "nightly")
+	resticRepositories.cancelRetry("ops", "nightly")
+	if text := fmt.Sprint(events.last(t)); strings.Contains(text, "hunter22") || strings.Contains(text, password) {
+		t.Errorf("repository.initialize event %s carries a credential", text)
+	}
+
+	for name, readError := range map[string]error{
+		"any failure":      errors.New(stderr),
+		"unknown snapshot": fmt.Errorf("%w; stderr: %s", restic.ErrSnapshotNotFound, stderr),
+	} {
+		client.readError = readError
+		for read, call := range map[string]func(context.Context) error{
+			"snapshots": func(ctx context.Context) error {
+				_, err := resticRepositories.Snapshots(ctx, "ops", "nightly")
+				return err
+			},
+			"browse": func(ctx context.Context) error {
+				_, err := resticRepositories.Browse(ctx, "ops", "nightly", "abc", "/")
+				return err
+			},
+		} {
+			request := wideevent.Begin(events, "request")
+			err := call(wideevent.NewContext(ctx, request))
+			request.Failure(err).Emit()
+			if text := fmt.Sprint(events.last(t)); strings.Contains(text, "hunter22") || strings.Contains(text, password) {
+				t.Errorf("%s, %s: request event %s carries a credential", name, read, text)
+			}
+			if !errors.Is(err, readError) {
+				t.Errorf("%s, %s: error %v no longer matches restic's", name, read, err)
+			}
+		}
+	}
+}
