@@ -205,7 +205,8 @@ func (c *Configuration) validate() error {
 	if c.APIBaseURL != controller.BasePath { // the generated client and the UI are built against it
 		problems = append(problems, fmt.Errorf("API_BASE_URL must be %s, the path the UI is built against", controller.BasePath))
 	}
-	if c.SMTPHost != "" && (c.AlertEmailFrom == "" || len(c.AlertEmailTo) == 0) {
+	alertingWithoutAddresses := c.SMTPHost != "" && (c.AlertEmailFrom == "" || len(c.AlertEmailTo) == 0)
+	if alertingWithoutAddresses {
 		problems = append(problems, errors.New("SMTP_HOST is set but ALERT_EMAIL_FROM or ALERT_EMAIL_TO is empty"))
 	}
 	return errors.Join(problems...)

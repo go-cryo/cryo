@@ -151,8 +151,7 @@ func (r *BackupRunRepository) toBackupRuns(jobs []batchv1.Job, listed func(run *
 		active := r.active[key]
 		if kept := r.failed[key]; kept != nil && kept.Name == run.Name {
 			run = new(*kept)
-		} else if run.Status == model.BackupRunStatusFailed && active != nil && active.Name == run.Name &&
-			jobs[index].Annotations[cryokubernetes.AnnotationRunError] == "" {
+		} else if failedBeforeItsError(run, &jobs[index], active) {
 			run.Status, run.EndTime, run.Message = model.BackupRunStatusRunning, nil, ""
 		}
 		runs = append(runs, run)
@@ -197,4 +196,12 @@ func toBackupRun(job *batchv1.Job) *model.BackupRun {
 		return run
 	}
 	return run
+}
+
+// failedBeforeItsError reports a failed worker Job of the active run that does not carry the run's error
+// yet: the run is still finishing, so the history shows it running instead of the Job controller's
+// generic reason.
+func failedBeforeItsError(run *model.BackupRun, job *batchv1.Job, active *model.BackupRun) bool {
+	return run.Status == model.BackupRunStatusFailed && active != nil && active.Name == run.Name &&
+		job.Annotations[cryokubernetes.AnnotationRunError] == ""
 }
