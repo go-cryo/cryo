@@ -29,7 +29,7 @@ examples/
     repository.yaml       # Restic repository referencing a host
   backupjobs/
     psql-backup.yaml      # PostgreSQL database backup
-    psql-credentials.yaml # PostgreSQL password secret
+    psql-credentials.yaml # PostgreSQL connection secret
     s3-backup.yaml        # S3 bucket backup
     s3-credentials.yaml   # S3 access credentials secret
     pvc-backup.yaml       # PVC volume backup
@@ -122,8 +122,9 @@ Backs up a PostgreSQL database using `pg_dump` and stores the dump in a restic r
 | `psql.port` | no | Port (default: 5432) |
 | `psql.username` | yes | Database user |
 | `psql.database` | yes | Database name |
+| `psql.credentialSecretRef` | yes | Secret the worker reads the connection from |
 
-**Credentials:** Create a Secret named `<job-name>-psql-credentials` with a `password` key containing the database password.
+**Credentials:** Create the Secret `credentialSecretRef` names (the API writes it as `<job-name>-psql-credentials`) with the keys `hostname`, `username`, `database`, `password` and optionally `port`. The worker connects with these values.
 
 **Apply:**
 
@@ -144,8 +145,9 @@ Mirrors an S3-compatible bucket into a restic repository.
 |-------|----------|-------------|
 | `s3.endpoint` | yes | S3 endpoint |
 | `s3.bucket` | yes | Source bucket name |
+| `s3.credentialsSecretRef` | yes | `name`, `accessKeyKey`, `secretKeyKey` of the Secret with the source bucket credentials |
 
-**Credentials:** Create a Secret named `<job-name>-s3-credentials` with `accessKey` and `secretKey` keys for the **source** bucket credentials.
+**Credentials:** Create the Secret `credentialsSecretRef` names (the API writes it as `<job-name>-s3-credentials` with the keys `accessKey` and `secretKey`) with the **source** bucket credentials.
 
 **Apply:**
 

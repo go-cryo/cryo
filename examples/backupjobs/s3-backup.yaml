@@ -11,8 +11,12 @@ data:
     schedule: "0 3 * * *"
     repositoryRef: "cryo/my-repo"
     s3:
-      endpoint: s3.eu-central-1.amazonaws.com
+      endpoint: https://s3.example.com
       bucket: my-application-uploads
+      credentialsSecretRef:
+        name: s3-backup-s3-credentials
+        accessKeyKey: accessKey
+        secretKeyKey: secretKey
     retention:
       keepLast: 7
       keepDaily: 30
