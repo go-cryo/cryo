@@ -112,7 +112,7 @@ func run() error {
 		registry:      registry,
 		clientSet:     kubernetesClient.ClientSet,
 		dynamicClient: dynamicClient,
-		restic:        restic.New(),
+		restic:        restic.New(&restic.Options{Environment: resticEnvironment()}),
 		ping:          kubernetesClient.Ping,
 	})
 	if err != nil {
@@ -209,6 +209,17 @@ func (c *Configuration) validate() error {
 		problems = append(problems, errors.New("SMTP_HOST is set but ALERT_EMAIL_FROM or ALERT_EMAIL_TO is empty"))
 	}
 	return errors.Join(problems...)
+}
+
+// resticEnvironment is the controller's own value of every variable restic inherits that is set.
+func resticEnvironment() []string {
+	var variables []string
+	for _, name := range restic.InheritedVariables() {
+		if value, found := os.LookupEnv(name); found {
+			variables = append(variables, name+"="+value)
+		}
+	}
+	return variables
 }
 
 func dotEnvReadable() bool {

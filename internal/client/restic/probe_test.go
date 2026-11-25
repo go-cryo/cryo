@@ -39,7 +39,7 @@ func TestProbe(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.repositoryURL, func(t *testing.T) {
 			repository := &model.ResticRepository{Credentials: map[string]string{"RESTIC_REPOSITORY": test.repositoryURL}}
-			got, err := New().Probe(context.Background(), repository)
+			got, err := New(nil).Probe(context.Background(), repository)
 			if got != test.want || (err != nil) != test.wantError {
 				t.Fatalf("Probe = %q, %v; want %q, error %v", got, err, test.want, test.wantError)
 			}
@@ -55,7 +55,7 @@ func TestProbeReadsTheConfigInsteadOfCheckingTheRepository(t *testing.T) {
 	argumentsFile := filepath.Join(t.TempDir(), "arguments")
 	repository := &model.ResticRepository{Credentials: map[string]string{"FAKE_RESTIC_ARGUMENTS": argumentsFile}}
 
-	if _, err := New().Probe(context.Background(), repository); err != nil {
+	if _, err := New(nil).Probe(context.Background(), repository); err != nil {
 		t.Fatalf("Probe: %v", err)
 	}
 	arguments, err := os.ReadFile(argumentsFile) //nolint:gosec // G304: the test's own temp file
@@ -72,7 +72,7 @@ func TestBrowsePassesTheSnapshotIDAfterTheEndOfFlags(t *testing.T) {
 	argumentsFile := filepath.Join(t.TempDir(), "arguments")
 	repository := &model.ResticRepository{Credentials: map[string]string{"FAKE_RESTIC_ARGUMENTS": argumentsFile}}
 
-	if _, err := New().Browse(context.Background(), repository, "--password-command=touch /tmp/pwned", "data/../logs"); err != nil {
+	if _, err := New(nil).Browse(context.Background(), repository, "--password-command=touch /tmp/pwned", "data/../logs"); err != nil {
 		t.Fatalf("Browse: %v", err)
 	}
 	arguments, err := os.ReadFile(argumentsFile) //nolint:gosec // G304: the test's own temp file
@@ -101,8 +101,8 @@ func TestFailuresCarryTheConditionResticReported(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.repositoryURL, func(t *testing.T) {
 			repository := &model.ResticRepository{Credentials: map[string]string{"RESTIC_REPOSITORY": test.repositoryURL}}
-			_, snapshotsError := New().Snapshots(context.Background(), repository)
-			_, browseError := New().Browse(context.Background(), repository, "deadbeef", "/")
+			_, snapshotsError := New(nil).Snapshots(context.Background(), repository)
+			_, browseError := New(nil).Browse(context.Background(), repository, "deadbeef", "/")
 			for _, err := range []error{snapshotsError, browseError} {
 				if err == nil || !strings.Contains(err.Error(), "stderr:") {
 					t.Fatalf("error %v, want one with restic's stderr", err)
@@ -124,11 +124,11 @@ func TestCommandsAreRecordedOnTheWideEvent(t *testing.T) {
 	ctx := wideevent.NewContext(context.Background(), event)
 	repository := &model.ResticRepository{Namespace: "ops", Name: "nightly", Credentials: map[string]string{"RESTIC_REPOSITORY": "missing"}}
 
-	if _, err := New().Probe(ctx, repository); err != nil {
+	if _, err := New(nil).Probe(ctx, repository); err != nil {
 		t.Fatalf("Probe: %v", err)
 	}
 	repository.Credentials["RESTIC_REPOSITORY"] = "s3:https://bucket.example.com/data"
-	if err := New().Init(ctx, repository); err != nil {
+	if err := New(nil).Init(ctx, repository); err != nil {
 		t.Fatalf("Init: %v", err)
 	}
 

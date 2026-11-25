@@ -9,9 +9,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"os/exec"
 	"path"
+	"slices"
 	"strings"
 	"time"
 
@@ -19,22 +19,35 @@ import (
 	wideevent "github.com/govengers/wide-event-logger"
 )
 
-// inheritedEnvironment are the variables of the controller's own environment restic still sees: where
-// to find binaries and the cache, temporary files, CA certificates and proxies. Everything else, AWS_*
-// above all, comes from the repository only.
-var inheritedEnvironment = []string{
-	"PATH", "HOME", "TMPDIR", "XDG_CACHE_HOME", "RESTIC_CACHE_DIR",
-	"SSL_CERT_FILE", "SSL_CERT_DIR",
-	"HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy",
+// InheritedVariables are the variables of the controller's own environment restic still sees: where to
+// find binaries and the cache, temporary files, CA certificates and proxies. Everything else, AWS_* above
+// all, comes from the repository only.
+func InheritedVariables() []string {
+	return []string{
+		"PATH", "HOME", "TMPDIR", "XDG_CACHE_HOME", "RESTIC_CACHE_DIR",
+		"SSL_CERT_FILE", "SSL_CERT_DIR",
+		"HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy",
+	}
 }
 
-// Client runs restic commands; restic is looked up on PATH. It has no dependencies or settings, so it
-// takes no options.
-type Client struct{}
+// Options configures a Client.
+type Options struct {
+	// Environment is the NAME=value pairs of the InheritedVariables the controller has set. The restic
+	// binary itself is looked up on the controller's PATH.
+	Environment []string
+}
 
-// New builds a client.
-func New() *Client {
-	return &Client{}
+// Client runs restic commands.
+type Client struct {
+	environment []string
+}
+
+// New builds a client from options; nil options run restic with the repository's variables only.
+func New(options *Options) *Client {
+	if options == nil {
+		return &Client{}
+	}
+	return &Client{environment: slices.Clone(options.Environment)}
 }
 
 // ProbeResult is what restic found when it opened a repository.
@@ -229,18 +242,13 @@ func (c *Client) run(ctx context.Context, repository *model.ResticRepository, ar
 
 func (c *Client) command(ctx context.Context, repository *model.ResticRepository, arguments ...string) *exec.Cmd {
 	command := exec.CommandContext(ctx, "restic", arguments...) //nolint:gosec // G204: no shell; fixed subcommands and flags, a snapshot ID only after "--"
-	command.Env = environment(repository)
+	command.Env = c.environmentOf(repository)
 	return command
 }
 
-// environment is the repository's credentials plus the inherited variables that are set.
-func environment(repository *model.ResticRepository) []string {
-	variables := make([]string, 0, len(inheritedEnvironment)+len(repository.Credentials))
-	for _, name := range inheritedEnvironment {
-		if value, found := os.LookupEnv(name); found {
-			variables = append(variables, name+"="+value)
-		}
-	}
+// environmentOf is the inherited variables plus the repository's credentials.
+func (c *Client) environmentOf(repository *model.ResticRepository) []string {
+	variables := slices.Grow(slices.Clone(c.environment), len(repository.Credentials))
 	for name, value := range repository.Credentials {
 		variables = append(variables, name+"="+value)
 	}

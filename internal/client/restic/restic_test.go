@@ -43,24 +43,17 @@ func TestDirectChildrenKeepsOnlyTheDirectChildrenOnce(t *testing.T) {
 	}
 }
 
-func TestEnvironmentCarriesTheRepositoryButNotTheControllerCredentials(t *testing.T) {
-	t.Setenv("AWS_ACCESS_KEY_ID", "controller-key")
-	t.Setenv("SMTP_PASSWORD", "controller-secret")
-	t.Setenv("HOME", "/home/cryo")
+func TestEnvironmentIsTheInheritedVariablesAndTheRepository(t *testing.T) {
+	client := New(&Options{Environment: []string{"HOME=/home/cryo"}})
 
-	variables := environment(&model.ResticRepository{Credentials: map[string]string{
+	variables := client.environmentOf(&model.ResticRepository{Credentials: map[string]string{
 		"RESTIC_REPOSITORY": "s3:https://bucket.example.com/data",
 		"AWS_ACCESS_KEY_ID": "repository-key",
 	}})
 
-	for _, want := range []string{"HOME=/home/cryo", "RESTIC_REPOSITORY=s3:https://bucket.example.com/data", "AWS_ACCESS_KEY_ID=repository-key"} {
-		if !slices.Contains(variables, want) {
-			t.Errorf("environment lacks %s: %v", want, variables)
-		}
-	}
-	for _, leaked := range []string{"AWS_ACCESS_KEY_ID=controller-key", "SMTP_PASSWORD=controller-secret"} {
-		if slices.Contains(variables, leaked) {
-			t.Errorf("environment leaks %s", leaked)
-		}
+	slices.Sort(variables)
+	want := []string{"AWS_ACCESS_KEY_ID=repository-key", "HOME=/home/cryo", "RESTIC_REPOSITORY=s3:https://bucket.example.com/data"}
+	if !slices.Equal(variables, want) {
+		t.Errorf("environment %v, want %v", variables, want)
 	}
 }

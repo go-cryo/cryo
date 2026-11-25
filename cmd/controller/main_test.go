@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"slices"
 	"strings"
 	"testing"
 
@@ -78,6 +79,23 @@ func TestSMTPSecurity(t *testing.T) {
 	for port, want := range map[int]smtp.Security{465: smtp.SecurityTLS, 25: smtp.SecurityNone, 587: smtp.SecurityStartTLS, 2525: smtp.SecurityStartTLS} {
 		if got := smtpSecurity(port); got != want {
 			t.Errorf("smtpSecurity(%d) = %s, want %s", port, got, want)
+		}
+	}
+}
+
+func TestResticEnvironmentCarriesNoControllerCredentials(t *testing.T) {
+	t.Setenv("AWS_ACCESS_KEY_ID", "controller-key")
+	t.Setenv("SMTP_PASSWORD", "controller-secret")
+	t.Setenv("HOME", "/home/cryo")
+
+	variables := resticEnvironment()
+
+	if !slices.Contains(variables, "HOME=/home/cryo") {
+		t.Errorf("environment lacks HOME: %v", variables)
+	}
+	for _, leaked := range []string{"AWS_ACCESS_KEY_ID=controller-key", "SMTP_PASSWORD=controller-secret"} {
+		if slices.Contains(variables, leaked) {
+			t.Errorf("environment leaks %s", leaked)
 		}
 	}
 }
