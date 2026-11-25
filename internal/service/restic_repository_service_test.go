@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -74,6 +75,13 @@ func (r *eventRecorder) Emit(event *wideevent.Event) {
 	r.mutex.Lock()
 	defer r.mutex.Unlock()
 	r.events = append(r.events, event)
+}
+
+// emitted reports whether an event whose fields match was emitted.
+func (r *eventRecorder) emitted(match func(fields map[string]any) bool) bool {
+	r.mutex.Lock()
+	defer r.mutex.Unlock()
+	return slices.ContainsFunc(r.events, func(event *wideevent.Event) bool { return match(event.FieldsMap()) })
 }
 
 // only returns the fields of the one emitted event, failing the test when there is not exactly one.

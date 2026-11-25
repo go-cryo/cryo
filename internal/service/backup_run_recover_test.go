@@ -356,3 +356,29 @@ func TestCleanupRetriesAFailedDelete(t *testing.T) {
 		t.Error("the second pass did not delete the PVC whose first delete failed")
 	}
 }
+
+// A finished left run of the job does its bookkeeping without the job's slot: holding it, it freed the
+// slot beside the newer run that still runs, and a trigger then started beside that run.
+func TestRecoverKeepsTheSlotOfTheLiveRunBesideAFinishedOne(t *testing.T) {
+	fixture := newRunFixture(t, batchv1.JobComplete)
+	fixture.createBackupJob(t, testJobInput)
+	fixture.leftJob(t, "cryo-s3-bucket-0", time.Now().Add(-2*time.Hour), batchv1.JobComplete, true)
+	fixture.add(t, &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "cryo-s3-bucket-0-x", Namespace: "ops", Labels: map[string]string{"job-name": "cryo-s3-bucket-0"}}})
+	fixture.leftJob(t, "cryo-s3-bucket-1", time.Now().Add(-time.Hour), "", true)
+
+	if err := fixture.service.recoverOnce(context.Background(), "ops"); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the finished run seen through", func() bool {
+		return fixture.events.emitted(func(fields map[string]any) bool {
+			run, _ := fields["backup"].(map[string]any)
+			return run["run"] == "cryo-s3-bucket-0"
+		})
+	})
+	if active := fixture.runs.GetActive("ops", "bucket"); active == nil || active.Name != "cryo-s3-bucket-1" {
+		t.Fatalf("active run %+v, want the live cryo-s3-bucket-1", active)
+	}
+	if fixture.runs.Claim(&model.BackupRun{JobName: "bucket", Namespace: "ops", Name: "cryo-s3-bucket-2"}) {
+		t.Error("a trigger claimed the slot beside the live run")
+	}
+}

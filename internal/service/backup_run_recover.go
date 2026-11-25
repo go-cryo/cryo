@@ -118,15 +118,18 @@ func (s *BackupRunService) recoverOnce(ctx context.Context, namespace string) er
 		if active := s.runs.GetActive(run.Namespace, run.BackupJobName); active != nil && active.Name == run.Name {
 			continue // started by this controller since its start
 		}
-		// The slot is taken before Recover returns, so a trigger right after the start answers in progress.
-		// A trigger may have claimed it since the start; its run then finds this worker Job live and skips,
-		// and this run goes on without the slot.
+		// A running one takes the slot before Recover returns, so a trigger right after the start answers in
+		// progress. A trigger may have claimed it since the start; its run then finds this worker Job live and
+		// skips, and this run goes on without the slot. A finished one only needs its bookkeeping: holding
+		// the slot, it would free it beside a newer live run of the job.
 		active := &model.BackupRun{
 			JobName: run.BackupJobName, Namespace: run.Namespace, Name: run.Name, Status: model.BackupRunStatusRunning, StartTime: &run.StartTime,
 		}
-		s.runs.SetActive(active)
+		if run.Running {
+			s.runs.SetActive(active)
+		}
 		adopted++
-		go func() { _ = s.adopt(runContext, run, active) }()
+		go func() { _ = s.adopt(runContext, run, active) }() // adopt records and alerts its own outcome (its backup.run event)
 	}
 	we.Int("backup.left_runs", len(left)).Int("backup.adopted", adopted).Success()
 	return nil
