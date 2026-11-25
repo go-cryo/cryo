@@ -382,3 +382,33 @@ func TestRecoverKeepsTheSlotOfTheLiveRunBesideAFinishedOne(t *testing.T) {
 		t.Error("a trigger claimed the slot beside the live run")
 	}
 }
+
+// A failed Job that carries its run error was mailed; when its pod cleanup failed, every start takes it up
+// again, and then cleans up without a second mail.
+func TestRecoverDoesNotMailARecordedFailureAgain(t *testing.T) {
+	fixture := newRunFixture(t, batchv1.JobComplete)
+	fixture.createBackupJob(t, testJobInput)
+	fixture.leftJob(t, "cryo-s3-bucket-0", time.Now().Add(-time.Hour), batchv1.JobFailed, true)
+	job, err := fixture.clientSet.BatchV1().Jobs("ops").Get(context.Background(), "cryo-s3-bucket-0", metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	job.Annotations = map[string]string{"go-cryo.github.com/run-error": "pg_dump: connection refused"}
+	if _, err := fixture.clientSet.BatchV1().Jobs("ops").Update(context.Background(), job, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	fixture.add(t, &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "cryo-s3-bucket-0-x", Namespace: "ops", Labels: map[string]string{"job-name": "cryo-s3-bucket-0"}}})
+
+	if err := fixture.service.recoverOnce(context.Background(), "ops"); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the cleanup", func() bool {
+		return fixture.events.emitted(func(fields map[string]any) bool {
+			run, _ := fields["backup"].(map[string]any)
+			return run["run"] == "cryo-s3-bucket-0" && run["cleanup_only"] == true
+		})
+	})
+	if failed := fixture.failed(); len(failed) != 0 {
+		t.Errorf("mailed %d failures, want none: the run error is on the Job", len(failed))
+	}
+}

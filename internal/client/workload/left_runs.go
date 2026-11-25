@@ -22,6 +22,9 @@ type LeftRun struct {
 	Running       bool // the Job has no final condition yet
 	// HasDeadline is false for the Jobs of versions before 1.0: Kubernetes never stops them.
 	HasDeadline bool
+	// Recorded is a failed Job that carries its run error already: its failure was mailed, only its pods
+	// are left to clean up.
+	Recorded bool
 }
 
 // LeftRuns lists the worker Jobs of namespace (empty is every namespace) whose run no controller saw
@@ -44,7 +47,8 @@ func (c *Client) LeftRuns(ctx context.Context, namespace string) ([]LeftRun, err
 		job := &jobs.Items[index]
 		finished, failure := jobFinished(job)
 		hasDeadline := job.Spec.ActiveDeadlineSeconds != nil
-		unrecorded := failure != nil && hasDeadline && job.Annotations[cryokubernetes.AnnotationRunError] == ""
+		recorded := failure != nil && job.Annotations[cryokubernetes.AnnotationRunError] != ""
+		unrecorded := failure != nil && hasDeadline && !recorded
 		if finished && !withPods[job.Namespace+"/"+job.Name] && !unrecorded {
 			continue
 		}
@@ -59,6 +63,7 @@ func (c *Client) LeftRuns(ctx context.Context, namespace string) ([]LeftRun, err
 			StartTime:     started,
 			Running:       !finished,
 			HasDeadline:   hasDeadline,
+			Recorded:      recorded,
 		})
 	}
 	return left, nil

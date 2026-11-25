@@ -215,6 +215,9 @@ on the run's wide event as `workload.run_error_record_error` or `workload.job_st
   the full error);
 - a run whose emptyDir staging overflowed is not stopped: its retry pod stages the same data and fails
   the same way.
+- every controller restart (an upgrade, an eviction, a node drain) takes up each failed v1 run again,
+  because its Job has no run-error annotation, and mails its failure again, until the Job's TTL
+  (`jobTTLSeconds`, 7 days by default) removes it.
 
 The set below is the minimum: it drops v0 verbs v1 no longer calls (`delete` on jobs, `get`, `watch`
 and `delete` on pods, `list` on PVCs). Use it for a new Role; an existing v0 Role needs only the patch:

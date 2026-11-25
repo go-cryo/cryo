@@ -146,6 +146,11 @@ func (s *BackupRunService) adopt(ctx context.Context, left workload.LeftRun, act
 	job := s.leftJob(ctx, left)
 	we.String("backup.type", string(job.Type))
 	err = s.awaitLeftRun(ctx, job, left)
+	if left.Recorded {
+		// Seen through and mailed before; only a failed pod cleanup brought it back, so no second mail.
+		we.Bool("backup.cleanup_only", true).Success()
+		return nil
+	}
 	var credentials map[string]string
 	if resticRepository, resolveError := s.resolveRepository(ctx, job); resolveError == nil {
 		credentials = resticRepository.Credentials
