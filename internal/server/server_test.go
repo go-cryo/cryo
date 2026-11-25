@@ -85,7 +85,7 @@ func newTestServer(t *testing.T, logUIRequests bool) *testServer {
 		Registry: declarations, IdentitySource: authenticator, Transactor: livewireadapter.NewTransactor(), SameHostOnly: true,
 	})
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = engine.Close(context.Background()) })
+	t.Cleanup(func() { require.NoError(t, engine.Close(context.Background())) })
 	probes, err := health.New(nil)
 	require.NoError(t, err)
 	recorder := &eventRecorder{}

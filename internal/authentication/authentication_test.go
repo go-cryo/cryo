@@ -80,7 +80,7 @@ func startServer(t *testing.T, build func(baseURL string) *Service) *testServer 
 	serveMux := http.NewServeMux()
 	auth.RegisterRoutes(serveMux, authentication.Routes())
 	serveMux.Handle("GET "+protectedPath, authentication.Middleware(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		_, _ = writer.Write([]byte(auth.IdentityFrom(request.Context()).Subject))
+		_, _ = writer.Write([]byte(auth.IdentityFrom(request.Context()).Subject)) // the test reads the answer and fails on a short one
 	})))
 	server.Config.Handler = serveMux
 	server.Start()
@@ -119,7 +119,7 @@ func (s *testServer) do(t *testing.T, method, path, body string) (int, string) {
 	if err != nil {
 		t.Fatalf("%s %s: %v", method, path, err)
 	}
-	defer func() { _ = response.Body.Close() }()
+	defer func() { _ = response.Body.Close() }() // read to the end below; closing it cannot fail the request
 	var answer bytes.Buffer
 	if _, err := answer.ReadFrom(response.Body); err != nil {
 		t.Fatalf("%s %s: reading the answer: %v", method, path, err)

@@ -60,7 +60,7 @@ func roundTrip(t *testing.T, flaky *flakyTransport, method string) error {
 	}
 	response, err := transport.RoundTrip(request)
 	if response != nil {
-		_ = response.Body.Close()
+		_ = response.Body.Close() // the test asserts the attempts, not the body
 	}
 	return err
 }
@@ -140,7 +140,7 @@ func TestRetryTransportTellsSentFromUnsentWithNetHTTP(t *testing.T) {
 			}
 			response, err := transport.RoundTrip(request)
 			if err == nil {
-				_ = response.Body.Close()
+				_ = response.Body.Close() // the test fails here anyway
 				t.Fatal("POST succeeded, want a transport error")
 			}
 			if counting.calls != test.wantCalls {

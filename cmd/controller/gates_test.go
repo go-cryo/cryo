@@ -229,7 +229,10 @@ func (a *testApplication) api(ctx context.Context, method, path, body string, st
 		return err
 	}
 	defer response.Body.Close()
-	read, _ := io.ReadAll(response.Body)
+	read, err := io.ReadAll(response.Body)
+	if err != nil {
+		return err
+	}
 	if response.StatusCode != status {
 		return errors.New(method + " " + path + ": " + response.Status + " " + string(read))
 	}

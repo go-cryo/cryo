@@ -17,7 +17,7 @@ func TestPingAsksTheAPIServerForItsVersion(t *testing.T) {
 				t.Errorf("path = %s, want /version", request.URL.Path)
 			}
 			writer.WriteHeader(status)
-			_, _ = writer.Write([]byte(`{"gitVersion":"v1.35.0"}`))
+			_, _ = writer.Write([]byte(`{"gitVersion":"v1.35.0"}`)) // a failed write fails the client's check the test asserts
 		}))
 		clientSet, err := kubernetes.NewForConfig(&rest.Config{Host: apiserver.URL})
 		if err != nil {

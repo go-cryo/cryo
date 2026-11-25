@@ -108,7 +108,7 @@ func TestChangeFeedReportsWhatTheInformersCannotSee(t *testing.T) {
 		t.Fatal(err)
 	}
 	collected := &changes{}
-	go func() { _ = feed.Run(ctx, collected.change, collected.resync) }()
+	go func() { _ = feed.Run(ctx, collected.change, collected.resync) }() // ends with ctx; the test asserts the changes it delivered
 	require.Eventually(t, func() bool { _, resyncs := collected.snapshot(); return resyncs == 1 }, 5*time.Second, 10*time.Millisecond)
 	feed.Report("backupruns", "cryo/cryo-pvc-nightly-20261124-010000")
 	reported, _ := collected.snapshot()

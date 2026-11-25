@@ -178,7 +178,7 @@ var ErrSnapshotTimeout = errors.New("timeout")
 // the wide event.
 func (c *Client) WaitForVolumeSnapshot(ctx context.Context, namespace, name string) (err error) {
 	started := time.Now()
-	pollErrors, firstPollError := 0, error(nil)
+	pollErrors, firstPollError, statusError := 0, error(nil), error(nil)
 	defer func() {
 		we := wideevent.FromContext(ctx).
 			String("workload.snapshot", namespace+"/"+name).
@@ -186,6 +186,9 @@ func (c *Client) WaitForVolumeSnapshot(ctx context.Context, namespace, name stri
 			String("workload.snapshot_result", resultOf(err))
 		if pollErrors > 0 {
 			we.Int("workload.snapshot_poll_errors", pollErrors).Err("workload.snapshot_poll_error", firstPollError)
+		}
+		if statusError != nil { // a driver that writes readyToUse other than as a bool reads as never ready
+			we.Err("workload.snapshot_status_error", statusError)
 		}
 	}()
 	timeout := time.After(c.snapshotTimeout)
@@ -204,7 +207,12 @@ func (c *Client) WaitForVolumeSnapshot(ctx context.Context, namespace, name stri
 				firstPollError = cmp.Or(firstPollError, err)
 				continue
 			}
-			if ready, found, _ := unstructured.NestedBool(snapshot.Object, "status", "readyToUse"); found && ready {
+			ready, found, err := unstructured.NestedBool(snapshot.Object, "status", "readyToUse")
+			if err != nil {
+				statusError = err
+				continue
+			}
+			if found && ready {
 				return nil
 			}
 		}

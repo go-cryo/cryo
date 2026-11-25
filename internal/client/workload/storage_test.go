@@ -218,6 +218,18 @@ func TestWaitForVolumeSnapshot(t *testing.T) {
 			t.Errorf("workload.snapshot_wait_duration = %v, want a duration", fields["snapshot_wait_duration"])
 		}
 	})
+	t.Run("a readyToUse that is no bool is recorded", func(t *testing.T) {
+		snapshot := volumeSnapshot("snap", now, false)
+		snapshot.Object["status"] = map[string]any{"readyToUse": "true"}
+		client, _ := newStorageClient(t, fake.NewClientset(), snapshot)
+		ctx, event := eventContext()
+		if err := client.WaitForVolumeSnapshot(ctx, "ops", "snap"); !errors.Is(err, ErrSnapshotTimeout) {
+			t.Fatalf("WaitForVolumeSnapshot = %v, want a timeout", err)
+		}
+		if fields := workloadFields(event); fields["snapshot_status_error"] == nil {
+			t.Errorf("workload fields %v, want the status type error", fields)
+		}
+	})
 	t.Run("never ready times out", func(t *testing.T) {
 		client, _ := newStorageClient(t, fake.NewClientset(), volumeSnapshot("snap", now, false))
 		if err := client.WaitForVolumeSnapshot(context.Background(), "ops", "snap"); !errors.Is(err, ErrSnapshotTimeout) {

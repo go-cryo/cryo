@@ -33,7 +33,7 @@ func sendThrough(ctx context.Context, t *testing.T, transport http.RoundTripper,
 	}
 	response, err := transport.RoundTrip(request)
 	if response != nil {
-		_ = response.Body.Close()
+		_ = response.Body.Close() // the test asserts the recorded request, not the body
 	}
 	_ = err // the transport's answer is what the test feeds it; the event is under test
 }

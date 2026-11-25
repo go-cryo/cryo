@@ -151,7 +151,7 @@ func (f *fakeIssuer) sign(claims map[string]any) (string, error) {
 
 func writeTestJSON(writer http.ResponseWriter, body any) {
 	writer.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(writer).Encode(body)
+	_ = json.NewEncoder(writer).Encode(body) // a failed write fails the discovery the test asserts on
 }
 
 // recordedEvents collects the emitted wide events.
@@ -226,7 +226,7 @@ func runDiscovery(t *testing.T, authentication *Service) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		_ = authentication.Run(ctx)
+		_ = authentication.Run(ctx) // ends with ctx; the test asserts the discovery events Run emitted
 	}()
 	t.Cleanup(func() {
 		cancel()
@@ -298,7 +298,7 @@ func TestOIDCRoutesAnswer503UntilDiscoverySucceeds(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		_ = authentication.Run(ctx)
+		_ = authentication.Run(ctx) // ends with ctx; the test asserts the discovery events Run emitted
 	}()
 	t.Cleanup(func() {
 		cancel()
