@@ -139,50 +139,78 @@ func (s *ScheduleService) SyncAll(ctx context.Context) error {
 	// One lock across removing and adding, so no concurrent sync adds a second entry in between.
 	s.mutex.Lock()
 	defer s.mutex.Unlock()
-	listed := make(map[string]bool, len(jobs))
-	scheduled, suspended, invalid, failed, newer, firstError := 0, 0, 0, 0, 0, error(nil)
+	tally := s.reconcileLocked(jobs, decided)
+	s.dropGoneLocked(jobs, decided)
+	we.Int("schedule.scheduled", tally.scheduled).Int("schedule.suspended", tally.suspended).
+		Int("schedule.invalid", tally.invalid).Int("schedule.failed", tally.failed)
+	if tally.newer > 0 {
+		we.Int("schedule.decided_meanwhile", tally.newer)
+	}
+	if tally.firstError != nil {
+		we.Failure(tally.firstError)
+		return tally.firstError
+	}
+	we.Success()
+	return nil
+}
+
+// syncTally counts what a reconcile did with the listed jobs.
+type syncTally struct {
+	scheduled, suspended, invalid, failed int
+	newer                                 int // decided by a single-job sync while the list was read
+	firstError                            error
+}
+
+// reconcileLocked brings the entry of every listed job in step with it, except the jobs decided since
+// decided was taken. The caller holds the lock.
+func (s *ScheduleService) reconcileLocked(jobs []*model.BackupJob, decided map[string]uint64) syncTally {
+	var tally syncTally
 	for _, job := range jobs {
 		key := job.Namespace + "/" + job.Name
-		listed[key] = true
 		switch {
 		case s.decisions[key] != decided[key]:
-			newer++
+			tally.newer++
 		case job.ConfigError != "":
 			s.removeLocked(job.Namespace, job.Name)
-			invalid++
-			firstError = cmp.Or(firstError, fmt.Errorf("backup job %s: %s", key, job.ConfigError))
+			tally.invalid++
+			tally.firstError = cmp.Or(tally.firstError, fmt.Errorf("backup job %s: %s", key, job.ConfigError))
 		case job.Suspend:
 			s.removeLocked(job.Namespace, job.Name)
-			suspended++
+			tally.suspended++
+		case s.scheduledAsLocked(job):
+			tally.scheduled++
 		default:
-			if entry, found := s.entries[key]; found && reflect.DeepEqual(entry.job, *job) {
-				scheduled++
-				continue
-			}
 			s.removeLocked(job.Namespace, job.Name)
 			if err := s.scheduleLocked(job); err != nil {
-				failed++
-				firstError = cmp.Or(firstError, err)
+				tally.failed++
+				tally.firstError = cmp.Or(tally.firstError, err)
 				continue
 			}
-			scheduled++
+			tally.scheduled++
 		}
+	}
+	return tally
+}
+
+// scheduledAsLocked reports whether the job's entry runs the job exactly as listed, so a reconcile keeps
+// it and never moves a run that is about to fire. The caller holds the lock.
+func (s *ScheduleService) scheduledAsLocked(job *model.BackupJob) bool {
+	entry, found := s.entries[job.Namespace+"/"+job.Name]
+	return found && reflect.DeepEqual(entry.job, *job)
+}
+
+// dropGoneLocked removes the entry of every job the list no longer holds, unless a single-job sync decided
+// the job since decided was taken. The caller holds the lock.
+func (s *ScheduleService) dropGoneLocked(jobs []*model.BackupJob, decided map[string]uint64) {
+	listed := make(map[string]bool, len(jobs))
+	for _, job := range jobs {
+		listed[job.Namespace+"/"+job.Name] = true
 	}
 	for key, entry := range s.entries {
 		if !listed[key] && s.decisions[key] == decided[key] {
 			s.removeLocked(entry.job.Namespace, entry.job.Name)
 		}
 	}
-	we.Int("schedule.scheduled", scheduled).Int("schedule.suspended", suspended).Int("schedule.invalid", invalid).Int("schedule.failed", failed)
-	if newer > 0 {
-		we.Int("schedule.decided_meanwhile", newer)
-	}
-	if firstError != nil {
-		we.Failure(firstError)
-		return firstError
-	}
-	we.Success()
-	return nil
 }
 
 // SyncJob brings one job's schedule in step with its ConfigMap: scheduled, unscheduled when suspended,
