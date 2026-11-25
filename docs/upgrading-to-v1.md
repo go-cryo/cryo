@@ -330,6 +330,68 @@ An API request that a browser marks `Sec-Fetch-Site: cross-site` answers 403 `fo
 foreign page can no longer start a restic check or snapshot read with the operator's session. Scripts and
 other clients that are no browser send no such header and are not affected.
 
+### 17. The controller passes the whole retention to the worker
+
+A run's worker gets all four `KEEP_LAST`, `KEEP_DAILY`, `KEEP_WEEKLY` and `KEEP_MONTHLY`: the job's
+`retention` intervals above 0, every other one at the default (keep last 1, daily 7, weekly 4, monthly 12).
+v0 set only the intervals the job named and let the worker script fill in the rest. The shipped worker
+scripts use the same defaults, so their runs forget exactly as before. A job without `retention` never kept
+every snapshot, in v0 or v1: it forgets with those defaults. The API names the policy a run applies in
+`effectiveRetention` on the backup job item, and the UI shows it with the defaulted intervals marked.
+
+**Change:** a custom worker `image` with KEEP_* defaults of its own now receives the controller's
+effective policy (1/7/4/12 for the fields the job leaves unset) instead of applying its own defaults.
+Set those intervals in the job's `retention` if they must differ.
+
+### 18. Rate-limit the password login at the edge
+
+Cryo does not limit login attempts (v0 did not either). `POST /auth/password/login` checks an Argon2id
+hash per attempt, so an open endpoint lets anyone guess passwords and burn CPU. Limit it in the Ingress or
+proxy in front of cryo, per client address. An example for Traefik, a second Ingress for the login path
+only (the exact path wins over the main Ingress's `/`):
+
+```yaml
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: cryo-login-limit
+  namespace: cryo
+spec:
+  rateLimit:
+    average: 10      # requests per period and client address
+    period: 1m
+    burst: 5
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: cryo-login
+  namespace: cryo
+  annotations:
+    traefik.ingress.kubernetes.io/router.middlewares: cryo-cryo-login-limit@kubernetescrd
+spec:
+  tls:
+    - hosts: [cryo.example.com]
+      secretName: cryo-tls
+  rules:
+    - host: cryo.example.com
+      http:
+        paths:
+          - path: /auth/password/login
+            pathType: Exact
+            backend:
+              service:
+                name: cryo
+                port:
+                  number: 8080
+```
+
+Behind a load balancer that hides the client address, set the middleware's `sourceCriterion.ipStrategy`
+so the limit counts clients, not the balancer. Other proxies have the same tool (nginx `limit_req`,
+Envoy's local rate limit). OIDC logins are limited by the identity provider.
+
+**Change:** add such a limit when the password login is reachable from outside the cluster.
+
 ## Controller restarts
 
 Backups run as Kubernetes Jobs, so a run outlives a controller restart (an upgrade, an eviction, a
@@ -377,6 +439,10 @@ with a migration of the existing snapshots is planned for v1.1.
 v0.5.3 can be redeployed: the storage is shared, and the v0 manifest and Role work again (`strategy:
 Recreate` applies to the rollback too).
 
+- **Roll back while no backup runs.** v0 does not take up v1's runs: it lists a v1 run in flight as
+  Running, and a trigger or schedule starts a second worker beside it. The run's `-staging` or `-tmp` PVC
+  stays until a later v1 controller takes the run up; on v0, delete it once its Job finished.
+
 - v0 ignores the v1-only fields `deadlineSeconds`, `<type>.stagingVolume` and settings
   `jobDeadlineSeconds`, and the first save of such a job or of the settings in v0 deletes them. A later
   re-upgrade does not bring them back.
@@ -421,6 +487,8 @@ Recreate` applies to the rollback too).
   generated from the API declarations (`just generate`).
 - `Settings.defaultRetention` prefills the retention of a new backup job in the UI. It is not applied to
   existing jobs or by the worker.
+- **Backup job items carry `effectiveRetention`** (the policy the worker forgets with, see breaking
+  change 17) and `warnings` (problems of a job that still runs, see "Known issue" above).
 
 ## Fixes
 

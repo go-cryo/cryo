@@ -97,9 +97,9 @@ livewire declarations, base path `/api/v1` (`controller.BasePath`; `API_BASE_URL
 | `snapshots` | `GET /repositories/{namespace}/{name}/snapshots` | not live (restic) |
 | `snapshotEntries` | `GET /repositories/{namespace}/{name}/snapshots/{snapshotId}/browse?path=` | not live (restic) |
 | `createRepository` / `updateRepository` / `deleteRepository` | `POST /repositories`, `PUT`, `DELETE /repositories/{namespace}/{name}` | - |
-| `backupJobs` / `backupJob` | `GET /backupjobs`, `GET /backupjobs/{namespace}/{name}` (with `lastRun`, `nextRun`) | backupjobs, backupruns |
+| `backupJobs` / `backupJob` | `GET /backupjobs`, `GET /backupjobs/{namespace}/{name}` (with `lastRun`, `nextRun`, `effectiveRetention`; `configError` for an invalid config, `warnings` such as `shared_snapshot_group` for a job that still runs) | backupjobs, backupruns |
 | `backupRuns` | `GET /backupjobs/{namespace}/{name}/runs` | backupruns |
-| `createBackupJob` / `updateBackupJob` / `deleteBackupJob` | `POST /backupjobs`, `PUT`, `DELETE /backupjobs/{namespace}/{name}` | - |
+| `createBackupJob` / `updateBackupJob` / `deleteBackupJob` | `POST /backupjobs`, `PUT`, `DELETE /backupjobs/{namespace}/{name}` (an update's optional `type` repairs a stored config without a known type; unparsable YAML is 409) | - |
 | `triggerBackupJob` | `POST /backupjobs/{namespace}/{name}/trigger` (202, the pending run; 409 `in_progress` while one runs) | - |
 | `settings` / `updateSettings` | `GET /settings`, `PUT /settings` | settings |
 
@@ -134,7 +134,7 @@ RBAC the controller needs: secrets and configmaps `get, list, watch, create, upd
 
 **Backup types**: `psql`, `s3`, `pvc`
 
-**Common fields**: `type`, `schedule` (five-field cron), `repositoryRef` (namespace/name), `suspend` (bool, optional), `image` (override default), `retention` (`keepLast`, `keepDaily`, `keepWeekly`, `keepMonthly`), `deadlineSeconds` (optional, > 0: the worker Job's deadline, retries included; overrides the settings' `jobDeadlineSeconds`). A run past its deadline fails with `ran longer than its deadline of <duration>` and sends the failure mail.
+**Common fields**: `type`, `schedule` (five-field cron), `repositoryRef` (namespace/name), `suspend` (bool, optional), `image` (override default), `retention` (`keepLast`, `keepDaily`, `keepWeekly`, `keepMonthly`; an absent or 0 interval takes its default, keep last 1, daily 7, weekly 4, monthly 12, and the controller always passes all four `KEEP_*` to the worker), `deadlineSeconds` (optional, > 0: the worker Job's deadline, retries included; overrides the settings' `jobDeadlineSeconds`). A run past its deadline fails with `ran longer than its deadline of <duration>` and sends the failure mail.
 
 **Settings** (ConfigMap `cryo-settings`, edited through `PUT /settings`): `defaultStorageClassName` (staging PVC class when the job names none), `defaultRetention` (UI prefill for new jobs only, never applied by the worker), `jobTTLSeconds` (how long finished Jobs, and with them the run history, stay; default 604800), `jobDeadlineSeconds` (> 0, default 86400: the worker deadline of every job without its own `deadlineSeconds`).
 

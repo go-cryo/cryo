@@ -66,6 +66,8 @@ The [`examples/`](examples/) directory has manifests for the RBAC, repository ho
 - **Probes**: liveness `GET /api/health`, readiness `GET /api/ready` (503 until the informers synced and while draining). `GET /api/v1/health` stays as a liveness alias.
 - **Metrics**: `GET /metrics` on `METRICS_PORT` (default 9090), an internal listener; scrape it inside the cluster, never expose it through the Ingress.
 - **Ingress**: route `/`, `/api` and `/auth` to the controller, pass the WebSocket upgrade on `/api/v1/socket`, keep the `Host` header, serve https (the session cookie is Secure).
+- **Rate-limit the password login at the edge**: cryo does not limit login attempts, so limit `POST /auth/password/login` per client address in the Ingress or proxy. An example is in [docs/upgrading-to-v1.md](docs/upgrading-to-v1.md#18-rate-limit-the-password-login-at-the-edge).
+- **Cross-site requests**: an API request a browser marks `Sec-Fetch-Site: cross-site` answers 403; scripts and other clients send no such header.
 - **readOnlyRootFilesystem**: an emptyDir at `/tmp` is recommended, so restic keeps its cache (`/tmp/restic`, faster on large repositories); without it restic runs uncached.
 - **Worker pods** run as root without capabilities: the runtime's default seccomp profile, no privilege escalation, every capability dropped and no service account token. A root-owned staging volume (what provisioners create) stays writable whatever fsGroup support its CSI driver has. The pvc worker keeps `CAP_DAC_OVERRIDE` only, to read the PVC's files of every owner on its read-only mount. The workers meet Pod Security `baseline`, not `restricted` (they run as root).
 - **Security headers**: every answer carries a Content-Security-Policy (`default-src 'self'`, `frame-ancestors 'none'`), `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff` and `Referrer-Policy: same-origin`, so the UI cannot be embedded in a frame.
@@ -164,6 +166,8 @@ data:
 - **`s3`**: `endpoint`, `bucket`, `credentialsSecretRef` (`name`, `accessKeyKey`, `secretKeyKey`), plus the staging fields.
 - **`pvc`**: `claimName`, `volumeSnapshotClassName`, `snapshotRetention`, `stagingStorageClassName`, `stagingAccessMode` (default `ReadWriteOnce`; `ReadOnlyMany` lets drivers that support it mount the snapshot without a clone).
 
+**Retention.** After every run the worker runs `restic forget --prune` on the job's snapshot group with the effective policy: each `retention` interval above 0, every other one at its default (keep last 1, daily 7, weekly 4, monthly 12). No `retention` means exactly those defaults, never "keep everything". The controller passes all four values (`KEEP_LAST`, `KEEP_DAILY`, `KEEP_WEEKLY`, `KEEP_MONTHLY`) to the worker, also to a custom `image`. The API reports the policy as `effectiveRetention`; clearing the retention (`clearRetention`) goes back to the defaults.
+
 **Staging for psql and s3.** The worker writes the dump to a staging volume before restic reads it:
 
 - `stagingVolume: pvc` (default): a PVC of `stagingSize` created for the run and deleted after it; `stagingStorageClassName` picks its class (default: the settings' `defaultStorageClassName`, else the cluster default).
@@ -201,8 +205,8 @@ Base URL: `/api/v1`. The full contract is [`openapi.yaml`](openapi.yaml); lists 
 | `GET /repositories/{namespace}/{name}/check` | Run `restic check` |
 | `GET /repositories/{namespace}/{name}/snapshots` | List restic snapshots |
 | `GET /repositories/{namespace}/{name}/snapshots/{snapshotId}/browse?path=` | List a folder of a snapshot |
-| `GET/POST /backupjobs` | List/create backup jobs (items carry `lastRun`, `nextRun`) |
-| `GET/PUT/DELETE /backupjobs/{namespace}/{name}` | Manage a backup job |
+| `GET/POST /backupjobs` | List/create backup jobs (items carry `lastRun`, `nextRun`, `effectiveRetention`, and when present `configError` and `warnings`) |
+| `GET/PUT/DELETE /backupjobs/{namespace}/{name}` | Manage a backup job; a PUT repairs a GitOps config that misses a required field, `type` included (409 when its YAML does not parse) |
 | `POST /backupjobs/{namespace}/{name}/trigger` | Run a backup now (202 with the started run, 409 while a run of the job goes on) |
 | `GET /backupjobs/{namespace}/{name}/runs` | List backup runs |
 | `GET/PUT /settings` | Read/change the settings |
