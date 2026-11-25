@@ -27,6 +27,13 @@ h1, h2, h3, h4 { line-height: var(--ui-leading-tight); font-weight: var(--ui-wei
 button, input, select, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; }
 a { color: var(--ui-accent); text-decoration-thickness: 1px; text-underline-offset: 0.15em; }
+/* cryo: the underline stays (the link's cue next to body text) but recedes at rest; hover gives it full ink. */
+a { text-decoration-color: color-mix(in srgb, currentColor 45%, transparent); }
+@media (hover: hover) {
+  a:hover { text-decoration-color: currentColor; }
+}
+/* cryo: selected text takes the accent's soft pair, not the browser's default blue. */
+::selection { background: var(--ui-accent-soft); color: var(--ui-on-accent-soft); }
 code, pre, kbd { font-family: var(--ui-font-mono); font-size: 0.9em; }
 img, svg { display: block; max-width: 100%; }
 
