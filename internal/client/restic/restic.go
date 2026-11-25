@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path"
 	"strings"
+	"time"
 
 	"github.com/go-cryo/cryo/internal/model"
 	wideevent "github.com/govengers/wide-event-logger"
@@ -160,10 +161,12 @@ func (c *Client) Browse(ctx context.Context, repository *model.ResticRepository,
 	if err := command.Start(); err != nil {
 		return nil, fmt.Errorf("starting restic ls: %w", err)
 	}
+	started := time.Now()
 	entries, scanError := directChildren(stdout, directory)
 	_, _ = io.Copy(io.Discard, stdout) // a reader that stopped early must not leave restic blocked on a full pipe
-	if err := command.Wait(); err != nil {
-		recordFailure(ctx, "ls", err)
+	err = command.Wait()
+	record(ctx, repository, "ls", started, err)
+	if err != nil {
 		return nil, fmt.Errorf("restic ls: %w", failure(err, stderr.String()))
 	}
 	if scanError != nil {
@@ -215,8 +218,10 @@ func (c *Client) run(ctx context.Context, repository *model.ResticRepository, ar
 	var stdout, stderr bytes.Buffer
 	command.Stdout = &stdout
 	command.Stderr = &stderr
-	if err := command.Run(); err != nil {
-		recordFailure(ctx, arguments[0], err)
+	started := time.Now()
+	err := command.Run()
+	record(ctx, repository, arguments[0], started, err)
+	if err != nil {
 		return nil, failure(err, stderr.String())
 	}
 	return stdout.Bytes(), nil
@@ -242,12 +247,20 @@ func environment(repository *model.ResticRepository) []string {
 	return variables
 }
 
-// recordFailure notes the failed command and restic's exit code on the wide event; the caller records
-// the error itself.
-func recordFailure(ctx context.Context, command string, err error) {
-	event := wideevent.FromContext(ctx).String("restic.failed_command", command)
+// record notes one restic command on the wide event of the unit of work (LOG-004): the repository, and
+// per command (init, cat, check, snapshots, ls) how long it ran and its exit code, 0 on success and -1
+// for a restic that did not start or was killed. The caller records the error itself.
+func record(ctx context.Context, repository *model.ResticRepository, command string, started time.Time, err error) {
+	exitCode := 0
 	var exitError *exec.ExitError
-	if errors.As(err, &exitError) {
-		event.Int("restic.exit_code", exitError.ExitCode())
+	switch {
+	case errors.As(err, &exitError):
+		exitCode = exitError.ExitCode()
+	case err != nil:
+		exitCode = -1
 	}
+	wideevent.FromContext(ctx).
+		String("restic.repository", repository.Namespace+"/"+repository.Name).
+		Duration("restic."+command+".duration", time.Since(started)).
+		Int("restic."+command+".exit_code", exitCode)
 }

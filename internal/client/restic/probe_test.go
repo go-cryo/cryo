@@ -3,12 +3,15 @@ package restic
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-cryo/cryo/internal/model"
+	wideevent "github.com/govengers/wide-event-logger"
 )
 
 // useFakeRestic puts testdata/restic first on PATH.
@@ -112,5 +115,37 @@ func TestFailuresCarryTheConditionResticReported(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestCommandsAreRecordedOnTheWideEvent(t *testing.T) {
+	useFakeRestic(t)
+	event := wideevent.Begin(nil, "test")
+	ctx := wideevent.NewContext(context.Background(), event)
+	repository := &model.ResticRepository{Namespace: "ops", Name: "nightly", Credentials: map[string]string{"RESTIC_REPOSITORY": "missing"}}
+
+	if _, err := New().Probe(ctx, repository); err != nil {
+		t.Fatalf("Probe: %v", err)
+	}
+	repository.Credentials["RESTIC_REPOSITORY"] = "s3:https://bucket.example.com/data"
+	if err := New().Init(ctx, repository); err != nil {
+		t.Fatalf("Init: %v", err)
+	}
+
+	fields := event.FieldsMap()["restic"].(map[string]any)
+	if fields["repository"] != "ops/nightly" {
+		t.Errorf("restic.repository = %v, want ops/nightly", fields["repository"])
+	}
+	for command, exitCode := range map[string]int{"cat": 10, "init": 0} {
+		recorded, _ := fields[command].(map[string]any)
+		if recorded["exit_code"] != exitCode {
+			t.Errorf("restic.%s.exit_code = %v, want %d", command, recorded["exit_code"], exitCode)
+		}
+		if _, timed := recorded["duration"].(time.Duration); !timed {
+			t.Errorf("restic.%s.duration = %v, want a duration", command, recorded["duration"])
+		}
+	}
+	if strings.Contains(fmt.Sprint(event.Fields()), "bucket.example.com") {
+		t.Errorf("the wide event carries the repository URL: %v", event.Fields())
 	}
 }
