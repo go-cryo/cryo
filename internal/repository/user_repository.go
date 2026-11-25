@@ -105,8 +105,8 @@ func (r *UserRepository) create(ctx context.Context, secretName string, user *pa
 	}
 	data := map[string][]byte{
 		keyUserID:       []byte(user.ID.String()),
-		keyUsername:     []byte(deref(user.Username)),
-		keyEmail:        []byte(deref(user.Email)),
+		keyUsername:     []byte(valueOrEmpty(user.Username)),
+		keyEmail:        []byte(valueOrEmpty(user.Email)),
 		keyPasswordHash: []byte(user.PasswordHash),
 	}
 	for key, value := range extra {
@@ -353,7 +353,7 @@ func optional(value []byte) *string {
 	return &text
 }
 
-func deref(value *string) string {
+func valueOrEmpty(value *string) string {
 	if value == nil {
 		return ""
 	}

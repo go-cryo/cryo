@@ -31,10 +31,10 @@ import (
 
 var testResticRepository = &model.ResticRepository{Name: "nightly", Namespace: "ops", URL: "s3:http://storage:9000/nightly", HostSecretName: "storage"}
 
-// envByName indexes env by name.
-func envByName(env []corev1.EnvVar) map[string]corev1.EnvVar {
-	byName := make(map[string]corev1.EnvVar, len(env))
-	for _, variable := range env {
+// variablesByName indexes environment by name.
+func variablesByName(environment []corev1.EnvVar) map[string]corev1.EnvVar {
+	byName := make(map[string]corev1.EnvVar, len(environment))
+	for _, variable := range environment {
 		byName[variable.Name] = variable
 	}
 	return byName
@@ -50,17 +50,17 @@ func TestPostgresWorker(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	env := envByName(staged.environment)
-	if env["RESTIC_REPOSITORY"].Value != testResticRepository.URL {
-		t.Errorf("RESTIC_REPOSITORY = %q", env["RESTIC_REPOSITORY"].Value)
+	environment := variablesByName(staged.environment)
+	if environment["RESTIC_REPOSITORY"].Value != testResticRepository.URL {
+		t.Errorf("RESTIC_REPOSITORY = %q", environment["RESTIC_REPOSITORY"].Value)
 	}
-	if reference := env["POSTGRES_PASSWORD"].ValueFrom.SecretKeyRef; reference.Name != "db-psql-credentials" || reference.Key != "password" {
+	if reference := environment["POSTGRES_PASSWORD"].ValueFrom.SecretKeyRef; reference.Name != "db-psql-credentials" || reference.Key != "password" {
 		t.Errorf("POSTGRES_PASSWORD from %s/%s, want db-psql-credentials/password", reference.Name, reference.Key)
 	}
-	if reference := env["AWS_ACCESS_KEY_ID"].ValueFrom.SecretKeyRef; reference.Name != "storage" {
+	if reference := environment["AWS_ACCESS_KEY_ID"].ValueFrom.SecretKeyRef; reference.Name != "storage" {
 		t.Errorf("AWS_ACCESS_KEY_ID from Secret %s, want the host Secret", reference.Name)
 	}
-	if env["KEEP_DAILY"].Value != "7" || staged.size.String() != "5Gi" || staged.tempDirectory != "/staging/psql-backup" {
+	if environment["KEEP_DAILY"].Value != "7" || staged.size.String() != "5Gi" || staged.tempDirectory != "/staging/psql-backup" {
 		t.Errorf("staged run %+v", staged)
 	}
 
@@ -85,15 +85,15 @@ func TestS3Worker(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	env := envByName(staged.environment)
-	if env["S3_BUCKET"].Value != "data" || env["S3_ENDPOINT"].Value != "http://s3:9000" {
-		t.Errorf("bucket env %v", env)
+	environment := variablesByName(staged.environment)
+	if environment["S3_BUCKET"].Value != "data" || environment["S3_ENDPOINT"].Value != "http://s3:9000" {
+		t.Errorf("bucket environment %v", environment)
 	}
-	if reference := env["S3_SECRET_KEY"].ValueFrom.SecretKeyRef; reference.Name != "keys" || reference.Key != "secret" {
+	if reference := environment["S3_SECRET_KEY"].ValueFrom.SecretKeyRef; reference.Name != "keys" || reference.Key != "secret" {
 		t.Errorf("S3_SECRET_KEY from %s/%s, want keys/secret", reference.Name, reference.Key)
 	}
-	if env["KEEP_LAST"].Value != "1" || env["KEEP_MONTHLY"].Value != "12" {
-		t.Errorf("a job without retention got KEEP_LAST %q, KEEP_MONTHLY %q, want the defaults 1 and 12", env["KEEP_LAST"].Value, env["KEEP_MONTHLY"].Value)
+	if environment["KEEP_LAST"].Value != "1" || environment["KEEP_MONTHLY"].Value != "12" {
+		t.Errorf("a job without retention got KEEP_LAST %q, KEEP_MONTHLY %q, want the defaults 1 and 12", environment["KEEP_LAST"].Value, environment["KEEP_MONTHLY"].Value)
 	}
 	if staged.volume != model.StagingVolumePVC || staged.size.String() != defaultStagingSize {
 		t.Errorf("staging %s %s, want a pvc of the default size", staged.volume, staged.size.String())
