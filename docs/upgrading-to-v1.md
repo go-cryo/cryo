@@ -1,0 +1,309 @@
+# Upgrading to Cryo v1.0.0
+
+v1.0.0 rebuilds the controller on the govengers stack: a service layer over a Kubernetes-backed
+repository layer, the API on livewire (REST plus a live socket), logins on govengers/auth, wide events
+and Prometheus metrics, and a new UI without Quasar. The storage format did not change: hosts,
+repositories, backup jobs, settings and the admin user are the same Secrets and ConfigMaps, so existing
+objects keep working without migration.
+
+This page is the source of the v1.0.0 release notes. Read the breaking changes before you roll out.
+
+## Breaking changes
+
+### 1. Everyone logs in again, and sessions live in memory
+
+Sessions are now govengers/auth sessions held in the controller's memory. Old session cookies are
+invalid, so every user logs in once after the upgrade. Every controller restart logs everyone out again.
+
+- Cookie: `__Host-cryo_session` (Secure, HttpOnly, SameSite Lax, path `/`). With `DEV=true` the cookie
+  is sent without Secure as `cryo_session`, for plain http.
+- A Secure cookie needs https. Chromium and Firefox also accept it on `http://localhost` (a
+  port-forward works); Safari does not.
+- The admin user Secret (`AUTH_ADMIN_SECRET_NAME`, default `cryo-admin-credentials`) keeps working.
+  When its Argon2id parameters differ from the current ones, the first login rehashes the password and updates the Secret.
+- Only `SESSION_ENCRYPTION_KEY` of the session key Secret (`AUTH_SESSION_SECRET_NAME`) is read;
+  `SESSION_SIGNING_KEY` is ignored.
+
+**Change:** serve the UI over https (an Ingress with TLS), or reach it through `kubectl port-forward` on
+`localhost`. Nothing to change in the manifests.
+
+### 2. Login routes moved out of the API prefix
+
+| v0 | v1.0.0 |
+|----|--------|
+| `/api/v1/auth/info` (`basicEnabled`, ...) | `GET /auth/info` (public: `passwordEnabled`, `oidcEnabled`, `oidcAvailable`, `oidcLoginUrl`) |
+| login and logout below `/api/v1/auth/` | `POST /auth/password/login` (body `{"identifier", "password"}`), `POST /auth/password/logout` (204) |
+| `/api/v1/auth/me`, `/api/v1/auth/session` | `GET /auth/me` (the identity, 401 `{"code": "unauthenticated"}` without a session) |
+| `/auth/oidc/login`, `/auth/oidc/callback`, `/auth/oidc/logout` | unchanged; `/auth/oidc/frontchannel-logout` is served too |
+
+A failed login answers 401 `{"code": "invalid_credentials"}`. Logging in by email is off, as before.
+
+**Change:** scripts that log in through the API use the new routes. An Ingress that routes only
+`/api` to cryo must also route `/auth`.
+
+### 3. OIDC_REDIRECT_URI must end with `/auth/oidc/callback`
+
+The controller refuses to start when `OIDC_REDIRECT_URI` is not an absolute URL ending with
+`/auth/oidc/callback`. The old library's default callback was the same path, so the identity provider
+needs no change. Missing `OIDC_ISSUER`, `OIDC_CLIENT_ID` or `OIDC_CLIENT_SECRET`, an issuer that is not
+https, or invalid scopes also refuse the start.
+
+The opposite holds for an unreachable identity provider: the controller starts, backups run, and the
+discovery is retried (outages with a doubling delay up to 5 minutes, configuration errors every
+5 minutes). Meanwhile `/auth/info` answers `oidcAvailable: false` and the OIDC routes answer
+503 `{"code": "oidc_unavailable"}`.
+
+**Change:** check the value, for example
+`OIDC_REDIRECT_URI: https://cryo.example.com/auth/oidc/callback`.
+
+### 4. API wire format
+
+The paths below `/api/v1` are unchanged; the bodies changed. The contract is `openapi.yaml` in the
+repository root.
+
+- Lists answer `{"limit", "offset", "total", "items"}` instead of a bare array.
+- Hosts, repositories, backup jobs and runs carry `id` = `namespace/name` (a run's id is its worker
+  Job's).
+- Errors answer `{"code", "message", "fields"?}`. Validation failures are 400 `invalid_request` with
+  `fields` keyed by the JSON path, e.g. `{"s3.stagingStorageClassName": "applies to pvc staging only"}`.
+- Request bodies are decoded strictly: an unknown member is a 400.
+- `POST /backupjobs` and `PUT /backupjobs/{namespace}/{name}` validate `schedule`: a cron expression
+  that cannot be parsed is a 400 (before, it was stored and never scheduled).
+- Updates: an absent or empty value keeps the stored one. Removing an optional value needs its clear
+  flag: `clearImage`, `clearRetention`, `clearDeadlineSeconds` (backup jobs), `clearAwsDefaultRegion`,
+  `clearAwsCredentials` (hosts), `clearDefaultRetention` (settings). A clear flag together with a value
+  for the same field is a 400 on the flag. A given `psql`, `s3` or `pvc` block replaces the stored one.
+  An empty update is a no-op (it was a 400).
+- `POST /backupjobs/{namespace}/{name}/trigger` answers 202 with the started run (it was an empty body).
+- `GET /repositories/{namespace}/{name}/snapshots/{snapshotId}/browse?path=` answers a list of the
+  folder's entries (it was `{snapshotId, path, entries}`); `path` defaults to `/`.
+- restic reads answer 404 `not_found` for an unknown snapshot, 409 `in_progress` while a new repository
+  is still being initialized, and 409 `conflict` for a repository that is gone or has the wrong
+  password. Other restic failures stay 500.
+- `DELETE /hosts/{namespace}/{name}` of a host that repositories reference is 409 `conflict`; the body
+  no longer lists the repositories (find them by their `hostRef`).
+
+**Change:** API clients follow the new shapes. The UI and the generated TypeScript client already do.
+
+### 5. The WebSocket moved and speaks the livewire protocol
+
+`GET /api/v1/ws` (a broadcast nothing read) is gone. Live updates run over `GET /api/v1/socket`, the
+livewire socket: a subscription to a list or object read gets the new state after every change the
+controller's informers see, also changes made with kubectl or GitOps. The socket accepts only an
+`Origin` of the request's own host.
+
+**Change:** an Ingress or proxy in front of cryo must pass the WebSocket upgrade on `/api/v1/socket` and
+keep the `Host` header.
+
+### 6. Environment variables
+
+| Variable | Change |
+|----------|--------|
+| `STATIC_HOSTING`, `UI_PROXY_URL` | removed and ignored. The binary always serves the embedded UI; development runs behind the Vite dev server (`just dev`). |
+| `API_BASE_URL` | only `/api/v1` is accepted, any other value refuses the start (the UI is built against it). |
+| `METRICS_PORT` | new, default `9090`: an internal listener for `/metrics`. |
+| `ACCESS_LOGS` | API and login requests are always logged as wide events; `ui` adds the UI asset requests. `api` is accepted and does nothing. |
+| `LOG_LEVEL` | applies to the few lifecycle lines (start, stop, admin created); wide events are not filtered by level. |
+| `DEV` | readable wide events, console lifecycle lines, gin debug mode, no `Cache-Control` on assets and the session cookie without Secure. The dev CORS for `:9000` is gone. |
+| `OIDC_CLIENT_SECRET` | now masked in the configuration print at start. |
+| `ALERT_OVERDUE_HOURS` | with `SMTP_HOST` set, a value of 0 or less refuses the start. |
+
+**Change:** drop `STATIC_HOSTING`, `UI_PROXY_URL` and a non-default `API_BASE_URL` from the values.
+
+### 7. Metrics port and probes
+
+`/metrics` is served on `METRICS_PORT` (default `9090`), not on the API port. The probes:
+
+- `GET /api/health`: liveness.
+- `GET /api/ready`: readiness. 503 until the informers delivered their first list and while the
+  apiserver does not answer; also 503 while the controller drains after SIGTERM.
+- `GET /api/v1/health` (`API_BASE_URL` + `HEALTH_ENDPOINT`): liveness alias, so existing probes keep
+  working.
+
+**Change:** expose the metrics port, add a scrape config, and move the readiness probe:
+
+```yaml
+ports:
+  - name: http
+    containerPort: 8080
+  - name: metrics
+    containerPort: 9090
+livenessProbe:
+  httpGet: { path: /api/health, port: http }
+readinessProbe:
+  httpGet: { path: /api/ready, port: http }
+```
+
+Expose `metrics` only inside the cluster (a ServiceMonitor or a scrape annotation on an internal
+Service), never through the Ingress.
+
+### 8. SMTP security follows the port
+
+| `SMTP_PORT` | Connection |
+|-------------|------------|
+| `465` | TLS from the first byte |
+| `25` | plain, no STARTTLS |
+| any other (`587`, the default) | STARTTLS required |
+
+v0 used STARTTLS only when the server offered it. A relay on 587 without STARTTLS stops receiving
+alerts.
+
+**Change:** a relay without TLS runs on port 25; every other relay must offer STARTTLS or TLS on 465.
+
+### 9. Worker Jobs have a deadline
+
+Every worker Job now carries `activeDeadlineSeconds`, retries included. The effective deadline is the
+backup job's `deadlineSeconds`, else the settings' `jobDeadlineSeconds`, else 86400 (24 hours). A run past
+it fails with `ran longer than its deadline of <duration>` and sends the failure mail. v0 had no
+deadline, so a stuck worker held its job forever.
+
+**Change:** give backup jobs that legitimately run longer than 24 hours a `deadlineSeconds`:
+
+```yaml
+data:
+  config: |
+    type: s3
+    schedule: "0 1 * * 0"
+    repositoryRef: cryo/archive
+    deadlineSeconds: 172800
+    s3: { ... }
+```
+
+### 10. RBAC
+
+The controller now updates its worker Jobs (the run's error annotation, and stopping a Job whose
+staging volume overflowed) and lists user Secrets by label. The Role needs these verbs:
+
+```yaml
+rules:
+  - apiGroups: [""]
+    resources: ["secrets", "configmaps"]
+    verbs: ["get", "list", "watch", "create", "update", "delete"]
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["get", "list", "watch", "create", "patch"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["list", "deletecollection"]
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get"]
+  - apiGroups: [""]
+    resources: ["persistentvolumeclaims"]
+    verbs: ["get", "create", "delete"]
+  - apiGroups: ["snapshot.storage.k8s.io"]
+    resources: ["volumesnapshots"]
+    verbs: ["get", "list", "create", "delete"]
+```
+
+`patch` on `jobs` is new. Without it a failed run shows the Job controller's reason instead of cryo's
+error with the log tail, and a run whose emptyDir staging overflowed gets a pointless retry pod. An empty
+`TARGET_NAMESPACE` watches every namespace and needs the same rules in a ClusterRole.
+
+**Change:** add `patch` to the jobs rule; check `pods` (`list`, `deletecollection`) and `pods/log`
+(`get`), which the failure log tail already needed in v0.
+
+### 11. Controller image: distroless, uid 65532
+
+The controller image is distroless (static, Debian 12, nonroot): no shell, no package manager, user
+65532. restic 0.18.1 sits at `/usr/local/bin/restic` and caches in `RESTIC_CACHE_DIR=/tmp/restic`. A
+chart that pins `runAsUser: 1000` keeps working; the binary needs no owned files.
+
+**Change:** with `readOnlyRootFilesystem: true`, mount an emptyDir at `/tmp`:
+
+```yaml
+volumeMounts:
+  - { name: tmp, mountPath: /tmp }
+volumes:
+  - { name: tmp, emptyDir: {} }
+```
+
+`kubectl exec ... sh` into the controller no longer works; use `kubectl debug` with a debug image.
+
+### 12. restic in the controller sees only an allowlist of the environment
+
+The controller runs restic (probe, init, check, snapshots, browse) with the repository's credentials
+plus only these variables of its own environment: `PATH`, `HOME`, `TMPDIR`, `XDG_CACHE_HOME`,
+`RESTIC_CACHE_DIR`, `SSL_CERT_FILE`, `SSL_CERT_DIR`, `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY` (and the
+lower-case proxy variables). The worker Jobs are not affected.
+
+**Change:** credentials that reached restic through the controller's environment (for example `AWS_*`)
+move into the host Secret. A deployment that needs another variable passed through adds it to
+`inheritedEnvironment` in `internal/client/restic/restic.go`.
+
+### 13. Logs are wide events
+
+The zerolog lines are replaced by one JSON wide event per unit of work: `http.request`, socket units,
+`backup.run`, `schedule.sync`, `repository.initialize`, `alert.run_failed`, `alert.overdue_check`,
+`oidc.discovery`, `readiness.check`. Each carries the outcome and every failure of that unit; credentials
+are never logged.
+
+**Change:** log queries and alerts on the old zerolog fields move to the event names and fields.
+
+### 14. Single replica stays mandatory
+
+The schedule runs in the controller process, and sessions and idempotency keys are in memory. A second
+replica fires every backup twice. Keep `replicas: 1` (with `strategy: Recreate` if rollouts must never
+overlap).
+
+### 15. UI
+
+The Quasar UI is replaced. Routes are unchanged, so bookmarks keep working. The sidebar shows labels only
+(the captions under the entries are gone); the version, Settings and the user with sign-out are at its
+bottom. With both logins off there is no sign-out.
+
+## New features
+
+- **emptyDir staging for psql and s3 jobs.** `stagingVolume: emptyDir` stages the dump on the node
+  instead of a PVC: no provisioner, gone with the pod. `stagingSize` (default `1Gi`) is the emptyDir's
+  `sizeLimit` and the container's `ephemeral-storage` request. Combined with `stagingStorageClassName`
+  the job is invalid (400 on `<type>.stagingStorageClassName`). A run that outgrows the limit fails with
+  `staging volume exceeded sizeLimit <size>` and no retry. Large buckets should keep PVC staging (the
+  default), because emptyDir consumes the node's ephemeral storage; a namespace LimitRange or
+  ResourceQuota can refuse the request.
+- **Worker deadline** per job (`deadlineSeconds`) and controller-wide (settings `jobDeadlineSeconds`,
+  default 86400). See breaking change 9.
+- **Live UI.** Lists, details and the runs table update without reload, also for changes made with
+  kubectl or GitOps. New dashboard (backup jobs, failed last runs, running now, next run), settings page
+  with theme, snapshot file browser, run details with the error and log tail.
+- **Run now answers the run.** The UI names the started run; the runs list shows a run in progress
+  before its worker Job exists (the VolumeSnapshot phase of a pvc job).
+- **A failed run keeps its error.** The error, log tail included, is written to the worker Job's
+  annotation `go-cryo.github.com/run-error`, so the run history shows why it failed after the pods are
+  gone.
+- **Prometheus metrics** on `METRICS_PORT`: `cryo_http_requests_total`,
+  `cryo_http_request_duration_seconds`, `cryo_http_requests_in_flight` (per route template),
+  `cryo_backup_runs_total{type,outcome}`, `cryo_backup_run_duration_seconds{type}`, `cryo_livewire_*`
+  (sockets, subscriptions), `cryo_auth_outcomes_total` and `cryo_oidc_provider_ready` (with OIDC).
+- **Readiness probe** `/api/ready` and graceful shutdown: on SIGTERM the controller reports not ready,
+  keeps serving for 5 seconds, drains requests and closes the sockets. Running backups keep their Jobs.
+- **Clear flags** on updates (breaking change 4) and the AWS region on host items.
+- **OpenAPI and a generated client.** `openapi.yaml` and the TypeScript client in `ui/src/api/` are
+  generated from the API declarations (`just generate`).
+- `Settings.defaultRetention` prefills the retention of a new backup job in the UI. It is not applied to
+  existing jobs or by the worker.
+
+## Fixes
+
+- **restic probe instead of a full check.** At start and on every repository change the controller ran
+  `restic check`, which exhausted the controller's memory on large repositories. It now runs
+  `restic cat config` and initializes the repository only when restic reports none. `restic check` runs
+  only on request (the Check button). Each probe times out after 30 seconds and is retried with a growing
+  delay (1 minute up to 30 minutes).
+- **Informers instead of raw watches.** A watch reconnect re-listed every object as new, re-ran the
+  repository checks and raced the scheduler. Label-selected informers now deliver only real changes.
+- **Scheduler double registration.** Re-registering a job released the lock between remove and add, so a
+  job could be registered twice and the overdue check sent false alarms. The lock is now held across
+  both.
+- **Overdue check skips running jobs.** A job with a run in progress is no longer reported overdue.
+- **Snapshot ID read as a restic flag.** The browse endpoint passed the snapshot ID to `restic ls` as a
+  plain argument, so an ID starting with `--` was read as a flag. The ID now follows `--`.
+- **Stale `nextRun` push.** `nextRun` is computed from the stored schedule, so REST answers and live
+  pushes agree.
+- **`lastRun` falls back to the newest finished run** when no run is active.
+- **Browse lists only the requested folder**, not the whole snapshot tree.
+- **restic read errors answer their own codes** (404, 409) instead of 500.
+- **Readable validation messages** (`is required`, `must be one of pvc, emptyDir`, ...).
+- **Trigger feedback and live runs**: the two open UI items of v0 (the trigger banner never showed, the
+  runs table did not update) are closed by the new API and UI.
+- **Dependencies**: reachable vulnerabilities in quic-go, go-jose, x/net and x/text patched.
