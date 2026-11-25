@@ -10,7 +10,9 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { live } from '@/api/api'
 import type { BackupJobType, StagingVolume } from '@/api/types'
+import { ApiError } from '@/api/runtime'
 import { useLive } from '@/api/vue'
+import Banner from '@/ui/Banner/Banner.vue'
 import Button from '@/ui/Button/Button.vue'
 import Checkbox from '@/ui/Checkbox/Checkbox.vue'
 import Field from '@/ui/Field/Field.vue'
@@ -98,10 +100,15 @@ const numberOrNull = (value: string | number | null): number | null => (typeof v
     <Field :label="label('schedule')" :hint="k('scheduleHint')" :error="errors['schedule']" required>
       <Input v-model="fields.schedule" name="schedule" :placeholder="k('schedulePlaceholder')" autocomplete="off" :disabled="disabled" />
     </Field>
-    <Field :label="label('repositoryRef')" :hint="noRepositories ? undefined : k('repositoryHint')" :error="errors['repositoryRef'] ?? repositories.error.value?.message" required>
+    <Field :label="label('repositoryRef')" :hint="noRepositories ? undefined : k('repositoryHint')" :error="errors['repositoryRef']" required>
       <Select :model-value="fields.repositoryRef || null" name="repositoryRef" :options="repositoryOptions" :placeholder="k('repositoryPlaceholder')" :disabled="disabled"
         @update:model-value="value => (fields.repositoryRef = String(value))" />
     </Field>
+    <!-- A failed read of the choices is no refusal of the field: a Banner with Retry, the Select stays valid. -->
+    <Banner v-if="repositories.error.value" variant="danger">
+      {{ repositories.error.value instanceof ApiError && repositories.error.value.code === 'forbidden' ? t('ui.forbidden') : k('repositoriesFailed') }}
+      <template #action><Button size="sm" @click="repositories.retry()">{{ t('ui.retry') }}</Button></template>
+    </Banner>
     <p v-if="noRepositories" class="note">
       {{ k('noRepositories') }}
       <Button variant="ghost" size="sm" :to="{ name: 'repository-add' }">{{ k('addRepository') }}</Button>

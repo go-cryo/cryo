@@ -10,6 +10,7 @@ export const messages = {
         repositoryHint: 'The restic repository the snapshots go to.',
         repositoryPlaceholder: 'Choose a repository',
         noRepositories: 'There is no repository yet.',
+        repositoriesFailed: 'The repositories could not be read, so none can be chosen.',
         addRepository: 'Add repository',
         suspend: 'Suspended',
         suspendHint: 'The schedule starts no runs; Run now still does.',
