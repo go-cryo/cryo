@@ -9,6 +9,7 @@ import { computed, onScopeDispose, reactive, ref, shallowRef, toValue, watch, ty
 import { ApiError, prepareCall, type LiveConnection, type LiveTarget, type MutationTarget, type NetworkError, type PreparedCall } from '@/api/runtime'
 import { useLive, useLiveConnection } from '@/api/vue'
 import { useLeaveGuard } from './leaveGuard'
+import { fieldRoot, fieldValue } from './fieldPath'
 
 export interface UseLiveFormOptions<Params extends object, Item, Patch extends object> {
   /** The live read of the record, e.g. `live['customers.item']`. */
@@ -92,7 +93,7 @@ export function useLiveForm<Params extends object, Item, Patch extends object>(o
 
   /** Drops the error of a field that no longer holds the value the server refused. */
   function dropStale(name: string): void {
-    if (name in errors && json(values[name]) !== refused[name]) delete errors[name]
+    if (name in errors && json(fieldValue(values, name)) !== refused[name]) delete errors[name]
   }
 
   // An error line that goes away moves everything under it. A press that took the focus out of
@@ -181,10 +182,16 @@ export function useLiveForm<Params extends object, Item, Patch extends object>(o
       // What was sent, not what the field holds now: the user may have typed on while the call ran.
       // A refused field outside the patch was untouched, so it held its server value; a push
       // that changed it during the call leaves no error about the value that is gone.
-      for (const name of failed) refused[name] = name in sent ? json(sent[name]) : held[name]
-      for (const name of failed) if (!(name in sent)) dropStale(name)
+      // A nested refusal ("psql.stagingVolume") is about the value at that path of its top-level field.
+      const heldAt = (name: string): string | undefined => {
+        const root = fieldRoot(name)
+        const value = held[root]
+        return value === undefined ? undefined : json(fieldValue({ [root]: JSON.parse(value) as unknown }, name))
+      }
+      for (const name of failed) refused[name] = fieldRoot(name) in sent ? json(fieldValue(sent, name)) : heldAt(name)
+      for (const name of failed) if (!(fieldRoot(name) in sent)) dropStale(name)
       // A refusal the form's fields explain shows at those fields only: one failure per screen.
-      if (failed.length === 0 || failed.some((name) => !(name in base))) saveError.value = failure as ApiError | NetworkError
+      if (failed.length === 0 || failed.some((name) => !(fieldRoot(name) in base))) saveError.value = failure as ApiError | NetworkError
       return false
     } finally {
       saving.value = false
