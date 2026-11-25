@@ -127,7 +127,7 @@ keep the `Host` header.
 | `DEV` | readable wide events, console lifecycle lines, gin debug mode, no `Cache-Control` on assets and the session cookie without Secure. The dev CORS for `:9000` is gone. |
 | `OIDC_CLIENT_SECRET` | now masked in the configuration print at start. |
 | `ALERT_OVERDUE_HOURS` | with `SMTP_HOST` set, a value of 0 or less refuses the start. |
-| `PSQL_BACKUP_IMAGE`, `S3_BACKUP_IMAGE`, `PVC_BACKUP_IMAGE` | the default tag is still the controller version, as in v0.5.3 (`ghcr.io/go-cryo/cryo-psql:<version>`; a private mirror needs the new version's tags). A value pinned to a v0 worker image must move to the v1 image: the worker pods now run as uid 65532 (breaking change 16), and the v0 s3 image cannot write mc's configuration then. |
+| `PSQL_BACKUP_IMAGE`, `S3_BACKUP_IMAGE`, `PVC_BACKUP_IMAGE` | the default tag is still the controller version, as in v0.5.3 (`ghcr.io/go-cryo/cryo-psql:<version>`; a private mirror needs the new version's tags). |
 | `OIDC_ALLOWED_EMAIL_DOMAINS` | new: admit only verified emails of these domains; the Google issuer needs it (breaking change 3). |
 
 **Change:** drop `STATIC_HOSTING`, `UI_PROXY_URL` and a non-default `API_BASE_URL` from the values.
@@ -308,27 +308,7 @@ The Quasar UI is replaced. Routes are unchanged, so bookmarks keep working. The 
 (the captions under the entries are gone); the version, Settings and the user with sign-out are at its
 bottom. With both logins off there is no sign-out.
 
-### 16. Worker pods run without privileges
-
-v0 workers ran as root with the runtime's default capabilities and the namespace's default service
-account token. Every worker pod now runs with the runtime's default seccomp profile, no privilege
-escalation, every capability dropped and no service account token.
-
-- psql and s3: uid and gid 65532, `runAsNonRoot`, fsGroup 65532 (applied on root mismatch), so they meet
-  Pod Security `restricted`. The staging PVC becomes writable through fsGroup, which the CSI driver
-  must apply (its CSIDriver `fsGroupPolicy`, e.g. `File`).
-- pvc: root with `CAP_DAC_OVERRIDE` as the only capability, so restic reads the PVC's files of every owner
-  and mode on its read-only mount. It meets Pod Security `baseline`, not `restricted`.
-
-**Change:**
-
-- a staging storage class whose driver ignores fsGroup leaves the PVC root-owned and fails the run
-  (`Permission denied` under `/staging`): use a class whose driver applies fsGroup, or
-  `stagingVolume: emptyDir`;
-- a custom worker `image` must run as uid 65532 with a writable `HOME`, the pvc image as root;
-- a namespace with Pod Security `restricted` enforced refuses the pvc worker: label it `baseline`.
-
-### 17. Security headers
+### 16. Security headers
 
 Every answer carries `Content-Security-Policy: default-src 'self'; base-uri 'self'; object-src 'none';
 form-action 'self'; frame-ancestors 'none'`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`
@@ -377,6 +357,12 @@ Recreate` applies to the rollback too).
   `staging volume exceeded sizeLimit <size>` and no retry. Large buckets should keep PVC staging (the
   default), because emptyDir consumes the node's ephemeral storage; a namespace LimitRange or
   ResourceQuota can refuse the request.
+- **Worker pods run without privileges.** They run as root with the runtime's default seccomp profile,
+  no privilege escalation, every capability dropped and no service account token (v0: the runtime's
+  default capabilities and the namespace's default token). A root-owned staging PVC (what provisioners
+  create) stays writable whatever fsGroup support its CSI driver has; the pvc worker keeps `CAP_DAC_OVERRIDE` only, to read the PVC's
+  files of every owner on its read-only mount. They meet Pod Security `baseline`. A custom worker `image`
+  that needs a capability (e.g. `chown`) fails now.
 - **Worker deadline** per job (`deadlineSeconds`) and controller-wide (settings `jobDeadlineSeconds`,
   default 86400). See breaking change 9.
 - **Live UI.** Lists, details and the runs table update without reload, also for changes made with

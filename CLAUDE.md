@@ -37,7 +37,7 @@ just cluster-down                                 # Delete cluster and registry
 ### Docker
 ```bash
 docker build -f docker/controller.Dockerfile .    # bun UI stage, restic 0.18.1 (checksum verified), Go 1.26 build, distroless static nonroot (uid 65532)
-docker build -f docker/pvc.Dockerfile hack/backup # PVC worker (Alpine with restic, root: the Job keeps only CAP_DAC_OVERRIDE); psql (Ubuntu, PGDG pg_dump) and s3 (Alpine) run as uid 65532
+docker build -f docker/pvc.Dockerfile hack/backup # PVC worker (Alpine with restic); psql (Ubuntu for PGDG pg_dump) and s3 (Alpine) alike; the Job runs them as root without capabilities
 ```
 
 ### Development Workflow
@@ -74,7 +74,7 @@ Layers (ARC-001): `controller` (transport) -> `service` (business logic) -> `rep
 | `internal/kubernetes/` | Clientset with retry transport (`retry_transport.go`), kubeconfig detection, label-selected informers (`Informers.Watch`, `Synced`), the label and annotation keys (`labels.go`) |
 | `internal/repository/` | Persistence on Secrets, ConfigMaps and Jobs: `HostRepository`, `ResticRepositoryRepository`, `BackupJobRepository` (ConfigMap + YAML, credential Secrets), `BackupRunRepository` (worker Jobs + the active runs), `SettingsRepository`, `UserRepository` (`password.Storage`), `SessionKeyRepository` |
 | `internal/client/restic/` | restic CLI: `Probe` (`restic cat config`, exit codes 10/12), `Init`, `Check`, `Snapshots`, `Browse`; environment allowlist `inheritedEnvironment` |
-| `internal/client/workload/` | Worker Job run, wait, retry once, log tail, run-error annotation, pod security (seccomp, no escalation, ALL dropped, no SA token; uid 65532 + fsGroup, or root with CAP_DAC_OVERRIDE for pvc); staging PVCs and the VolumeSnapshot lifecycle |
+| `internal/client/workload/` | Worker Job run, wait, retry once, log tail, run-error annotation, pod security (root, seccomp RuntimeDefault, no escalation, ALL dropped, no SA token; pvc keeps CAP_DAC_OVERRIDE); staging PVCs and the VolumeSnapshot lifecycle |
 | `internal/service/` | `HostService`, `ResticRepositoryService` (+ `Initialize`), `BackupJobService` (trigger, `nextRun`, `lastRun`), `BackupRunService` (per-type worker decisions, `Execute`, run metrics), `ScheduleService` (robfig/cron), `AlertService`, `SettingsService` |
 | `internal/controller/` | livewire declarations and payload types; `Declare(options)` and `Contract()`; domain errors to refusals (`errors.go`); `check:"..."` validation with readable messages (`validation.go`) |
 | `internal/authentication/` | govengers/auth: memory sessions, password provider, lazy OIDC with role check and discovery retry, anonymous operator with both logins off, `GET /auth/info` |
