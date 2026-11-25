@@ -28,7 +28,7 @@ func TestE2E_BackupExecution_S3EmptyDirStaging(t *testing.T) {
 
 	createHost(t, hostName)
 	defer deleteResource(t, "hosts", testNamespace, hostName)
-	createRepo(t, repositoryName, hostName, "s3-emptydir-e2e")
+	createRepository(t, repositoryName, hostName, "s3-emptydir-e2e")
 	defer deleteResource(t, "repositories", testNamespace, repositoryName)
 
 	job := s3Job(jobName, repositoryName)

@@ -43,8 +43,8 @@ func dialSocket(tb testing.TB, client *http.Client, baseURL string) *websocket.C
 	if err != nil {
 		tb.Fatalf("dialing the socket: %v", err)
 	}
-	_ = response.Body.Close()
-	tb.Cleanup(func() { _ = connection.Close() })
+	_ = response.Body.Close()                     // the upgrade answer has no body to read
+	tb.Cleanup(func() { _ = connection.Close() }) // the test is over: a failed close changes nothing
 	return connection
 }
 

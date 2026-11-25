@@ -13,24 +13,21 @@ import (
 
 func TestE2E_BackupExecution_PSQL(t *testing.T) {
 	hostName := "e2e-exec-psql-host"
-	repoName := "e2e-exec-psql-repo"
+	repositoryName := "e2e-exec-psql-repo"
 	jobName := "e2e-exec-psql-job"
 
-	// Create host pointing to MinIO
 	createHost(t, hostName)
 	defer deleteResource(t, "hosts", testNamespace, hostName)
 
-	// Create repository
-	createRepo(t, repoName, hostName, "psql-e2e")
-	defer deleteResource(t, "repositories", testNamespace, repoName)
+	createRepository(t, repositoryName, hostName, "psql-e2e")
+	defer deleteResource(t, "repositories", testNamespace, repositoryName)
 
-	// Create PSQL backup job
-	jobReq := controller.CreateBackupJobPayload{
+	jobPayload := controller.CreateBackupJobPayload{
 		Name:          jobName,
 		Namespace:     testNamespace,
 		Type:          model.BackupJobTypePostgres,
 		Schedule:      "0 0 1 1 *", // yearly, won't trigger during test
-		RepositoryRef: testNamespace + "/" + repoName,
+		RepositoryRef: testNamespace + "/" + repositoryName,
 		Postgres: &controller.PostgresConfigPayload{
 			Hostname: "postgres",
 			Port:     5432,
@@ -39,12 +36,11 @@ func TestE2E_BackupExecution_PSQL(t *testing.T) {
 			Database: "testdb",
 		},
 	}
-	createBackupJob(t, jobReq)
+	createBackupJob(t, jobPayload)
 	defer deleteResource(t, "backupjobs", testNamespace, jobName)
 
 	run := triggerBackup(t, jobName)
 
-	// Wait for run to succeed
 	t.Log("Waiting for PSQL backup to complete...")
 	waitForBackupRunSucceeded(t, jobName, run.Name, 5*time.Minute)
 	t.Log("PSQL backup succeeded")
@@ -52,18 +48,16 @@ func TestE2E_BackupExecution_PSQL(t *testing.T) {
 
 func TestE2E_BackupExecution_S3(t *testing.T) {
 	hostName := "e2e-exec-s3-host"
-	repoName := "e2e-exec-s3-repo"
+	repositoryName := "e2e-exec-s3-repo"
 	jobName := "e2e-exec-s3-job"
 
-	// Create host pointing to MinIO
 	createHost(t, hostName)
 	defer deleteResource(t, "hosts", testNamespace, hostName)
 
-	// Create repository
-	createRepo(t, repoName, hostName, "s3-e2e")
-	defer deleteResource(t, "repositories", testNamespace, repoName)
+	createRepository(t, repositoryName, hostName, "s3-e2e")
+	defer deleteResource(t, "repositories", testNamespace, repositoryName)
 
-	createBackupJob(t, s3Job(jobName, repoName))
+	createBackupJob(t, s3Job(jobName, repositoryName))
 	defer deleteResource(t, "backupjobs", testNamespace, jobName)
 
 	// The runs list is live: the socket pushes the run's progress, nothing polls.
@@ -80,31 +74,28 @@ func TestE2E_BackupExecution_S3(t *testing.T) {
 
 func TestE2E_BackupExecution_PVC(t *testing.T) {
 	hostName := "e2e-exec-pvc-host"
-	repoName := "e2e-exec-pvc-repo"
+	repositoryName := "e2e-exec-pvc-repo"
 	jobName := "e2e-exec-pvc-job"
 
-	// Create host pointing to MinIO
 	createHost(t, hostName)
 	defer deleteResource(t, "hosts", testNamespace, hostName)
 
-	// Create repository
-	createRepo(t, repoName, hostName, "pvc-e2e")
-	defer deleteResource(t, "repositories", testNamespace, repoName)
+	createRepository(t, repositoryName, hostName, "pvc-e2e")
+	defer deleteResource(t, "repositories", testNamespace, repositoryName)
 
-	// Create PVC backup job
-	jobReq := controller.CreateBackupJobPayload{
+	jobPayload := controller.CreateBackupJobPayload{
 		Name:          jobName,
 		Namespace:     testNamespace,
 		Type:          model.BackupJobTypePVC,
 		Schedule:      "0 0 1 1 *",
-		RepositoryRef: testNamespace + "/" + repoName,
+		RepositoryRef: testNamespace + "/" + repositoryName,
 		PVC: &controller.PVCConfig{
 			ClaimName:               "test-data",
 			VolumeSnapshotClassName: "csi-hostpath-snapclass",
 			SnapshotRetention:       3,
 		},
 	}
-	createBackupJob(t, jobReq)
+	createBackupJob(t, jobPayload)
 	defer deleteResource(t, "backupjobs", testNamespace, jobName)
 
 	run := triggerBackup(t, jobName)
@@ -127,8 +118,8 @@ func createHost(tb testing.TB, name string) {
 	}, http.StatusCreated)
 }
 
-// createRepo creates a repository referencing a host via the API.
-func createRepo(tb testing.TB, name, hostName, path string) {
+// createRepository creates a repository referencing a host via the API.
+func createRepository(tb testing.TB, name, hostName, path string) {
 	tb.Helper()
 	call(tb, http.MethodPost, serverURL+"/api/v1/repositories", controller.CreateResticRepositoryPayload{
 		Name:           name,

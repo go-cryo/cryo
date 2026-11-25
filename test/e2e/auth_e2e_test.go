@@ -17,7 +17,7 @@ func TestE2E_Auth_Info(t *testing.T) {
 		PasswordEnabled bool `json:"passwordEnabled"`
 		OIDCEnabled     bool `json:"oidcEnabled"`
 	}
-	status, answer := get(t, http.DefaultClient, serverURL+"/auth/info")
+	status, answer := get(t, newClient(nil), serverURL+"/auth/info")
 	if status != http.StatusOK {
 		t.Fatalf("expected 200, got %d: %s", status, answer)
 	}
@@ -30,8 +30,7 @@ func TestE2E_Auth_Info(t *testing.T) {
 // TestE2E_Auth_ProtectedRequiresSession verifies a protected API route rejects
 // unauthenticated requests and accepts them once a session is established.
 func TestE2E_Auth_ProtectedRequiresSession(t *testing.T) {
-	// Unauthenticated client (no cookie jar) must be rejected.
-	if status, _ := get(t, &http.Client{}, serverURL+"/api/v1/hosts"); status != http.StatusUnauthorized {
+	if status, _ := get(t, newClient(nil), serverURL+"/api/v1/hosts"); status != http.StatusUnauthorized {
 		t.Fatalf("expected 401 without session, got %d", status)
 	}
 
@@ -45,7 +44,7 @@ func TestE2E_Auth_ProtectedRequiresSession(t *testing.T) {
 	if err != nil {
 		t.Fatalf("creating cookie jar: %v", err)
 	}
-	client := &http.Client{Jar: jar}
+	client := newClient(jar)
 	status, answer := post(t, client, serverURL+"/auth/password/login", map[string]string{
 		"identifier": string(secret.Data["USERNAME"]),
 		"password":   string(secret.Data["PASSWORD"]),
@@ -54,7 +53,6 @@ func TestE2E_Auth_ProtectedRequiresSession(t *testing.T) {
 		t.Fatalf("expected 200 on login, got %d: %s", status, answer)
 	}
 
-	// Authenticated request succeeds.
 	if status, _ := get(t, client, serverURL+"/api/v1/hosts"); status != http.StatusOK {
 		t.Fatalf("expected 200 with session, got %d", status)
 	}
@@ -62,7 +60,6 @@ func TestE2E_Auth_ProtectedRequiresSession(t *testing.T) {
 		t.Fatalf("expected /auth/me to answer the password identity, got provider %q", provider)
 	}
 
-	// After logout the same client is rejected again.
 	logout, err := http.NewRequestWithContext(t.Context(), http.MethodPost, serverURL+"/auth/password/logout", nil)
 	if err != nil {
 		t.Fatalf("logout: %v", err)

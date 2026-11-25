@@ -21,7 +21,7 @@ func TestE2E_RepositoryWhoseInitializationFailsSaysSo(t *testing.T) {
 	}, http.StatusCreated)
 	defer deleteResource(t, "hosts", testNamespace, "e2e-nonwritable")
 	// Hosts and repositories are Secrets of one namespace: the repository needs a name of its own
-	createRepo(t, "e2e-nonwritable-repo", "e2e-nonwritable", "repository")
+	createRepository(t, "e2e-nonwritable-repo", "e2e-nonwritable", "repository")
 	defer deleteResource(t, "repositories", testNamespace, "e2e-nonwritable-repo")
 	repositoryURL := fmt.Sprintf("%s/api/v1/repositories/%s/e2e-nonwritable-repo", serverURL, testNamespace)
 

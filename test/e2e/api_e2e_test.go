@@ -32,7 +32,7 @@ func TestE2E_HealthAndVersion(t *testing.T) {
 
 	t.Run("liveness and readiness answer without a session", func(t *testing.T) {
 		for _, route := range []string{"/api/health", "/api/ready"} {
-			if status, answer := get(t, http.DefaultClient, serverURL+route); status != http.StatusOK {
+			if status, answer := get(t, newClient(nil), serverURL+route); status != http.StatusOK {
 				t.Fatalf("GET %s: expected 200, got %d: %s", route, status, answer)
 			}
 		}
@@ -51,7 +51,6 @@ func TestE2E_HostCRUD(t *testing.T) {
 	hostName := "e2e-test-host"
 	hostURL := objectURL("hosts", hostName)
 
-	// Create
 	var createdHost controller.HostItem
 	decodeJSON(t, call(t, http.MethodPost, serverURL+"/api/v1/hosts", controller.CreateHostPayload{
 		Name:      hostName,
@@ -65,21 +64,18 @@ func TestE2E_HostCRUD(t *testing.T) {
 		t.Fatalf("expected type s3, got %q", createdHost.Type)
 	}
 
-	// List
 	var hosts livewire.ListResponse[controller.HostItem]
 	decodeJSON(t, call(t, http.MethodGet, serverURL+"/api/v1/hosts", nil, http.StatusOK), &hosts)
 	if !listed(hosts.Items, func(host controller.HostItem) bool { return host.Name == hostName && host.Namespace == testNamespace }) {
 		t.Fatalf("created host not found in list")
 	}
 
-	// Get
 	var gotHost controller.HostItem
 	decodeJSON(t, call(t, http.MethodGet, hostURL, nil, http.StatusOK), &gotHost)
 	if gotHost.BaseURL != "s3:https://s3.example.com/bucket" {
 		t.Fatalf("expected baseUrl 's3:https://s3.example.com/bucket', got %q", gotHost.BaseURL)
 	}
 
-	// Update
 	var updatedHost controller.HostItem
 	decodeJSON(t, call(t, http.MethodPut, hostURL, controller.UpdateHostPayload{
 		BaseURL: "s3:https://s3.updated.com/bucket",
@@ -88,97 +84,88 @@ func TestE2E_HostCRUD(t *testing.T) {
 		t.Fatalf("expected updated baseUrl, got %q", updatedHost.BaseURL)
 	}
 
-	// Delete, then it is gone
 	call(t, http.MethodDelete, hostURL, nil, http.StatusNoContent)
 	call(t, http.MethodGet, hostURL, nil, http.StatusNotFound)
 }
 
 func TestE2E_RepositoryCRUD(t *testing.T) {
 	hostName := "e2e-repo-host"
-	repoName := "e2e-test-repo"
-	repoURL := objectURL("repositories", repoName)
+	repositoryName := "e2e-test-repo"
+	repositoryURL := objectURL("repositories", repositoryName)
 
-	// Create host first
 	call(t, http.MethodPost, serverURL+"/api/v1/hosts", controller.CreateHostPayload{
 		Name:      hostName,
 		Namespace: testNamespace,
 		BaseURL:   "s3:https://s3.example.com/bucket",
 	}, http.StatusCreated)
 
-	// Create repository
-	var createdRepo controller.ResticRepositoryItem
+	var createdRepository controller.ResticRepositoryItem
 	decodeJSON(t, call(t, http.MethodPost, serverURL+"/api/v1/repositories", controller.CreateResticRepositoryPayload{
-		Name:           repoName,
+		Name:           repositoryName,
 		Namespace:      testNamespace,
 		HostRef:        testNamespace + "/" + hostName,
 		Path:           "backups/test",
 		ResticPassword: "test-password",
-	}, http.StatusCreated), &createdRepo)
-	if createdRepo.Name != repoName {
-		t.Fatalf("expected name %q, got %q", repoName, createdRepo.Name)
+	}, http.StatusCreated), &createdRepository)
+	if createdRepository.Name != repositoryName {
+		t.Fatalf("expected name %q, got %q", repositoryName, createdRepository.Name)
 	}
 	expectedURL := "s3:https://s3.example.com/bucket/backups/test"
-	if createdRepo.URL != expectedURL {
-		t.Fatalf("expected URL %q, got %q", expectedURL, createdRepo.URL)
+	if createdRepository.URL != expectedURL {
+		t.Fatalf("expected URL %q, got %q", expectedURL, createdRepository.URL)
 	}
 
-	// Get
-	call(t, http.MethodGet, repoURL, nil, http.StatusOK)
+	call(t, http.MethodGet, repositoryURL, nil, http.StatusOK)
 
-	// List
-	var repos livewire.ListResponse[controller.ResticRepositoryItem]
-	decodeJSON(t, call(t, http.MethodGet, serverURL+"/api/v1/repositories", nil, http.StatusOK), &repos)
-	if !listed(repos.Items, func(repo controller.ResticRepositoryItem) bool {
-		return repo.Name == repoName && repo.Namespace == testNamespace
+	var repositories livewire.ListResponse[controller.ResticRepositoryItem]
+	decodeJSON(t, call(t, http.MethodGet, serverURL+"/api/v1/repositories", nil, http.StatusOK), &repositories)
+	if !listed(repositories.Items, func(repository controller.ResticRepositoryItem) bool {
+		return repository.Name == repositoryName && repository.Namespace == testNamespace
 	}) {
 		t.Fatalf("created repository not found in list")
 	}
 
-	// Update
-	var updatedRepo controller.ResticRepositoryItem
-	decodeJSON(t, call(t, http.MethodPut, repoURL, controller.UpdateResticRepositoryPayload{
+	var updatedRepository controller.ResticRepositoryItem
+	decodeJSON(t, call(t, http.MethodPut, repositoryURL, controller.UpdateResticRepositoryPayload{
 		Path: "backups/updated",
-	}, http.StatusOK), &updatedRepo)
+	}, http.StatusOK), &updatedRepository)
 	expectedURL = "s3:https://s3.example.com/bucket/backups/updated"
-	if updatedRepo.URL != expectedURL {
-		t.Fatalf("expected URL %q after update, got %q", expectedURL, updatedRepo.URL)
+	if updatedRepository.URL != expectedURL {
+		t.Fatalf("expected URL %q after update, got %q", expectedURL, updatedRepository.URL)
 	}
 
-	// Delete repository, then clean up the host
-	call(t, http.MethodDelete, repoURL, nil, http.StatusNoContent)
+	call(t, http.MethodDelete, repositoryURL, nil, http.StatusNoContent)
 	deleteResource(t, "hosts", testNamespace, hostName)
 }
 
 func TestE2E_BackupJobCRUD(t *testing.T) {
 	hostName := "e2e-bj-host"
-	repoName := "e2e-bj-repo"
+	repositoryName := "e2e-bj-repo"
 	jobName := "e2e-test-job"
 	jobURL := objectURL("backupjobs", jobName)
 
-	// Create host and repository
 	call(t, http.MethodPost, serverURL+"/api/v1/hosts", controller.CreateHostPayload{
 		Name:      hostName,
 		Namespace: testNamespace,
 		BaseURL:   "s3:https://s3.example.com/bucket",
 	}, http.StatusCreated)
 	call(t, http.MethodPost, serverURL+"/api/v1/repositories", controller.CreateResticRepositoryPayload{
-		Name:           repoName,
+		Name:           repositoryName,
 		Namespace:      testNamespace,
 		HostRef:        testNamespace + "/" + hostName,
 		Path:           "backups/bj-test",
 		ResticPassword: "test-password",
 	}, http.StatusCreated)
 	defer deleteResource(t, "hosts", testNamespace, hostName)
-	defer deleteResource(t, "repositories", testNamespace, repoName)
+	defer deleteResource(t, "repositories", testNamespace, repositoryName)
 
-	// Create backup job
 	var createdJob controller.BackupJobItem
 	decodeJSON(t, call(t, http.MethodPost, serverURL+"/api/v1/backupjobs", controller.CreateBackupJobPayload{
 		Name:          jobName,
 		Namespace:     testNamespace,
 		Type:          model.BackupJobTypePostgres,
 		Schedule:      "0 2 * * *",
-		RepositoryRef: testNamespace + "/" + repoName,
+		RepositoryRef: testNamespace + "/" + repositoryName,
 		Postgres: &controller.PostgresConfigPayload{
 			Hostname: "postgres.default.svc",
 			Port:     5432,
@@ -189,17 +176,14 @@ func TestE2E_BackupJobCRUD(t *testing.T) {
 	}, http.StatusCreated), &createdJob)
 	assertCreatedPostgresJob(t, createdJob, jobName)
 
-	// List
 	var jobs livewire.ListResponse[controller.BackupJobItem]
 	decodeJSON(t, call(t, http.MethodGet, serverURL+"/api/v1/backupjobs", nil, http.StatusOK), &jobs)
 	if !listed(jobs.Items, func(job controller.BackupJobItem) bool { return job.Name == jobName && job.Namespace == testNamespace }) {
 		t.Fatalf("created backup job not found in list")
 	}
 
-	// Get
 	call(t, http.MethodGet, jobURL, nil, http.StatusOK)
 
-	// Update schedule
 	var updatedJob controller.BackupJobItem
 	decodeJSON(t, call(t, http.MethodPut, jobURL, controller.UpdateBackupJobPayload{
 		Schedule: "0 3 * * *",
@@ -208,7 +192,6 @@ func TestE2E_BackupJobCRUD(t *testing.T) {
 		t.Fatalf("expected schedule '0 3 * * *', got %q", updatedJob.Schedule)
 	}
 
-	// Delete
 	call(t, http.MethodDelete, jobURL, nil, http.StatusNoContent)
 }
 
@@ -247,32 +230,29 @@ func listed[Item any](items []Item, matches func(Item) bool) bool {
 
 func TestE2E_HostDeleteBlocked(t *testing.T) {
 	hostName := "e2e-blocked-host"
-	repoName := "e2e-blocked-repo"
+	repositoryName := "e2e-blocked-repo"
 	hostURL := objectURL("hosts", hostName)
 
-	// Create host and a repository referencing it
 	call(t, http.MethodPost, serverURL+"/api/v1/hosts", controller.CreateHostPayload{
 		Name:      hostName,
 		Namespace: testNamespace,
 		BaseURL:   "s3:https://s3.example.com/bucket",
 	}, http.StatusCreated)
 	call(t, http.MethodPost, serverURL+"/api/v1/repositories", controller.CreateResticRepositoryPayload{
-		Name:           repoName,
+		Name:           repositoryName,
 		Namespace:      testNamespace,
 		HostRef:        testNamespace + "/" + hostName,
 		Path:           "backups/blocked",
 		ResticPassword: "test-password",
 	}, http.StatusCreated)
 
-	// Try to delete host - should get 409 Conflict
 	var conflictBody map[string]any
 	decodeJSON(t, call(t, http.MethodDelete, hostURL, nil, http.StatusConflict), &conflictBody)
 	if conflictBody["code"] != "conflict" {
 		t.Fatal("expected the conflict code in the error body")
 	}
 
-	// Delete repo first, then deleting the host succeeds
-	call(t, http.MethodDelete, objectURL("repositories", repoName), nil, http.StatusNoContent)
+	call(t, http.MethodDelete, objectURL("repositories", repositoryName), nil, http.StatusNoContent)
 	call(t, http.MethodDelete, hostURL, nil, http.StatusNoContent)
 }
 
@@ -307,7 +287,6 @@ func TestE2E_SettingsCRUD(t *testing.T) {
 		t.Fatalf("expected default jobTTLSeconds 604800, got %d", original.JobTTLSeconds)
 	}
 
-	// Update settings
 	newTTL := int32(3600)
 	newClassName := "fast-storage"
 	var updated controller.SettingsItem
@@ -322,7 +301,6 @@ func TestE2E_SettingsCRUD(t *testing.T) {
 		t.Fatalf("expected jobTTLSeconds 3600, got %d", updated.JobTTLSeconds)
 	}
 
-	// Verify by re-reading
 	var verified controller.SettingsItem
 	decodeJSON(t, call(t, http.MethodGet, settingsURL, nil, http.StatusOK), &verified)
 	if verified.DefaultStorageClassName != "fast-storage" {

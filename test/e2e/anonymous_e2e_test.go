@@ -33,7 +33,7 @@ func TestE2E_AnonymousModeBoot(t *testing.T) {
 			t.Errorf("stopping the anonymous controller: %v", err)
 		}
 	})
-	client := &http.Client{Transport: idempotentWrites{next: http.DefaultTransport}} // no cookie jar: no session
+	client := newClient(nil)
 
 	_, info := get(t, client, anonymous.url+"/auth/info")
 	var logins struct {

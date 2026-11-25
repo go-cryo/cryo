@@ -36,7 +36,7 @@ type controllerProcess struct {
 // startController starts the controller binary for namespace with the auth variables in authEnvironment
 // and waits until /api/ready answers 200. Its output goes to a log file next to the binary.
 func startController(ctx context.Context, name, namespace string, authEnvironment ...string) (*controllerProcess, error) {
-	binary, err := filepath.Abs(envOrDefault(controllerBinaryVariable, defaultControllerBinary))
+	binary, err := filepath.Abs(environmentOrDefault(controllerBinaryVariable, defaultControllerBinary))
 	if err != nil {
 		return nil, err
 	}
@@ -91,7 +91,7 @@ func startController(ctx context.Context, name, namespace string, authEnvironmen
 	}
 	go func() { process.exited <- command.Wait() }()
 	if err := process.waitReady(ctx); err != nil {
-		_ = process.stop()
+		_ = process.stop() // the readiness error is the one to report; stop's names the same log
 		return nil, err
 	}
 	return process, nil
@@ -111,11 +111,11 @@ func (p *controllerProcess) waitReady(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		response, err := http.DefaultClient.Do(request)
+		response, err := newClient(nil).Do(request)
 		if err != nil {
 			continue
 		}
-		_ = response.Body.Close()
+		_ = response.Body.Close() // nothing is read from the probe's body
 		if response.StatusCode == http.StatusOK {
 			return nil
 		}
@@ -136,7 +136,7 @@ func (p *controllerProcess) stop() error {
 		}
 		return nil
 	case <-time.After(stopTimeout):
-		_ = p.command.Process.Kill()
+		_ = p.command.Process.Kill() // the error below reports the stop; a failed kill leaves nothing to do
 		return fmt.Errorf("controller did not stop within %s (log: %s)", stopTimeout, p.logPath)
 	}
 }
@@ -151,15 +151,19 @@ func freePort(ctx context.Context) (int, error) {
 	return listener.Addr().(*net.TCPAddr).Port, nil
 }
 
-func psqlImage() string { return envOrDefault("CRYO_PSQL_IMAGE", "localhost:5001/cryo-psql:test") }
-func s3Image() string   { return envOrDefault("CRYO_S3_IMAGE", "localhost:5001/cryo-s3:test") }
-func pvcImage() string  { return envOrDefault("CRYO_PVC_IMAGE", "localhost:5001/cryo-pvc:test") }
+func psqlImage() string {
+	return environmentOrDefault("CRYO_PSQL_IMAGE", "localhost:5001/cryo-psql:test")
+}
+
+func s3Image() string { return environmentOrDefault("CRYO_S3_IMAGE", "localhost:5001/cryo-s3:test") }
+
+func pvcImage() string { return environmentOrDefault("CRYO_PVC_IMAGE", "localhost:5001/cryo-pvc:test") }
 
 // kubeconfigPath is the first file of KUBECONFIG, else ~/.kube/config.
 func kubeconfigPath() string {
 	if paths := filepath.SplitList(os.Getenv("KUBECONFIG")); len(paths) > 0 && paths[0] != "" {
 		return paths[0]
 	}
-	home, _ := os.UserHomeDir()
+	home, _ := os.UserHomeDir() // without a home the path is relative, and the controller names the missing file
 	return filepath.Join(home, ".kube", "config")
 }

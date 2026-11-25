@@ -27,8 +27,8 @@ import (
 
 // applyManifest applies a YAML manifest file to the test namespace using kubectl.
 func applyManifest(ctx context.Context, path string) error {
-	cmd := exec.CommandContext(ctx, "kubectl", "apply", "-f", path, "-n", testNamespace)
-	output, err := cmd.CombinedOutput()
+	command := exec.CommandContext(ctx, "kubectl", "apply", "-f", path, "-n", testNamespace)
+	output, err := command.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("kubectl apply %s: %s: %w", path, string(output), err)
 	}
@@ -48,11 +48,11 @@ func waitForDeploymentReady(ctx context.Context, name string, timeout time.Durat
 		case <-deadline:
 			return fmt.Errorf("timeout waiting for deployment %s/%s to be ready", testNamespace, name)
 		case <-ticker.C:
-			deploy, err := clientSet.AppsV1().Deployments(testNamespace).Get(ctx, name, metav1.GetOptions{})
+			deployment, err := clientSet.AppsV1().Deployments(testNamespace).Get(ctx, name, metav1.GetOptions{})
 			if err != nil {
 				continue
 			}
-			if deploy.Status.AvailableReplicas > 0 {
+			if deployment.Status.AvailableReplicas > 0 {
 				return nil
 			}
 		}
@@ -255,16 +255,16 @@ func seedTestPVC(ctx context.Context) error {
 func triggerBackup(tb testing.TB, jobName string) controller.BackupRunItem {
 	tb.Helper()
 	triggerURL := fmt.Sprintf("%s/api/v1/backupjobs/%s/%s/trigger", serverURL, testNamespace, jobName)
-	resp, err := postJSON(tb.Context(), authClient, triggerURL, nil)
+	response, err := postJSON(tb.Context(), authClient, triggerURL, nil)
 	if err != nil {
 		tb.Fatalf("triggering backup: %v", err)
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusAccepted {
-		tb.Fatalf("expected 202 for trigger, got %d", resp.StatusCode)
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusAccepted {
+		tb.Fatalf("expected 202 for trigger, got %d", response.StatusCode)
 	}
 	var run controller.BackupRunItem
-	if err := json.NewDecoder(resp.Body).Decode(&run); err != nil {
+	if err := json.NewDecoder(response.Body).Decode(&run); err != nil {
 		tb.Fatalf("decoding the triggered run: %v", err)
 	}
 	if run.JobName != jobName || run.Status != model.BackupRunStatusRunning || run.Name == "" {
@@ -437,19 +437,35 @@ func loginAdmin(ctx context.Context) (*http.Client, error) {
 	if err != nil {
 		return nil, fmt.Errorf("creating cookie jar: %w", err)
 	}
-	client := &http.Client{Jar: jar, Transport: idempotentWrites{next: http.DefaultTransport}}
+	client := newClient(jar)
 
-	body, _ := json.Marshal(map[string]string{"identifier": username, "password": password})
-	resp, err := postJSON(ctx, client, serverURL+"/auth/password/login", bytes.NewReader(body))
+	body, err := json.Marshal(map[string]string{"identifier": username, "password": password})
+	if err != nil {
+		return nil, fmt.Errorf("encoding the login body: %w", err)
+	}
+	response, err := postJSON(ctx, client, serverURL+"/auth/password/login", bytes.NewReader(body))
 	if err != nil {
 		return nil, fmt.Errorf("posting login: %w", err)
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		respBody, _ := io.ReadAll(resp.Body)
-		return nil, fmt.Errorf("login failed: status %d: %s", resp.StatusCode, string(respBody))
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		responseBody, err := io.ReadAll(response.Body)
+		if err != nil {
+			return nil, fmt.Errorf("login failed: status %d, reading the answer: %w", response.StatusCode, err)
+		}
+		return nil, fmt.Errorf("login failed: status %d: %s", response.StatusCode, string(responseBody))
 	}
 	return client, nil
+}
+
+// requestTimeout fails the one request a hung controller does not answer, instead of the whole suite at
+// go test's timeout.
+const requestTimeout = 30 * time.Second
+
+// newClient is the suite's HTTP client: requestTimeout, API writes with an Idempotency-Key, and the
+// session cookies of jar (nil: no session).
+func newClient(jar http.CookieJar) *http.Client {
+	return &http.Client{Timeout: requestTimeout, Jar: jar, Transport: idempotentWrites{next: http.DefaultTransport}}
 }
 
 // idempotentWrites sends every API write with an Idempotency-Key, as the generated clients do.
@@ -465,10 +481,10 @@ func (w idempotentWrites) RoundTrip(request *http.Request) (*http.Response, erro
 	return w.next.RoundTrip(request)
 }
 
-// envOrDefault returns the value of the named environment variable or the default value.
-func envOrDefault(key, defaultValue string) string {
-	if v := os.Getenv(key); v != "" {
-		return v
+// environmentOrDefault returns the value of the named environment variable or the default value.
+func environmentOrDefault(key, defaultValue string) string {
+	if value := os.Getenv(key); value != "" {
+		return value
 	}
 	return defaultValue
 }

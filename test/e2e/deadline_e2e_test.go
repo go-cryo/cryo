@@ -17,7 +17,7 @@ func TestE2E_BackupRunPastItsDeadlineFails(t *testing.T) {
 
 	createHost(t, hostName)
 	defer deleteResource(t, "hosts", testNamespace, hostName)
-	createRepo(t, repositoryName, hostName, "s3-deadline-e2e")
+	createRepository(t, repositoryName, hostName, "s3-deadline-e2e")
 	defer deleteResource(t, "repositories", testNamespace, repositoryName)
 
 	job := s3Job(jobName, repositoryName)

@@ -50,7 +50,6 @@ func TestMain(m *testing.M) {
 		os.Exit(1)
 	}
 
-	// Deploy test infrastructure (RustFS, PostgreSQL, test PVC)
 	if err := deployTestInfrastructure(ctx); err != nil {
 		fatal(ctx, "Failed to deploy test infrastructure: %v\n", err)
 	}
@@ -78,10 +77,10 @@ func TestMain(m *testing.M) {
 }
 
 // fatal stops the controller, tears down the test namespace and exits non-zero.
-func fatal(ctx context.Context, format string, args ...any) {
-	fmt.Fprintf(os.Stderr, format, args...)
+func fatal(ctx context.Context, format string, arguments ...any) {
+	fmt.Fprintf(os.Stderr, format, arguments...)
 	if controllerUnderTest != nil {
-		_ = controllerUnderTest.stop()
+		_ = controllerUnderTest.stop() // the suite fails already; stop only frees the port and the namespace
 	}
 	deleteNamespace(ctx, testNamespace)
 	os.Exit(1)
@@ -102,20 +101,18 @@ func deleteNamespace(ctx context.Context, name string) {
 // deployTestInfrastructure deploys RustFS, PostgreSQL, and a test PVC into the
 // test namespace, waits for them to be ready, and seeds them with test data.
 func deployTestInfrastructure(ctx context.Context) error {
-	mDir := "manifests"
+	manifestsDirectory := "manifests"
 
-	// Apply manifests
-	if err := applyManifest(ctx, filepath.Join(mDir, "rustfs.yaml")); err != nil {
+	if err := applyManifest(ctx, filepath.Join(manifestsDirectory, "rustfs.yaml")); err != nil {
 		return fmt.Errorf("deploying rustfs: %w", err)
 	}
-	if err := applyManifest(ctx, filepath.Join(mDir, "postgres.yaml")); err != nil {
+	if err := applyManifest(ctx, filepath.Join(manifestsDirectory, "postgres.yaml")); err != nil {
 		return fmt.Errorf("deploying postgres: %w", err)
 	}
-	if err := applyManifest(ctx, filepath.Join(mDir, "test-pvc.yaml")); err != nil {
+	if err := applyManifest(ctx, filepath.Join(manifestsDirectory, "test-pvc.yaml")); err != nil {
 		return fmt.Errorf("deploying test pvc: %w", err)
 	}
 
-	// Wait for deployments to be ready
 	fmt.Println("Waiting for RustFS deployment...")
 	if err := waitForDeploymentReady(ctx, "rustfs", 3*time.Minute); err != nil {
 		return fmt.Errorf("waiting for rustfs: %w", err)
@@ -125,19 +122,16 @@ func deployTestInfrastructure(ctx context.Context) error {
 		return fmt.Errorf("waiting for postgres: %w", err)
 	}
 
-	// Seed RustFS: create buckets and upload test data
 	fmt.Println("Seeding RustFS buckets...")
 	if err := seedRustFS(ctx); err != nil {
 		return fmt.Errorf("seeding rustfs: %w", err)
 	}
 
-	// Seed PostgreSQL: create test table and data
 	fmt.Println("Seeding PostgreSQL data...")
 	if err := seedPostgres(ctx); err != nil {
 		return fmt.Errorf("seeding postgres: %w", err)
 	}
 
-	// Seed test PVC with files
 	fmt.Println("Seeding test PVC...")
 	if err := seedTestPVC(ctx); err != nil {
 		return fmt.Errorf("seeding test pvc: %w", err)
