@@ -333,8 +333,10 @@ condition, a finished one whose pods still exist, or a failed v1 Job without its
   after a success.
 - Listing the left runs is retried until it succeeds (5 seconds doubling to 5 minutes).
 
-A pvc run that was still taking its VolumeSnapshot (before its worker Job existed) is lost with the old
-process; the next schedule runs the job again.
+A pvc run that was still restoring its VolumeSnapshot (before its worker Job existed) is lost with the
+old process; the next schedule runs the job again. Its `-tmp` PVC (a full volume clone) is deleted once
+its snapshot is older than an hour: the controller checks after the start and every 5 minutes. The
+snapshot stays as one of the job's kept snapshots, and the next successful run prunes it.
 
 Claims of runs whose pods are already gone are not touched. v0 left the claims of runs it lost behind;
 after the upgrade, once their Jobs finished, delete them: `kubectl delete pvc -l
