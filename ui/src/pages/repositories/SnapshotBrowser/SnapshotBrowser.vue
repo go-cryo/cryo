@@ -6,7 +6,6 @@ import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, type RouteLocationRaw } from 'vue-router'
 import { reads } from '@/api/api'
-import { ApiError } from '@/api/runtime'
 import type { SnapshotEntryItem } from '@/api/types'
 import { useLivePair } from '@/api/vue'
 import Banner from '@/ui/Banner/Banner.vue'
@@ -18,7 +17,7 @@ import Page from '@/ui/Page/Page.vue'
 import PageHeader from '@/ui/PageHeader/PageHeader.vue'
 import Table, { type TableColumn, type TableSort } from '@/ui/Table/Table.vue'
 import { formatBytes, formatDateTime } from '@/ui/format'
-import { compareBy, matchesSearch, pathSegments, reason, useOnDemand } from '../repository'
+import { compareBy, matchesSearch, pathSegments, reason, resticFailure, useOnDemand } from '../repository'
 import { messages } from './messages'
 
 /** The route passes its params as props (`props: true`). */
@@ -40,7 +39,7 @@ watch([path, () => props.snapshotId], () => {
 }, { immediate: true })
 
 const loading = computed(() => listing.running.value)
-const notFound = computed(() => listing.error.value instanceof ApiError && listing.error.value.code === 'not_found')
+const failure = computed(() => resticFailure(listing.error.value))
 const entries = computed(() => (loading.value ? [] : listing.data.value?.items ?? []))
 const sort = ref<TableSort>({ key: 'name', direction: 'asc' })
 const isFolder = (entry: SnapshotEntryItem): boolean => entry.type === 'dir'
@@ -73,11 +72,15 @@ const columns = computed((): TableColumn[] => [
       </template>
     </PageHeader>
 
-    <EmptyState v-if="notFound" icon="archive" :title="t('repositories.snapshot.notFound')" :description="t('repositories.snapshot.notFoundHint')">
+    <EmptyState v-if="failure === 'notFound'" icon="archive" :title="t('repositories.snapshot.notFound')" :description="t('repositories.snapshot.notFoundHint')">
       <template #action><Button :to="repositoryRoute">{{ t('repositories.snapshot.toRepository') }}</Button></template>
     </EmptyState>
+    <Banner v-else-if="failure === 'initializing'" icon="clock">
+      {{ t('repositories.restic.initializing') }}
+      <template #action><Button size="sm" @click="listing.run()">{{ t('ui.retry') }}</Button></template>
+    </Banner>
     <Banner v-else-if="listing.error.value" variant="danger">
-      {{ t('repositories.snapshot.loadFailed') }} {{ reason(listing.error.value) }}
+      {{ t('repositories.snapshot.loadFailed') }} {{ failure === 'unreachable' ? t('repositories.restic.unreachable') : reason(listing.error.value) }}
       <template #action><Button size="sm" @click="listing.run()">{{ t('ui.retry') }}</Button></template>
     </Banner>
     <EmptyState v-else-if="!loading && listing.data.value && entries.length === 0" icon="folder"

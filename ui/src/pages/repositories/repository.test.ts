@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
-import { compareBy, matchesSearch, pathSegments, refParams, resticURL } from './repository'
+import { ApiError } from '@/api/runtime'
+import { compareBy, matchesSearch, pathSegments, refParams, resticFailure, resticURL } from './repository'
 
 describe('matchesSearch', () => {
   const row = { name: 'nextcloud', namespace: 'backup', url: 's3:https://store.example/bucket', size: 7 }
@@ -40,4 +41,13 @@ test('resticURL joins like the server', () => {
   expect(resticURL({ type: 's3', baseUrl: 's3:https://store.example/' }, '/bucket/daily')).toBe('s3:https://store.example/bucket/daily')
   expect(resticURL({ type: 'sftp', baseUrl: 'sftp:backup@host:' }, 'daily')).toBe('sftp:backup@host:daily')
   expect(resticURL({ type: 'local', baseUrl: '/srv/restic' }, '')).toBe('/srv/restic')
+})
+
+test('resticFailure words the restic read refusals by code', () => {
+  const refusal = (status: number, code: string): ApiError => new ApiError(status, { code, message: 'fixed text' })
+  expect(resticFailure(refusal(409, 'in_progress'))).toBe('initializing')
+  expect(resticFailure(refusal(409, 'conflict'))).toBe('unreachable')
+  expect(resticFailure(refusal(404, 'not_found'))).toBe('notFound')
+  expect(resticFailure(refusal(500, 'internal'))).toBeUndefined()
+  expect(resticFailure(undefined)).toBeUndefined()
 })

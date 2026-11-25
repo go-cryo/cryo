@@ -1,7 +1,10 @@
 // repositories.snapshot strings, mounted with useI18n({ useScope: 'global', messages }). English only.
+import { resticMessages } from '../repository'
+
 export const messages = {
   en: {
     repositories: {
+      restic: resticMessages,
       snapshot: {
         title: 'Snapshot {id}',
         back: 'Back to the repository',

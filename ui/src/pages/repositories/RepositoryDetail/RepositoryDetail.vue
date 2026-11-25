@@ -24,7 +24,7 @@ import Table, { type TableColumn, type TableSort } from '@/ui/Table/Table.vue'
 import { toast } from '@/ui/Toast/toast'
 import { useAgentAction } from '@/ui/agent/registry'
 import { formatAge, formatBytes, formatDateTime } from '@/ui/format'
-import { compareBy, reason, refParams, useOnDemand } from '../repository'
+import { compareBy, reason, refParams, resticFailure, useOnDemand } from '../repository'
 import { deleteRepository, repositoryCheck, snapshots as snapshotsAction } from './actions'
 import { messages } from './messages'
 
@@ -68,6 +68,7 @@ const jobRoute = (job: BackupJobItem): RouteLocationRaw => ({ name: 'backupjob-d
 // restic on request only: never on mount (the 26.10. OOM came from a check per repository at start).
 const check = useOnDemand(signal => pair.value.client.read(reads.repositoryCheck, params(), { signal }))
 const snapshots = useOnDemand(signal => pair.value.client.read(reads.snapshots, params(), { signal }))
+const snapshotFailure = computed(() => resticFailure(snapshots.error.value))
 const snapshotSort = ref<TableSort>({ key: 'time', direction: 'desc' })
 const snapshotRows = computed(() => [...(snapshots.data.value?.items ?? [])]
   .map(snapshot => ({ ...snapshot, size: snapshot.summary?.total_bytes_processed }))
@@ -183,8 +184,15 @@ useAgentAction(deleteRepository, () => remove())
             {{ snapshots.data.value || snapshots.error.value ? t('repositories.detail.snapshots.refresh') : t('repositories.detail.snapshots.list') }}
           </Button>
         </template>
-        <Banner v-if="snapshots.error.value" variant="danger">
-          {{ t('repositories.detail.snapshots.error') }} {{ reason(snapshots.error.value) }}
+        <Banner v-if="snapshotFailure === 'initializing'" icon="clock">
+          {{ t('repositories.restic.initializing') }}
+          <template #action><Button size="sm" @click="snapshots.run()">{{ t('ui.retry') }}</Button></template>
+        </Banner>
+        <Banner v-else-if="snapshots.error.value" variant="danger">
+          {{ t('repositories.detail.snapshots.error') }}
+          <template v-if="snapshotFailure === 'unreachable'">{{ t('repositories.restic.unreachable') }}</template>
+          <template v-else-if="snapshotFailure === 'notFound'">{{ t('repositories.detail.notFound') }}.</template>
+          <template v-else>{{ reason(snapshots.error.value) }}</template>
           <template #action><Button size="sm" @click="snapshots.run()">{{ t('ui.retry') }}</Button></template>
         </Banner>
         <p v-else-if="!snapshots.data.value && !snapshots.running.value" class="note">{{ t('repositories.detail.snapshots.intro') }}</p>

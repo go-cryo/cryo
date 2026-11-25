@@ -1,7 +1,10 @@
 // repositories.detail strings, mounted with useI18n({ useScope: 'global', messages }). English only.
+import { resticMessages } from '../repository'
+
 export const messages = {
   en: {
     repositories: {
+      restic: resticMessages,
       detail: {
         title: 'Repository',
         back: 'Back to repositories',

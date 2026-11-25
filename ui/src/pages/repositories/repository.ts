@@ -40,6 +40,28 @@ export function reason(error: Error): string {
   return error instanceof ApiError && error.code === 'internal' ? '' : error.message
 }
 
+/** What a failed restic read (snapshots, browse) means, by its code; undefined for any other failure. */
+export type ResticFailure = 'initializing' | 'unreachable' | 'notFound'
+
+/**
+ * The server answers 409 in_progress while it still initializes the repository, 409 conflict when
+ * the repository is missing on its host or the password is wrong, 404 not_found for an unknown
+ * snapshot (or repository). Those bodies carry a fixed text only, so the page words them per code.
+ */
+export function resticFailure(error: Error | undefined): ResticFailure | undefined {
+  if (!(error instanceof ApiError)) return undefined
+  if (error.code === 'in_progress') return 'initializing'
+  if (error.code === 'conflict') return 'unreachable'
+  if (error.code === 'not_found') return 'notFound'
+  return undefined
+}
+
+/** The restic read failures' words, merged into the repository pages' messages under `repositories.restic`. */
+export const resticMessages = {
+  initializing: 'Repository is still being initialized. Cryo creates it on its host right after it is added or its path changes; try again in a moment.',
+  unreachable: 'The repository is missing on its host, or its password is wrong.',
+}
+
 /** The URL the server builds from a host and a path (internal/repository resticURL), for the form's preview. */
 export function resticURL(host: Pick<HostItem, 'type' | 'baseUrl'>, path: string): string {
   const base = host.baseUrl.replace(/\/+$/, '')
