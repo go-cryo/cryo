@@ -12,7 +12,8 @@ mechanical part. Changing it is a decision, recorded below with a date.
 - The user must never feel: unsure whether a backup ran, whether a change saved, or what a
   button will delete.
 - Context: operators at a desktop browser, now and then a phone during an incident; day and night.
-- Brand: the frozen gopher logo (`public/icon.png`) next to the name; no brand colours or fonts.
+- Brand: the frozen gopher logo (`public/icon.png`) next to the name; its ice blues are the accent
+  (decision 3); no brand fonts.
 
 Direction (brief taken from the v1.0.0 plan, not asked again):
 
@@ -36,12 +37,16 @@ doherty-threshold, jakobs-law, serial-position-effect, mental-model (`docs/ui/kn
 
 ## Preset and tokens
 
-- Preset: `slate` (from govengers/ui @ 9fe8ba1), file `src/ui/presets/slate.css`: a dark-first
-  technical tool, cool surfaces, violet accent; the light theme is its faithful inverse.
+- Preset: `ice`, copied from govengers/ui `slate` @ 9fe8ba1, file `src/ui/presets/ice.css`: slate's
+  dark-first technical tool with the accent taken from the logo (deep ice `#0d69a5` by day, bright
+  ice `#4db3dc` by night, the soft pair the logo's frost and navy) and steel neutrals in the
+  logo's hue instead of slate's violet tint; the light theme is its faithful inverse.
 - Themes: light and dark, following the system (`useTheme`, set on the settings page); the
   top bar is black in both.
 - Density: comfortable.
-- Token overrides (in the preset file, tokens only): none.
+- Token overrides (in the preset file, tokens only): surfaces, ink, lines, accent and its soft
+  pair, focus, danger, the soft state grounds (deep and quiet at night), radii (card 12px) and the three shadows (a faint lift in light, deeper at
+  night). Contrast: every pair of `scripts/contrast.ts` passes in both themes (decision 3).
 - Fonts: system stack (`--ui-font-sans`); self-hosted font: none.
 - Language: English only; a page's `messages.ts` carries `en` alone.
 
@@ -88,7 +93,8 @@ doherty-threshold, jakobs-law, serial-position-effect, mental-model (`docs/ui/kn
 
 ## Decisions
 
-| Date | What changed | Why |
-|------|--------------|-----|
-| 25.11.2026 | created by start-project (full mode), preset slate | v1.0.0 migration off Quasar; slate is the plan's default for a cool technical tool |
-| 25.11.2026 | sidebar without captions, Settings, user, sign-out and version in the nav footer | owner decision: the old layout stays, `NavItem` has no caption |
+| # | Date | What changed | Why |
+|---|------|--------------|-----|
+| 1 | 25.11.2026 | created by start-project (full mode), preset slate | v1.0.0 migration off Quasar; slate is the plan's default for a cool technical tool |
+| 2 | 25.11.2026 | sidebar without captions, Settings, user, sign-out and version in the nav footer | owner decision: the old layout stays, `NavItem` has no caption |
+| 3 | 25.11.2026 | preset `ice` replaces `slate` (WP9 design pass): accent from the logo's ice blues, steel neutrals, card radius 12px, lighter resting shadow in the light theme, deep quiet success/danger/warning grounds at night | slate's lavender accent read as a generic default and clashed with the ice-blue logo; a hairline plus a strong shadow drew every card twice; at night a column of succeeded runs read as a row of green blocks. The accent still marks only the primary action, the current nav item, links, focus and a running run |

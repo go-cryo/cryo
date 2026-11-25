@@ -9,7 +9,7 @@ The pieces this project copied from govengers/ui (copy-piece stamps each file wi
 | format | module | 9fe8ba1 | format date, format number, relative time |
 | messages | module | 9fe8ba1 | the ui.* strings |
 | session | module | 9fe8ba1 | session, login, logout |
-| slate | module | 9fe8ba1 | preset: dark-first, cool surfaces, violet accent |
+| ice | module | 9fe8ba1 (slate) | preset: dark-first, steel surfaces, ice-blue accent from the logo |
 | theme | module | 9fe8ba1 | dark mode, light mode, theme toggle |
 | tokens | module | 9fe8ba1 | design tokens (the only knob) |
 | Badge | primitive | 9fe8ba1 | badge, status label, count |
