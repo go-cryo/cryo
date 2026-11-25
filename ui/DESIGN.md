@@ -23,8 +23,10 @@ Direction (brief taken from the v1.0.0 plan, not asked again):
    suspended), never colour alone; a failed run is the one thing that stands out (Von Restorff).
 3. The accent marks the one primary action per page and the current navigation item, nothing
    else (Hick's Law).
-4. Destructive actions are `danger` buttons behind a confirm `Dialog` that names the object and
-   what depends on it (Tesler's Law: the product carries the safety, not the operator).
+4. Destructive actions sit behind a confirm `Dialog` that names the object and what depends on it;
+   the Dialog's confirm is the `danger` button, the header button that opens it is a secondary
+   one (decision 4), so a red fill appears only where the deletion happens (Tesler's Law: the
+   product carries the safety, not the operator).
 5. Slow work (`restic check`, snapshot listing, browsing a snapshot) starts only on request and
    answers in place: a skeleton after the loading delay, then the result (Doherty Threshold).
 6. Navigation keeps the order operators know: Home, Hosts, Repositories, Backup Jobs, Settings
@@ -103,3 +105,4 @@ doherty-threshold, jakobs-law, serial-position-effect, mental-model (`docs/ui/kn
 | 1 | 25.11.2026 | created by start-project (full mode), preset slate | v1.0.0 migration off Quasar; slate is the plan's default for a cool technical tool |
 | 2 | 25.11.2026 | sidebar without captions, Settings, user, sign-out and version in the nav footer | owner decision: the old layout stays, `NavItem` has no caption |
 | 3 | 25.11.2026 | preset `ice` replaces `slate` (WP9 design pass): accent from the logo's ice blues, steel neutrals, card radius 12px, lighter resting shadow in the light theme, deep quiet success/danger/warning grounds at night | slate's lavender accent read as a generic default and clashed with the ice-blue logo; a hairline plus a strong shadow drew every card twice; at night a column of succeeded runs read as a row of green blocks. The accent still marks only the primary action, the current nav item, links, focus and a running run |
+| 4 | 25.11.2026 | the Delete button in a detail page's header is `secondary`; the confirm Dialog keeps the `danger` button | two saturated fills (Delete, Run now) competed in one header and outshouted a failed run, the one thing that should stand out (direction 2, Von Restorff); the danger fill now marks the moment of deletion |

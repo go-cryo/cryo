@@ -153,7 +153,7 @@ useAgentAction(deleteBackupJob, () => remove())
         <Button :to="{ name: 'backupjob-edit', params: { namespace, name } }">
           <template #icon><Icon name="pencil" /></template>{{ t('backupjobs.detail.edit') }}
         </Button>
-        <Button variant="danger" data-action="deleteBackupJob" @click="confirming = true">
+        <Button data-action="deleteBackupJob" @click="confirming = true">
           <template #icon><Icon name="trash" /></template>{{ t('backupjobs.detail.delete') }}
         </Button>
         <Button variant="primary" data-action="triggerBackupJob" :loading="triggering" @click="trigger">

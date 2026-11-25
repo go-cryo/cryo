@@ -116,7 +116,7 @@ useAgentAction(deleteRepository, () => remove())
       </template>
       <template v-if="item" #actions>
         <Button :to="editRoute"><template #icon><Icon name="pencil" /></template>{{ t('repositories.detail.edit') }}</Button>
-        <Button variant="danger" data-action="deleteRepository" @click="confirming = true">
+        <Button data-action="deleteRepository" @click="confirming = true">
           <template #icon><Icon name="trash" /></template>{{ t('repositories.detail.delete') }}
         </Button>
       </template>

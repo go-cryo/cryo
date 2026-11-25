@@ -85,7 +85,7 @@ useAgentAction(deleteHost, () => remove())
         <Button :to="{ name: 'host-edit', params: { namespace, name } }">
           <template #icon><Icon name="pencil" /></template>{{ t('hosts.detail.edit') }}
         </Button>
-        <Button variant="danger" data-action="deleteHost" @click="ask">
+        <Button data-action="deleteHost" @click="ask">
           <template #icon><Icon name="trash" /></template>{{ t('hosts.detail.delete') }}
         </Button>
       </template>
