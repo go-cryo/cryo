@@ -2,13 +2,18 @@ package repository
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
 	"github.com/go-cryo/cryo/internal/model"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 )
 
 func TestBackupJobRepositoryCreatePSQL(t *testing.T) {
@@ -383,5 +388,78 @@ func TestBackupJobRepositoryMarksAnUnparsableScheduleInvalid(t *testing.T) {
 	job, err := newTestBackupJobs(t, fake.NewClientset(configMap)).Get(context.Background(), "test-ns", "badcron")
 	if err != nil || !strings.HasPrefix(job.ConfigError, "backup job config invalid: schedule:") || job.Schedule != "nightly" {
 		t.Fatalf("Get = %+v, %v; want the schedule's error and the schedule as stored", job, err)
+	}
+}
+
+// psqlJobInput is a psql job input of the database at hostname with password.
+func psqlJobInput(hostname, password string) *model.CreateBackupJobInput {
+	return &model.CreateBackupJobInput{
+		Name: "db", Namespace: "test-ns", Type: model.BackupJobTypePostgres, Schedule: "0 2 * * *", RepositoryRef: "test-ns/my-repo",
+		Postgres: &model.PostgresConfig{Hostname: hostname, Username: "admin", Database: "app", Password: password},
+	}
+}
+
+// credentials reads the data of the job db's psql credential Secret.
+func credentials(t *testing.T, clientset *fake.Clientset) map[string][]byte {
+	t.Helper()
+	secret, err := clientset.CoreV1().Secrets("test-ns").Get(context.Background(), "db-psql-credentials", metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return secret.Data
+}
+
+// A create under a name that is taken answers its conflict and leaves the existing job's credentials alone.
+func TestBackupJobRepositoryRefusedCreateKeepsTheCredentials(t *testing.T) {
+	clientset := fake.NewClientset()
+	backupJobs := newTestBackupJobs(t, clientset)
+	if _, err := backupJobs.Create(context.Background(), psqlJobInput("live.db", "live-password")); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := backupJobs.Create(context.Background(), psqlJobInput("other.db", "other-password"))
+	if !errors.Is(err, model.ErrConflict) {
+		t.Fatalf("Create of a taken name = %v, want ErrConflict", err)
+	}
+	if data := credentials(t, clientset); string(data["hostname"]) != "live.db" || string(data["password"]) != "live-password" {
+		t.Errorf("credentials %s/%s after the refused create, want the live job's", data["hostname"], data["password"])
+	}
+}
+
+// An update refused for a concurrent change leaves the credentials as they were.
+func TestBackupJobRepositoryRefusedUpdateKeepsTheCredentials(t *testing.T) {
+	clientset := fake.NewClientset()
+	backupJobs := newTestBackupJobs(t, clientset)
+	if _, err := backupJobs.Create(context.Background(), psqlJobInput("live.db", "live-password")); err != nil {
+		t.Fatal(err)
+	}
+	clientset.PrependReactor("update", "configmaps", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, apierrors.NewConflict(schema.GroupResource{Resource: "configmaps"}, "db", errors.New("the object has been modified"))
+	})
+
+	_, err := backupJobs.Update(context.Background(), "test-ns", "db", &model.UpdateBackupJobInput{
+		Postgres: &model.PostgresConfig{Hostname: "other.db", Username: "admin", Database: "app", Password: "other-password"},
+	})
+	if !errors.Is(err, model.ErrConflict) {
+		t.Fatalf("Update = %v, want ErrConflict", err)
+	}
+	if data := credentials(t, clientset); string(data["hostname"]) != "live.db" || string(data["password"]) != "live-password" {
+		t.Errorf("credentials %s/%s after the refused update, want the stored ones", data["hostname"], data["password"])
+	}
+}
+
+// A create whose Secret write fails leaves no job behind.
+func TestBackupJobRepositoryCreateRemovesTheConfigWhenItsSecretFails(t *testing.T) {
+	clientset := fake.NewClientset()
+	backupJobs := newTestBackupJobs(t, clientset)
+	clientset.PrependReactor("create", "secrets", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, apierrors.NewForbidden(schema.GroupResource{Resource: "secrets"}, "db-psql-credentials", errors.New("RBAC"))
+	})
+
+	if _, err := backupJobs.Create(context.Background(), psqlJobInput("live.db", "live-password")); err == nil {
+		t.Fatal("Create = nil, want the failed Secret write")
+	}
+	if _, err := backupJobs.Get(context.Background(), "test-ns", "db"); !errors.Is(err, model.ErrNotFound) {
+		t.Errorf("Get after the failed create = %v, want ErrNotFound", err)
 	}
 }

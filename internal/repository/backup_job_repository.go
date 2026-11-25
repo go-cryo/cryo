@@ -76,7 +76,9 @@ func (r *BackupJobRepository) Get(ctx context.Context, namespace, name string) (
 	return toBackupJob(configMap), nil
 }
 
-// Create writes the job's credential Secrets, then its ConfigMap.
+// Create writes the job's ConfigMap, then its credential Secrets: a name that is taken answers its
+// conflict before any Secret is touched, so a refused create never changes the credentials of the job
+// that holds the name. A failed Secret write removes the new ConfigMap again.
 func (r *BackupJobRepository) Create(ctx context.Context, input *model.CreateBackupJobInput) (*model.BackupJob, error) {
 	namespace := targetNamespace(input.Namespace, r.namespace)
 	config := &backupJobConfig{
@@ -89,9 +91,7 @@ func (r *BackupJobRepository) Create(ctx context.Context, input *model.CreateBac
 		DeadlineSeconds: input.DeadlineSeconds,
 		PVC:             input.PVC,
 	}
-	if err := r.storeCredentials(ctx, types.NamespacedName{Namespace: namespace, Name: input.Name}, config, input.Postgres, input.S3); err != nil {
-		return nil, err
-	}
+	secrets := credentialBlocks(types.NamespacedName{Namespace: namespace, Name: input.Name}, config, input.Postgres, input.S3)
 	data, err := yaml.Marshal(config)
 	if err != nil {
 		return nil, fmt.Errorf("marshaling backup job config: %w", err)
@@ -104,14 +104,23 @@ func (r *BackupJobRepository) Create(ctx context.Context, input *model.CreateBac
 		},
 		Data: map[string]string{backupJobDataKey: string(data)},
 	}
-	created, err := r.clientSet.CoreV1().ConfigMaps(namespace).Create(ctx, configMap, metav1.CreateOptions{})
+	configMaps := r.clientSet.CoreV1().ConfigMaps(namespace)
+	created, err := configMaps.Create(ctx, configMap, metav1.CreateOptions{})
 	if err != nil {
 		return nil, fmt.Errorf("creating backup job config map %s/%s: %w", namespace, input.Name, mapError(err))
+	}
+	if err := r.writeCredentialSecrets(ctx, secrets); err != nil {
+		if deleteError := configMaps.Delete(ctx, input.Name, metav1.DeleteOptions{}); deleteError != nil {
+			wideevent.FromContext(ctx).Err("kubernetes.rollback_error", deleteError)
+		}
+		return nil, err
 	}
 	return toBackupJob(created), nil
 }
 
-// Update changes the non-empty values of input, guarded by the read resourceVersion (DAT-008).
+// Update changes the non-empty values of input, guarded by the read resourceVersion (DAT-008). The
+// ConfigMap is written before the credential Secrets, so an update refused for a conflict leaves the
+// Secrets as they were.
 func (r *BackupJobRepository) Update(ctx context.Context, namespace, name string, input *model.UpdateBackupJobInput) (*model.BackupJob, error) {
 	namespace = targetNamespace(namespace, r.namespace)
 	configMap, err := r.clientSet.CoreV1().ConfigMaps(namespace).Get(ctx, name, metav1.GetOptions{})
@@ -123,9 +132,7 @@ func (r *BackupJobRepository) Update(ctx context.Context, namespace, name string
 		return nil, fmt.Errorf("parsing existing backup job config %s/%s: %w", namespace, name, err)
 	}
 	config.apply(input)
-	if err := r.storeCredentials(ctx, types.NamespacedName{Namespace: namespace, Name: name}, config, input.Postgres, input.S3); err != nil {
-		return nil, err
-	}
+	secrets := credentialBlocks(types.NamespacedName{Namespace: namespace, Name: name}, config, input.Postgres, input.S3)
 	data, err := yaml.Marshal(config)
 	if err != nil {
 		return nil, fmt.Errorf("marshaling backup job config: %w", err)
@@ -139,6 +146,11 @@ func (r *BackupJobRepository) Update(ctx context.Context, namespace, name string
 	if err != nil {
 		return nil, fmt.Errorf("updating backup job config map %s/%s: %w", namespace, name, mapError(err))
 	}
+	// shortcut: a Secret write that fails now leaves the saved config beside the old credentials and
+	// answers the error, so saving again completes it; roll the ConfigMap back if that ever matters.
+	if err := r.writeCredentialSecrets(ctx, secrets); err != nil {
+		return nil, fmt.Errorf("backup job %s/%s saved, its credentials not: %w", namespace, name, err)
+	}
 	return toBackupJob(updated), nil
 }
 
@@ -151,29 +163,36 @@ func (r *BackupJobRepository) Delete(ctx context.Context, namespace, name string
 	return nil
 }
 
-// storeCredentials writes the Secrets of the given credential blocks and puts the blocks, now pointing
-// at those Secrets and without the plaintext values, into config. A nil block keeps config's block.
-func (r *BackupJobRepository) storeCredentials(ctx context.Context, job types.NamespacedName, config *backupJobConfig, postgres *model.PostgresConfig, bucket *model.S3Config) error {
-	if postgres != nil {
-		stored, err := r.storePostgresCredentials(ctx, job, postgres)
-		if err != nil {
-			return err
-		}
-		config.Postgres = stored
-	}
-	if bucket != nil {
-		stored, err := r.storeS3Credentials(ctx, job, bucket)
-		if err != nil {
-			return err
-		}
-		config.S3 = stored
-	}
-	return nil
+// credentialSecret is a credential Secret to write; merge, if set, sees the existing Secret first.
+type credentialSecret struct {
+	secret *corev1.Secret
+	merge  func(existing *corev1.Secret)
+	block  string // the config block it holds the credentials of
 }
 
-// storePostgresCredentials writes <job>-psql-credentials and returns the config to store. Without a new
+// credentialBlocks puts the given credential blocks into config, pointing at the job's credential Secrets
+// and without the plaintext values, and answers the Secrets that hold those values. A nil block keeps
+// config's block.
+func credentialBlocks(job types.NamespacedName, config *backupJobConfig, postgres *model.PostgresConfig, bucket *model.S3Config) []credentialSecret {
+	var secrets []credentialSecret
+	if postgres != nil {
+		stored, secret := postgresCredentials(job, postgres)
+		config.Postgres = stored
+		secrets = append(secrets, secret)
+	}
+	if bucket != nil {
+		stored, secret := s3Credentials(job, bucket)
+		config.S3 = stored
+		if secret != nil {
+			secrets = append(secrets, *secret)
+		}
+	}
+	return secrets
+}
+
+// postgresCredentials is the psql block to store and its Secret <job>-psql-credentials. Without a new
 // password the stored one stays.
-func (r *BackupJobRepository) storePostgresCredentials(ctx context.Context, job types.NamespacedName, postgres *model.PostgresConfig) (*model.PostgresConfig, error) {
+func postgresCredentials(job types.NamespacedName, postgres *model.PostgresConfig) (*model.PostgresConfig, credentialSecret) {
 	secret := newCredentialSecret(job, "-psql-credentials")
 	secret.Data = map[string][]byte{
 		"hostname": []byte(postgres.Hostname),
@@ -189,18 +208,15 @@ func (r *BackupJobRepository) storePostgresCredentials(ctx context.Context, job 
 			secret.Data["password"] = password
 		}
 	}
-	if err := r.writeCredentialSecret(ctx, secret, keepPassword); err != nil {
-		return nil, fmt.Errorf("storing psql credential secret %s/%s: %w", secret.Namespace, secret.Name, err)
-	}
 	stored := *postgres
 	stored.CredentialSecretRef = secret.Name
 	stored.Password = ""
-	return &stored, nil
+	return &stored, credentialSecret{secret: secret, merge: keepPassword, block: "psql"}
 }
 
-// storeS3Credentials writes <job>-s3-credentials when the input carries keys and returns the config to
-// store; without keys the config is stored as given.
-func (r *BackupJobRepository) storeS3Credentials(ctx context.Context, job types.NamespacedName, bucket *model.S3Config) (*model.S3Config, error) {
+// s3Credentials is the s3 block to store and, when the input carries keys, its Secret
+// <job>-s3-credentials; without keys the block is stored as given.
+func s3Credentials(job types.NamespacedName, bucket *model.S3Config) (*model.S3Config, *credentialSecret) {
 	stored := *bucket
 	if bucket.AccessKey == "" && bucket.SecretKey == "" {
 		return &stored, nil
@@ -210,13 +226,10 @@ func (r *BackupJobRepository) storeS3Credentials(ctx context.Context, job types.
 		"accessKey": []byte(bucket.AccessKey),
 		"secretKey": []byte(bucket.SecretKey),
 	}
-	if err := r.writeCredentialSecret(ctx, secret, nil); err != nil {
-		return nil, fmt.Errorf("storing s3 credential secret %s/%s: %w", secret.Namespace, secret.Name, err)
-	}
 	stored.CredentialsSecretRef = &model.S3CredentialRef{Name: secret.Name, AccessKeyKey: "accessKey", SecretKeyKey: "secretKey"}
 	stored.AccessKey = ""
 	stored.SecretKey = ""
-	return &stored, nil
+	return &stored, &credentialSecret{secret: secret, block: "s3"}
 }
 
 // newCredentialSecret is the credential Secret <job><suffix>, labeled as cryo's and the job's.
@@ -229,6 +242,16 @@ func newCredentialSecret(job types.NamespacedName, suffix string) *corev1.Secret
 		},
 		Type: corev1.SecretTypeOpaque,
 	}
+}
+
+// writeCredentialSecrets writes every Secret in turn and answers the first failure.
+func (r *BackupJobRepository) writeCredentialSecrets(ctx context.Context, secrets []credentialSecret) error {
+	for _, credentials := range secrets {
+		if err := r.writeCredentialSecret(ctx, credentials.secret, credentials.merge); err != nil {
+			return fmt.Errorf("storing %s credential secret %s/%s: %w", credentials.block, credentials.secret.Namespace, credentials.secret.Name, err)
+		}
+	}
+	return nil
 }
 
 // writeCredentialSecret replaces the data of the existing Secret with the data of secret, or creates
