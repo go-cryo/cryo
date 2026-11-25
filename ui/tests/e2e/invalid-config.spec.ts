@@ -1,0 +1,60 @@
+import { execFileSync } from 'node:child_process'
+import { NAMESPACE, RUSTFS, expect, seedRepository, signIn, test, uniqueName, write } from './helpers'
+
+/** The YAML of a backup job's ConfigMap, as GitOps writes it. */
+function configOf(job: string): string {
+  return execFileSync('kubectl', ['get', 'configmap', job, '-n', NAMESPACE, '-o', 'jsonpath={.data.config}'], { encoding: 'utf8' })
+}
+
+/** Replaces the YAML of a backup job's ConfigMap behind the API's back, as a GitOps sync does. */
+function applyConfig(job: string, config: string): void {
+  execFileSync('kubectl', ['patch', 'configmap', job, '-n', NAMESPACE, '--type', 'merge', '-p', JSON.stringify({ data: { config } })])
+}
+
+// A GitOps change makes a job's config invalid (an emptyDir staging volume with a storage class): the
+// detail page shows the error live, Run now is off, and the edit form names it and fixes it, which clears it live.
+test('an invalid GitOps config is shown and fixed through the edit form', async ({ page, api, cleanup }) => {
+  const { repository } = await seedRepository(api, cleanup)
+  const job = uniqueName('ui-invalid')
+  cleanup(`/backupjobs/${NAMESPACE}/${job}`)
+  await write(api, 'POST', '/backupjobs', {
+    name: job, namespace: NAMESPACE, type: 's3', schedule: '0 0 1 1 *', repositoryRef: `${NAMESPACE}/${repository}`,
+    s3: { endpoint: RUSTFS.endpoint, bucket: RUSTFS.bucket, accessKey: RUSTFS.key, secretKey: RUSTFS.key, stagingVolume: 'emptyDir' },
+  })
+  await signIn(page)
+  await page.goto(`/backupjobs/${NAMESPACE}/${job}`)
+  await expect(page.getByRole('heading', { name: job, level: 1 })).toBeVisible()
+  const runNow = page.locator('[data-action=triggerBackupJob]')
+  await expect(runNow).toBeEnabled()
+
+  await test.step('the broken config shows up live and turns Run now off', async () => {
+    const valid = configOf(job)
+    expect(valid).toMatch(/^ +stagingVolume: emptyDir$/m)
+    applyConfig(job, valid.replace(/^( +)stagingVolume: emptyDir$/m, '$1stagingVolume: emptyDir\n$1stagingStorageClassName: fast'))
+    const banner = page.locator('#backupjob-config-error')
+    await expect(banner).toContainText('s3.stagingStorageClassName: applies to pvc staging only')
+    await expect(runNow).toBeDisabled()
+  })
+
+  await test.step('the list names the job invalid', async () => {
+    await page.goto('/backupjobs')
+    await expect(page.locator('[data-config-error]').filter({ hasText: 'applies to pvc staging only' })).toBeVisible()
+    await page.getByRole('link', { name: job, exact: true }).click()
+    await expect(page.getByRole('heading', { name: job, level: 1 })).toBeVisible()
+  })
+
+  await test.step('the edit form names the error and clearing the storage class fixes it', async () => {
+    await page.getByRole('link', { name: 'Edit' }).click()
+    await expect(page).toHaveURL(`/backupjobs/${NAMESPACE}/${job}/edit`)
+    await expect(page.locator('[data-page="backupjobs.edit"] [data-config-error]')).toContainText('s3.stagingStorageClassName: applies to pvc staging only')
+    await expect(page.getByRole('combobox', { name: 'Staging volume' })).toHaveValue('emptyDir')
+    const storageClass = page.getByRole('textbox', { name: 'Staging storage class' })
+    await expect(storageClass).toHaveValue('fast')
+    await storageClass.fill('')
+    await page.locator('[data-action=updateBackupJob]').click()
+    await expect(page).toHaveURL(`/backupjobs/${NAMESPACE}/${job}`)
+    await expect(page.locator('[data-config-error]')).toHaveCount(0)
+    await expect(runNow).toBeEnabled()
+    expect(configOf(job)).not.toContain('stagingStorageClassName')
+  })
+})
