@@ -184,7 +184,7 @@ func (c *backupJobController) declarations() []livewire.Declaration {
 			Tables:      tables, Read: authorization.IsUser(), Load: c.get,
 		}),
 		livewire.NewList("backupRuns", "/backupjobs/{namespace}/{name}/runs", &livewire.ListOptions[BackupRunItem, ObjectParameters]{
-			Description: "The runs of a backup job whose worker Jobs still exist.",
+			Description: "The runs of a backup job whose worker Jobs still exist, first the run in progress before its worker Job exists.",
 			Tables:      []string{tableBackupRuns}, Read: authorization.IsUser(), Load: c.runs,
 		}),
 		livewire.NewMutation("createBackupJob", http.MethodPost, "/backupjobs", &livewire.MutationOptions[livewire.NoParameters, CreateBackupJobPayload, BackupJobItem]{

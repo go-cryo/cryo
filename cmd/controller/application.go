@@ -102,7 +102,16 @@ func newApplication(ctx context.Context, options *applicationOptions) (*applicat
 	if err != nil {
 		return nil, fmt.Errorf("create informers: %w", err)
 	}
-	stores, err := newProviders(options.clientSet, configuration.TargetNamespace, options.restic)
+	// The change feed re-runs the live reads on every change the informers see, and on the backup runs
+	// the run repository reports.
+	feed, err := livewireadapter.NewChangeFeed(&livewireadapter.ChangeFeedOptions{Informers: watches})
+	if err != nil {
+		return nil, fmt.Errorf("create change feed: %w", err)
+	}
+	reportRun := func(namespace, runName string) {
+		feed.Report(string(kubernetes.ResourceBackupRuns), namespace+"/"+runName)
+	}
+	stores, err := newProviders(options.clientSet, configuration.TargetNamespace, options.restic, reportRun)
 	if err != nil {
 		return nil, err
 	}
@@ -117,14 +126,9 @@ func newApplication(ctx context.Context, options *applicationOptions) (*applicat
 		return nil, err
 	}
 
-	// The informers' first list schedules every job and probes every repository; the change feed
-	// re-runs the live reads on every change.
+	// The informers' first list schedules every job and probes every repository.
 	if err := watchChanges(watches, services, app.scheduler); err != nil {
 		return nil, err
-	}
-	feed, err := livewireadapter.NewChangeFeed(&livewireadapter.ChangeFeedOptions{Informers: watches})
-	if err != nil {
-		return nil, fmt.Errorf("create change feed: %w", err)
 	}
 
 	if app.authentication, err = newAuthentication(ctx, options); err != nil {
@@ -210,7 +214,7 @@ func (a *application) serve(ctx context.Context) error {
 	return errors.Join(serveError, closeError, group.Wait())
 }
 
-func newProviders(clientSet k8s.Interface, namespace string, resticCLI resticClient) (*providers, error) {
+func newProviders(clientSet k8s.Interface, namespace string, resticCLI resticClient, onActiveRun func(namespace, runName string)) (*providers, error) {
 	hosts, err := repository.NewHostRepository(&repository.HostRepositoryOptions{ClientSet: clientSet, Namespace: namespace})
 	if err != nil {
 		return nil, fmt.Errorf("create host repository: %w", err)
@@ -227,7 +231,7 @@ func newProviders(clientSet k8s.Interface, namespace string, resticCLI resticCli
 	if err != nil {
 		return nil, fmt.Errorf("create backup job repository: %w", err)
 	}
-	backupRuns, err := repository.NewBackupRunRepository(&repository.BackupRunRepositoryOptions{ClientSet: clientSet})
+	backupRuns, err := repository.NewBackupRunRepository(&repository.BackupRunRepositoryOptions{ClientSet: clientSet, OnActiveChange: onActiveRun})
 	if err != nil {
 		return nil, fmt.Errorf("create backup run repository: %w", err)
 	}

@@ -96,3 +96,33 @@ func TestLastRunCountsARunWithoutStartTimeAsTheNewest(t *testing.T) {
 		t.Errorf("lastRun without runs = %v, want nil", got)
 	}
 }
+
+func TestBackupJobRunsShowTheActiveRunUntilItsJobExists(t *testing.T) {
+	ctx := context.Background()
+	started := time.Date(2026, 11, 24, 3, 40, 0, 0, time.UTC)
+	repositories := newTestRepositories(t)
+	if _, err := repositories.backupJobs.Create(ctx, testJobInput); err != nil {
+		t.Fatal(err)
+	}
+	repositories.createWorkerJob(t, "bucket", "cryo-s3-bucket-earlier", started.Add(-24*time.Hour), batchv1.JobComplete)
+	backupJobs := newTestBackupJobService(t, repositories, &fakeSchedule{}, &fakeRunner{})
+	active := &model.BackupRun{JobName: "bucket", Namespace: "ops", Name: "cryo-s3-bucket-now", Status: model.BackupRunStatusRunning, StartTime: &started}
+	repositories.backupRuns.SetActive(active)
+
+	runs, err := backupJobs.Runs(ctx, "ops", "bucket")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(runs) != 2 || runs[0] != active {
+		t.Fatalf("runs = %v, want the active run first, then the earlier one", runs)
+	}
+
+	repositories.createWorkerJob(t, "bucket", "cryo-s3-bucket-now", started, "")
+	runs, err = backupJobs.Runs(ctx, "ops", "bucket")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(runs) != 2 {
+		t.Fatalf("runs = %v, want the active run once its Job exists, not twice", runs)
+	}
+}

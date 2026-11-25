@@ -18,14 +18,18 @@ import (
 // BackupRunRepositoryOptions configures a BackupRunRepository.
 type BackupRunRepositoryOptions struct {
 	ClientSet kubernetes.Interface // required
+	// OnActiveChange is told of every run that became or stopped being active, by its namespace and
+	// name: the active run is no Kubernetes object, so no informer reports it. Optional.
+	OnActiveChange func(namespace, runName string)
 }
 
 // BackupRunRepository reads backup runs from the worker Jobs their executions created, and keeps the
 // run each backup job is executing right now in memory.
 type BackupRunRepository struct {
-	clientSet kubernetes.Interface
-	mutex     sync.RWMutex
-	active    map[string]*model.BackupRun // namespace/job name -> the run in progress
+	clientSet      kubernetes.Interface
+	onActiveChange func(namespace, runName string)
+	mutex          sync.RWMutex
+	active         map[string]*model.BackupRun // namespace/job name -> the run in progress
 }
 
 // NewBackupRunRepository builds the repository from options.
@@ -33,21 +37,30 @@ func NewBackupRunRepository(options *BackupRunRepositoryOptions) (*BackupRunRepo
 	if options == nil || options.ClientSet == nil {
 		return nil, errors.New("backup run repository: ClientSet is required")
 	}
-	return &BackupRunRepository{clientSet: options.ClientSet, active: make(map[string]*model.BackupRun)}, nil
+	onActiveChange := options.OnActiveChange
+	if onActiveChange == nil {
+		onActiveChange = func(string, string) {}
+	}
+	return &BackupRunRepository{clientSet: options.ClientSet, onActiveChange: onActiveChange, active: make(map[string]*model.BackupRun)}, nil
 }
 
 // SetActive records run as the run its job is executing.
 func (r *BackupRunRepository) SetActive(run *model.BackupRun) {
 	r.mutex.Lock()
-	defer r.mutex.Unlock()
 	r.active[run.Namespace+"/"+run.JobName] = run
+	r.mutex.Unlock()
+	r.onActiveChange(run.Namespace, run.Name)
 }
 
 // ClearActive forgets the run in progress of a job.
 func (r *BackupRunRepository) ClearActive(namespace, jobName string) {
 	r.mutex.Lock()
-	defer r.mutex.Unlock()
+	run := r.active[namespace+"/"+jobName]
 	delete(r.active, namespace+"/"+jobName)
+	r.mutex.Unlock()
+	if run != nil {
+		r.onActiveChange(namespace, run.Name)
+	}
 }
 
 // GetActive returns the run in progress of a job, or nil.

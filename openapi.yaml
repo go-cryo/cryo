@@ -1447,7 +1447,7 @@
     },
     "/api/v1/backupjobs/{namespace}/{name}/runs": {
       "get": {
-        "description": "The runs of a backup job whose worker Jobs still exist.",
+        "description": "The runs of a backup job whose worker Jobs still exist, first the run in progress before its worker Job exists.",
         "operationId": "getBackupRuns",
         "parameters": [
           {

@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/robfig/cron/v3"
@@ -143,9 +144,19 @@ func (s *BackupJobService) Trigger(ctx context.Context, namespace, name string) 
 	return run, nil
 }
 
-// Runs returns the runs of a backup job whose worker Jobs still exist.
+// Runs returns the runs of a backup job whose worker Jobs still exist, and first the run this controller
+// is executing while it has no worker Job yet (a pvc run during its snapshot, a staged run creating its
+// staging volume).
 func (s *BackupJobService) Runs(ctx context.Context, namespace, name string) ([]*model.BackupRun, error) {
-	return s.runs.List(ctx, namespace, name)
+	runs, err := s.runs.List(ctx, namespace, name)
+	if err != nil {
+		return nil, err
+	}
+	active := s.runs.GetActive(namespace, name)
+	if active == nil || slices.ContainsFunc(runs, func(run *model.BackupRun) bool { return run.Name == active.Name }) {
+		return runs, nil
+	}
+	return append([]*model.BackupRun{active}, runs...), nil
 }
 
 // nextRun is when the job runs next after now, from its own schedule: a pure function of the stored job,

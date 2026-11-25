@@ -83,6 +83,16 @@ func (f *ChangeFeed) Run(ctx context.Context, onChange func(livewire.Change), on
 	return ctx.Err()
 }
 
+// Report tells the engine of a change the informers cannot see, such as a backup run that is active in
+// memory before its worker Job exists; id is the object's namespace/name.
+func (f *ChangeFeed) Report(table, id string) {
+	f.mutex.Lock()
+	defer f.mutex.Unlock()
+	if f.onChange != nil {
+		f.onChange(livewire.Change{Table: table, Operation: livewire.ChangeUpdate, ID: id})
+	}
+}
+
 func (f *ChangeFeed) setOnChange(onChange func(livewire.Change)) {
 	f.mutex.Lock()
 	defer f.mutex.Unlock()

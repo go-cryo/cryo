@@ -91,3 +91,22 @@ func TestChangeFeedNeedsInformers(t *testing.T) {
 	_, err := NewChangeFeed(&ChangeFeedOptions{})
 	require.Error(t, err)
 }
+
+func TestChangeFeedReportsWhatTheInformersCannotSee(t *testing.T) {
+	t.Parallel()
+	informers, err := kubernetes.NewInformers(&kubernetes.InformersOptions{ClientSet: fake.NewClientset(), Namespace: "cryo", Emitter: wideevent.EmitterFunc(func(*wideevent.Event) {})})
+	require.NoError(t, err)
+	feed, err := NewChangeFeed(&ChangeFeedOptions{Informers: informers})
+	require.NoError(t, err)
+	feed.Report("backupruns", "cryo/before-run") // dropped: Run does not run yet
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	informers.Start(ctx)
+	collected := &changes{}
+	go func() { _ = feed.Run(ctx, collected.change, collected.resync) }()
+	require.Eventually(t, func() bool { _, resyncs := collected.snapshot(); return resyncs == 1 }, 5*time.Second, 10*time.Millisecond)
+	feed.Report("backupruns", "cryo/cryo-pvc-nightly-20261124-010000")
+	reported, _ := collected.snapshot()
+	require.Equal(t, []livewire.Change{{Table: "backupruns", Operation: livewire.ChangeUpdate, ID: "cryo/cryo-pvc-nightly-20261124-010000"}}, reported)
+}

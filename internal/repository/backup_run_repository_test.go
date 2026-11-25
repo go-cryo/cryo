@@ -1,6 +1,7 @@
 package repository
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -243,4 +244,21 @@ func newTestBackupRuns(t *testing.T) *BackupRunRepository {
 		t.Fatalf("NewBackupRunRepository: %v", err)
 	}
 	return backupRuns
+}
+
+func TestBackupRunRepositoryReportsActiveRunChanges(t *testing.T) {
+	var reported []string
+	runs, err := NewBackupRunRepository(&BackupRunRepositoryOptions{
+		ClientSet:      fake.NewClientset(),
+		OnActiveChange: func(namespace, runName string) { reported = append(reported, namespace+"/"+runName) },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runs.SetActive(&model.BackupRun{JobName: "nightly", Namespace: "ops", Name: "cryo-pvc-nightly-1"})
+	runs.ClearActive("ops", "nightly")
+	runs.ClearActive("ops", "nightly") // nothing active: nothing to report
+	if want := []string{"ops/cryo-pvc-nightly-1", "ops/cryo-pvc-nightly-1"}; !slices.Equal(reported, want) {
+		t.Errorf("reported %v, want %v", reported, want)
+	}
 }
