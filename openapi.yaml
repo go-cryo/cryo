@@ -1416,7 +1416,7 @@
         }
       },
       "put": {
-        "description": "Changes the values of a backup job that the body carries and reschedules it; an absent or empty value keeps the current one, clearImage, clearRetention and clearDeadlineSeconds remove that override.",
+        "description": "Changes the values of a backup job that the body carries and reschedules it; an absent or empty value keeps the current one, clearImage, clearRetention and clearDeadlineSeconds remove that override, so the default image, the worker's default retention (keep last 1, daily 7, weekly 4, monthly 12) or the settings' jobDeadlineSeconds apply.",
         "operationId": "updateBackupJob",
         "parameters": [
           {
