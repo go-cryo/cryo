@@ -106,7 +106,8 @@ func (s *BackupRunService) pvcWorkerJob(job *model.BackupJob, runName string, re
 				PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: claimName, ReadOnly: true},
 			},
 		}},
-		VolumeMounts: []corev1.VolumeMount{{Name: "data", MountPath: "/data", ReadOnly: true}},
+		VolumeMounts:  []corev1.VolumeMount{{Name: "data", MountPath: "/data", ReadOnly: true}},
+		ReadsAnyOwner: true, // the PVC holds files of the application's users, any mode
 	}
 }
 

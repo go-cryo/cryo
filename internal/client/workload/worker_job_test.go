@@ -3,6 +3,7 @@ package workload
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -272,5 +273,30 @@ func TestRecordJobFailure(t *testing.T) {
 	}
 	if got := job.Annotations["go-cryo.github.com/run-error"]; got != "staging volume exceeded sizeLimit 1Gi" {
 		t.Errorf("run error annotation = %q", got)
+	}
+}
+
+func TestWorkerPodsRunWithoutPrivileges(t *testing.T) {
+	for _, readsAnyOwner := range []bool{false, true} {
+		pod := newWorkerJob(&WorkerJob{Namespace: "ops", Name: "run", ReadsAnyOwner: readsAnyOwner}).Spec.Template.Spec
+		container := pod.Containers[0].SecurityContext
+		if pod.AutomountServiceAccountToken == nil || *pod.AutomountServiceAccountToken {
+			t.Errorf("readsAnyOwner %v: the service account token is mounted", readsAnyOwner)
+		}
+		if pod.SecurityContext.SeccompProfile == nil || pod.SecurityContext.SeccompProfile.Type != corev1.SeccompProfileTypeRuntimeDefault {
+			t.Errorf("readsAnyOwner %v: seccomp profile %+v, want RuntimeDefault", readsAnyOwner, pod.SecurityContext.SeccompProfile)
+		}
+		if container.AllowPrivilegeEscalation == nil || *container.AllowPrivilegeEscalation || !slices.Equal(container.Capabilities.Drop, []corev1.Capability{"ALL"}) {
+			t.Errorf("readsAnyOwner %v: container security %+v, want no escalation and every capability dropped", readsAnyOwner, container)
+		}
+		if readsAnyOwner {
+			if *container.RunAsUser != 0 || !slices.Equal(container.Capabilities.Add, []corev1.Capability{"DAC_OVERRIDE"}) || pod.SecurityContext.RunAsNonRoot != nil {
+				t.Errorf("reader of any owner: container %+v, pod %+v, want root with DAC_OVERRIDE only", container, pod.SecurityContext)
+			}
+			continue
+		}
+		if !*pod.SecurityContext.RunAsNonRoot || *pod.SecurityContext.RunAsUser != workerUser || *pod.SecurityContext.FSGroup != workerUser || container.Capabilities.Add != nil {
+			t.Errorf("worker: pod %+v, container %+v, want uid and fsGroup %d with no capability", pod.SecurityContext, container, workerUser)
+		}
 	}
 }

@@ -211,6 +211,16 @@ func TestWorkerJobsCarryTheDeadline(t *testing.T) {
 	}
 }
 
+func TestOnlyThePVCWorkerReadsFilesOfAnyOwner(t *testing.T) {
+	job := &model.BackupJob{Name: "data", Namespace: "ops", PVC: &model.PVCConfig{ClaimName: "data"}}
+	settings := &model.Settings{}
+	staged := stagedWorkerJob(job, "run", &stagedRun{volume: model.StagingVolumeEmptyDir, size: resource.MustParse("1Gi")}, "", settings)
+	pvc := (&BackupRunService{}).pvcWorkerJob(job, "run", testResticRepository, "run-tmp", settings)
+	if staged.ReadsAnyOwner || !pvc.ReadsAnyOwner {
+		t.Errorf("ReadsAnyOwner staged %v, pvc %v, want only the pvc worker", staged.ReadsAnyOwner, pvc.ReadsAnyOwner)
+	}
+}
+
 func TestRunName(t *testing.T) {
 	job := &model.BackupJob{Name: "db", Type: model.BackupJobTypePostgres}
 	if got := RunName(job, time.Date(2026, 11, 24, 3, 40, 5, 0, time.UTC)); got != "cryo-psql-db-20261124-034005" {

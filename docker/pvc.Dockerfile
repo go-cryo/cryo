@@ -13,4 +13,8 @@ RUN apk add --no-cache ca-certificates curl bash bzip2 && \
 COPY restic-pvc.sh /scripts/restic-pvc.sh
 RUN chmod +x /scripts/restic-pvc.sh
 
+# Root on purpose: restic reads the PVC's files of every owner and mode. The worker Job drops every
+# capability but CAP_DAC_OVERRIDE and mounts the data read-only.
+USER 0:0
+
 ENTRYPOINT ["/scripts/restic-pvc.sh"]

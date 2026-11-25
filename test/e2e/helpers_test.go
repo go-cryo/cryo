@@ -217,6 +217,10 @@ func seedTestPVC(ctx context.Context) error {
 									"echo 'test file 1' > /data/file1.txt && " +
 									"echo 'test file 2' > /data/file2.txt && " +
 									"echo 'nested file' > /data/subdir/nested.txt && " +
+									// Only its owner may read it: the pvc worker must read it all the same, or restic
+									// exits 3 and the run fails.
+									"mkdir -p /data/private && echo 'owner only' > /data/private/secret.txt && " +
+									"chown -R 1234:1234 /data/private && chmod 600 /data/private/secret.txt && chmod 700 /data/private && " +
 									"echo 'PVC seeded successfully'",
 							},
 							VolumeMounts: []corev1.VolumeMount{

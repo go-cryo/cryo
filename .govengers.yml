@@ -71,6 +71,12 @@ exceptions:
     reason: >-
       alert mails are short plain-text operator notices sent through govengers/mail's SMTP transport, not MJML
       templates; there is no job store to enqueue them in
+  - rule: DEP-003
+    reason: >-
+      two worker images deviate: cryo-psql keeps the Ubuntu runtime (non-root, uid 65532), because only PGDG
+      ships the newest pg_dump and pg_dump refuses a newer server; cryo-pvc runs as root, because restic
+      reads the PVC's files of every owner and mode, and the worker Job keeps only CAP_DAC_OVERRIDE and
+      mounts the data read-only (CAP_DAC_READ_SEARCH would fit, but Pod Security baseline refuses it)
   - rule: TST-002
     reason: >-
       the real store is a Kubernetes API: unit tests use client-go's fake clientset, the e2e suite runs against KIND

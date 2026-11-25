@@ -1,3 +1,5 @@
+# Ubuntu, not Alpine: PGDG ships the newest pg_dump (19), Alpine 3.23 stops at 18, and pg_dump refuses a
+# server of a newer major version.
 FROM ubuntu:noble-20260113
 
 ARG TARGETARCH
@@ -22,5 +24,9 @@ RUN apt update && \
 
 COPY restic-psql.sh /scripts/restic-psql.sh
 RUN chmod +x /scripts/restic-psql.sh
+
+# Numeric, so runAsNonRoot can verify it; HOME holds restic's cache.
+ENV HOME=/tmp
+USER 65532:65532
 
 ENTRYPOINT ["/scripts/restic-psql.sh"]
