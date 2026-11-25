@@ -20,4 +20,8 @@
 }
 .ui-facts :slotted(dt) { color: var(--ui-muted); }
 .ui-facts :slotted(dd) { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+/* A link alone in a value is a control: on touch screens it reaches the 44px target (D9). */
+@media (pointer: coarse) {
+  .ui-facts :slotted(dd) > a:only-child { display: inline-flex; align-items: center; min-height: var(--ui-touch-min); }
+}
 </style>
