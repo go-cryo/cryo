@@ -324,6 +324,7 @@ func newAlertService(configuration *Configuration, stores *providers, emitter wi
 		SubjectPrefix: configuration.AlertSubjectPrefix,
 		BackupJobs:    stores.backupJob,
 		Runs:          stores.runStore,
+		Settings:      stores.settings,
 		OverdueAfter:  time.Duration(configuration.AlertOverdueHours) * time.Hour,
 		Emitter:       emitter,
 	})

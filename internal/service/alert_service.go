@@ -24,7 +24,8 @@ type AlertServiceOptions struct {
 	To            []string          // required, the recipients of every alert
 	SubjectPrefix string            // prefixes every subject, such as "[cryo]"
 	BackupJobs    backupJobLister   // required
-	Runs          backupRunLister   // required
+	Runs          overdueRuns       // required
+	Settings      settingsReader    // optional, for the worker deadline; without it the default applies
 	OverdueAfter  time.Duration     // required, the grace period after a due time
 	Emitter       wideevent.Emitter // required, receives the alert.run_failed and alert.overdue_check events
 }
@@ -37,7 +38,8 @@ type AlertService struct {
 	to           []string
 	prefix       string
 	backupJobs   backupJobLister
-	runs         backupRunLister
+	runs         overdueRuns
+	settings     settingsReader
 	overdueAfter time.Duration
 	emitter      wideevent.Emitter
 	notified     map[string]time.Time // job key -> due time already alerted; checkOverdue only
@@ -56,6 +58,7 @@ func NewAlertService(options *AlertServiceOptions) (*AlertService, error) {
 		prefix:       options.SubjectPrefix,
 		backupJobs:   options.BackupJobs,
 		runs:         options.Runs,
+		settings:     options.Settings,
 		overdueAfter: options.OverdueAfter,
 		emitter:      options.Emitter,
 		notified:     make(map[string]time.Time),
@@ -176,11 +179,12 @@ func (s *AlertService) invalidLines(jobs []*model.BackupJob) ([]string, map[stri
 }
 
 // overdueLines returns a digest line per job that is overdue and not alerted for this due time yet,
-// and those jobs' due times. A job with a run in progress is not overdue. Run lists that fail are
+// and those jobs' due times. A job with a live run in progress is not overdue. Run lists that fail are
 // counted on the wide event; their jobs are skipped.
 func (s *AlertService) overdueLines(ctx context.Context, jobs []*model.BackupJob, now time.Time) ([]string, map[string]time.Time) {
 	var lines []string
 	pending := make(map[string]time.Time)
+	settings := s.currentSettings(ctx)
 	running, listFailures, firstListError := 0, 0, error(nil)
 	for _, job := range jobs {
 		key := job.Namespace + "/" + job.Name
@@ -201,7 +205,7 @@ func (s *AlertService) overdueLines(ctx context.Context, jobs []*model.BackupJob
 			continue
 		}
 		// A long run, such as the first one of a large volume, is late but not dead: no alert while it runs.
-		if slices.ContainsFunc(runs, func(run *model.BackupRun) bool { return run.Status == model.BackupRunStatusRunning }) {
+		if s.hasLiveRun(job, runs, settings, now) {
 			running++
 			continue
 		}
@@ -227,6 +231,15 @@ func (s *AlertService) overdueLines(ctx context.Context, jobs []*model.BackupJob
 		wideevent.FromContext(ctx).Int("alert.run_list_failures", listFailures).Err("alert.run_list_error", firstListError)
 	}
 	return lines, pending
+}
+
+// hasLiveRun reports whether the job has a run in progress within its worker deadline. The active run
+// counts before it has a worker Job (a pvc run during its snapshot); a run past its deadline is dead,
+// such as a stuck Job of a version that set no deadline.
+func (s *AlertService) hasLiveRun(job *model.BackupJob, runs []*model.BackupRun, settings *model.Settings, now time.Time) bool {
+	live := func(run *model.BackupRun) bool { return liveRun(run, job, settings, now) }
+	active := s.runs.GetActive(job.Namespace, job.Name)
+	return (active != nil && live(active)) || slices.ContainsFunc(runs, live)
 }
 
 // overdueSince reports whether the latest run due at least `after` ago has no
@@ -263,6 +276,20 @@ func lastSuccessfulRun(runs []*model.BackupRun) time.Time {
 	return last
 }
 
+// currentSettings reads the settings for one check; without them, or when the read fails, the defaults
+// apply and the failure is recorded on the wide event.
+func (s *AlertService) currentSettings(ctx context.Context) *model.Settings {
+	if s.settings == nil {
+		return model.DefaultSettings()
+	}
+	settings, err := s.settings.Get(ctx)
+	if err != nil {
+		wideevent.FromContext(ctx).Err("alert.settings_error", err)
+		return model.DefaultSettings()
+	}
+	return settings
+}
+
 func (s *AlertService) send(ctx context.Context, subject, body string) error {
 	if err := s.mailer.Send(ctx, &mail.Message{To: s.to, Subject: subject, Text: body}); err != nil {
 		return fmt.Errorf("sending alert mail %q: %w", subject, err)
@@ -277,6 +304,12 @@ func formatTime(moment time.Time) string {
 // mailSender sends mail, a govengers/mail Mailer.
 type mailSender interface {
 	Send(ctx context.Context, message *mail.Message) error
+}
+
+// overdueRuns reads the runs of a backup job: its worker Jobs and the run this controller executes.
+type overdueRuns interface {
+	backupRunLister
+	GetActive(namespace, jobName string) *model.BackupRun
 }
 
 // backupJobLister lists the backup jobs.

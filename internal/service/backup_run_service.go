@@ -258,6 +258,20 @@ func workerDeadlineSeconds(job *model.BackupJob, settings *model.Settings) int64
 	}
 }
 
+// liveRunGrace is how long past its worker deadline a run may still read as running: the deadline counts
+// from the worker Job's start, a pvc run snapshots first, and the Job controller marks the end late.
+const liveRunGrace = 30 * time.Minute
+
+// liveRun reports whether run is in progress and still within the job's worker deadline. A run past it
+// is dead: Kubernetes stopped the worker or, for a Job of a version that set no deadline, it hangs.
+func liveRun(run *model.BackupRun, job *model.BackupJob, settings *model.Settings, now time.Time) bool {
+	if run.Status != model.BackupRunStatusRunning {
+		return false
+	}
+	deadline := time.Duration(workerDeadlineSeconds(job, settings))*time.Second + liveRunGrace
+	return run.StartTime == nil || now.Sub(*run.StartTime) <= deadline
+}
+
 // stagedRun is a worker that writes its dump to a staging volume before restic reads it.
 type stagedRun struct {
 	image            string

@@ -265,3 +265,38 @@ func TestAlertServiceCheckOverdueMailsAnInvalidConfigOncePerVersion(t *testing.T
 		t.Errorf("got %d mails, want the invalid job's overdue digest", len(messages))
 	}
 }
+
+func TestAlertServiceCheckOverdueSkipsAnActiveRunWithoutWorkerJob(t *testing.T) {
+	repositories := overdueFixture(t)
+	started := at("2026-09-23 11:55")
+	repositories.backupRuns.SetActive(&model.BackupRun{JobName: "cnpg-intranet", Namespace: "ops", Name: "run-2", Status: model.BackupRunStatusRunning, StartTime: &started})
+	server := newSMTPServer(t)
+	alerts := newTestAlertService(t, repositories, server.mailer(t), &eventRecorder{})
+
+	alerts.checkOverdue(context.Background(), at("2026-09-23 12:00"))
+
+	if messages := server.Messages(); len(messages) != 0 {
+		t.Fatalf("a job whose run snapshots its PVC was mailed as overdue:\n%s", messages[0].Message.Text)
+	}
+}
+
+func TestAlertServiceCheckOverdueCountsARunPastItsDeadlineAsDead(t *testing.T) {
+	repositories := overdueFixture(t)
+	stuck := &batchv1.Job{
+		ObjectMeta: metav1.ObjectMeta{Name: "run-v0", Namespace: "ops", Labels: map[string]string{
+			"go-cryo.github.com/backup-job": "cnpg-intranet", "go-cryo.github.com/backup-job-namespace": "ops",
+		}},
+		Status: batchv1.JobStatus{StartTime: new(metav1.NewTime(at("2026-09-20 03:40")))}, // no deadline, Pending since
+	}
+	if err := repositories.clientSet.Tracker().Add(stuck); err != nil {
+		t.Fatal(err)
+	}
+	server := newSMTPServer(t)
+	alerts := newTestAlertService(t, repositories, server.mailer(t), &eventRecorder{})
+
+	alerts.checkOverdue(context.Background(), at("2026-09-23 12:00"))
+
+	if messages := server.Messages(); len(messages) != 1 || !strings.Contains(messages[0].Message.Text, "ops/cnpg-intranet") {
+		t.Fatalf("got %d mails, want the overdue digest despite the Job stuck for three days", len(messages))
+	}
+}
