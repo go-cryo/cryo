@@ -59,7 +59,7 @@ export const messages = {
             type: 'Type',
             schedule: 'Schedule',
           },
-          types: { psql: 'PostgreSQL', s3: 'S3', pvc: 'PVC' },
+          types: { psql: 'PostgreSQL', s3: 'S3 bucket', pvc: 'PVC' },
         },
         deleteTitle: 'Delete {name}?',
         deleteDescription: 'This removes the repository Secret from Kubernetes. The restic data and every snapshot stay on the host.',
