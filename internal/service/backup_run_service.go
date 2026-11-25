@@ -85,14 +85,27 @@ func RunName(job *model.BackupJob, started time.Time) string {
 
 // Execute runs one backup of job as the run runName and returns the finished run. It is the unit of
 // work of the run (LOG-001): one backup.run event, the run metrics and, on failure, OnRunFailed. While
-// another run of the job is active it runs nothing and answers model.ErrInProgress.
-func (s *BackupRunService) Execute(ctx context.Context, job *model.BackupJob, runName string) (*model.BackupRun, error) {
+// another run of the job is active it runs nothing and answers model.ErrInProgress. A panic anywhere in
+// the run becomes its error (CON-001).
+func (s *BackupRunService) Execute(ctx context.Context, job *model.BackupJob, runName string) (run *model.BackupRun, err error) {
 	started := time.Now()
 	event := wideevent.Begin(s.emitter, "backup.run").
 		String("backup.job", job.Namespace+"/"+job.Name).
 		String("backup.type", string(job.Type)).
 		String("backup.run", runName)
 	defer event.Emit()
+	active := false // the run holds its job's active slot, until ClearActive
+	defer func() {
+		// A panic after the backup (recording its failure, the metrics, the failure hook) must neither take
+		// the controller and every schedule down nor keep the job active, which would skip its runs for good.
+		if recovered := recover(); recovered != nil {
+			if active {
+				s.runs.ClearActive(job.Namespace, job.Name)
+			}
+			err = fmt.Errorf("backup run panicked: %v", recovered)
+			event.Failure(err)
+		}
+	}()
 
 	// The active run is never changed after SetActive: readers may hold it while the run goes on. One run
 	// per job at a time, as the CronJob's concurrencyPolicy Forbid that cryo replaces: a schedule that
@@ -104,9 +117,10 @@ func (s *BackupRunService) Execute(ctx context.Context, job *model.BackupJob, ru
 		event.String("backup.skipped", "run_in_progress").Success()
 		return nil, fmt.Errorf("backup job %s/%s has a run in progress: %w", job.Namespace, job.Name, model.ErrInProgress)
 	}
-	err := s.execute(wideevent.NewContext(ctx, event), job, runName)
+	active = true
+	err = s.execute(wideevent.NewContext(ctx, event), job, runName)
 	ended := time.Now()
-	run := &model.BackupRun{
+	run = &model.BackupRun{
 		JobName: job.Name, Namespace: job.Namespace, Name: runName, Status: model.BackupRunStatusSucceeded,
 		StartTime: &started, EndTime: &ended,
 	}
@@ -121,6 +135,7 @@ func (s *BackupRunService) Execute(ctx context.Context, job *model.BackupJob, ru
 		}
 	}
 	s.runs.ClearActive(job.Namespace, job.Name)
+	active = false
 
 	s.metrics.observe(job.Type, err, ended.Sub(started))
 	if err != nil {

@@ -3,6 +3,8 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
+	"runtime/debug"
 	"sync"
 	"time"
 
@@ -34,13 +36,27 @@ func NewScheduleService(options *ScheduleServiceOptions) (*ScheduleService, erro
 	if options == nil || options.BackupJobs == nil || options.Runner == nil || options.Emitter == nil {
 		return nil, errors.New("schedule service: BackupJobs, Runner and Emitter are required")
 	}
-	return &ScheduleService{
-		cron:       cron.New(),
+	schedule := &ScheduleService{
 		entries:    make(map[string]cron.EntryID),
 		backupJobs: options.BackupJobs,
 		runner:     options.Runner,
 		emitter:    options.Emitter,
-	}, nil
+	}
+	schedule.cron = cron.New(cron.WithChain(schedule.recoverPanics))
+	return schedule, nil
+}
+
+// recoverPanics keeps a panic in a cron entry from taking the controller and every schedule down
+// (CON-001); Execute recovers the run's own, this guards the rest of the entry.
+func (s *ScheduleService) recoverPanics(job cron.Job) cron.Job {
+	return cron.FuncJob(func() {
+		defer func() {
+			if recovered := recover(); recovered != nil {
+				wideevent.Begin(s.emitter, "schedule.run").Failure(fmt.Errorf("scheduled run panicked: %v\n%s", recovered, debug.Stack())).Emit()
+			}
+		}()
+		job.Run()
+	})
 }
 
 // Start runs the scheduled jobs from now on.

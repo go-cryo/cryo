@@ -497,3 +497,34 @@ func TestBackupRunServiceExecuteSkipsWhileAnotherRunIsActive(t *testing.T) {
 		t.Errorf("event outcome %v, error %v; a skip is no failure", fields["outcome"], fields["error"])
 	}
 }
+
+func TestBackupRunServiceExecuteRecoversAPanicInTheFailureHook(t *testing.T) {
+	fixture := newRunFixture(t, batchv1.JobFailed)
+	fixture.service.onRunFailed = func(*model.BackupJob, *model.BackupRun) { panic("nil mailer") }
+
+	_, err := fixture.service.Execute(context.Background(), testS3Job, "cryo-s3-bucket-1")
+
+	if err == nil || !strings.Contains(err.Error(), "panicked: nil mailer") {
+		t.Fatalf("Execute = %v, want the panic as the run's error", err)
+	}
+	if active := fixture.runs.GetActive("ops", "bucket"); active != nil {
+		t.Errorf("active run after the panic: %+v, want none so the next run starts", active)
+	}
+	if fields := fixture.events.only(t); fields[wideevent.KeyOutcome] != wideevent.OutcomeFailure {
+		t.Errorf("event %v, want a failure", fields)
+	}
+}
+
+func TestBackupRunServiceExecuteClearsTheActiveRunOnAPanicBeforeItsEnd(t *testing.T) {
+	fixture := newRunFixture(t, batchv1.JobFailed)
+	fixture.clientSet.PrependReactor("patch", "jobs", func(k8stesting.Action) (bool, runtime.Object, error) {
+		panic("patch reactor")
+	})
+
+	if _, err := fixture.service.Execute(context.Background(), testS3Job, "cryo-s3-bucket-1"); err == nil {
+		t.Fatal("Execute = nil, want the panic as the run's error")
+	}
+	if active := fixture.runs.GetActive("ops", "bucket"); active != nil {
+		t.Errorf("active run after the panic: %+v, want none", active)
+	}
+}

@@ -208,3 +208,38 @@ func TestScheduleServiceConcurrentSyncJobRegistersOnce(t *testing.T) {
 		t.Fatalf("got %d cron entries for one job, want 1", entries)
 	}
 }
+
+// panickingRunner panics on every run.
+type panickingRunner struct{}
+
+func (panickingRunner) Execute(context.Context, *model.BackupJob, string) (*model.BackupRun, error) {
+	panic("nil map in the run")
+}
+
+func TestScheduleServiceRecoversAPanickingRun(t *testing.T) {
+	events := &eventRecorder{}
+	schedule, err := NewScheduleService(&ScheduleServiceOptions{BackupJobs: newFakeBackupJobs(), Runner: panickingRunner{}, Emitter: events})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := schedule.scheduleLocked(scheduledJob("nightly", "@every 1s", false)); err != nil {
+		t.Fatal(err)
+	}
+	schedule.Start()
+	defer schedule.Stop()
+
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		events.mutex.Lock()
+		recorded := len(events.events)
+		events.mutex.Unlock()
+		if recorded > 0 {
+			if fields := events.last(t); fields[wideevent.KeyName] != "schedule.run" || fields[wideevent.KeyOutcome] != wideevent.OutcomeFailure {
+				t.Errorf("event %v, want the panic as a schedule.run failure", fields)
+			}
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("the panicking run was not recorded")
+}
