@@ -127,13 +127,19 @@ func TestCreateSnapshotClaim(t *testing.T) {
 	ctx := context.Background()
 
 	err := client.CreateSnapshotClaim(ctx, &SnapshotClaim{
-		Namespace: "ops", Name: "run-source", SnapshotName: "run-snap",
+		Namespace: "ops", Name: "run-source", BackupJobName: "volume", SnapshotName: "run-snap",
 		AccessMode: corev1.ReadOnlyMany, Size: resource.MustParse("5Gi"), StorageClassName: &class,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	claim, _ := client.GetClaim(ctx, "ops", "run-source")
+	claim, err := client.GetClaim(ctx, "ops", "run-source")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if claim.Labels["go-cryo.github.com/backup-job"] != "volume" || claim.Labels["go-cryo.github.com/backup-job-namespace"] != "ops" {
+		t.Errorf("snapshot claim labels %v, want the backup job's", claim.Labels)
+	}
 	source := claim.Spec.DataSource
 	if source == nil || source.Kind != "VolumeSnapshot" || source.Name != "run-snap" || *source.APIGroup != "snapshot.storage.k8s.io" ||
 		claim.Spec.AccessModes[0] != corev1.ReadOnlyMany || claim.Spec.Resources.Requests.Storage().String() != "5Gi" || *claim.Spec.StorageClassName != class {

@@ -80,6 +80,7 @@ func snapshotClaim(job *model.BackupJob, runName, snapshotName string, source *c
 	return &workload.SnapshotClaim{
 		Namespace:        job.Namespace,
 		Name:             runName + "-tmp",
+		BackupJobName:    job.Name,
 		SnapshotName:     snapshotName,
 		AccessMode:       accessMode,
 		Size:             source.Spec.Resources.Requests[corev1.ResourceStorage],

@@ -1,6 +1,7 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -44,9 +45,10 @@ func (s *BackupRunService) Run(ctx context.Context, namespace string) {
 
 // cleanAbandonedClaims is the unit of work backup.cleanup: it deletes the temporary PVC of every pvc run
 // that took its VolumeSnapshot before now minus abandonedAfter but has no worker Job and is not this
-// controller's active run, the PVC a run lost by a restart in its snapshot phase leaves behind. Each run
-// is tried once per process (cleaned). Its snapshot stays: it is one of the job's kept snapshots, which
-// the next successful run prunes.
+// controller's active run, the PVC a run lost by a restart in its snapshot phase leaves behind; only a PVC
+// restored from that run's snapshot counts as one. Each run is cleaned once per process (cleaned); a
+// failed delete is tried again on the next pass. Its snapshot stays: it is one of the job's kept
+// snapshots, which the next successful run prunes.
 func (s *BackupRunService) cleanAbandonedClaims(ctx context.Context, namespace string, cleaned map[string]bool, now time.Time) {
 	we := wideevent.Begin(s.emitter, "backup.cleanup").String("backup.namespace", namespace)
 	defer we.Emit()
@@ -56,17 +58,29 @@ func (s *BackupRunService) cleanAbandonedClaims(ctx context.Context, namespace s
 		we.Failure(err)
 		return
 	}
-	deleted := 0
+	deleted, failed, firstError := 0, 0, error(nil)
 	for _, run := range abandoned {
 		key := run.Namespace + "/" + run.Name
 		if active := s.runs.GetActive(run.Namespace, run.BackupJobName); cleaned[key] || (active != nil && active.Name == run.Name) {
 			continue
 		}
-		s.workloads.DeleteClaim(ctx, run.Namespace, run.Name+"-tmp")
+		claimDeleted, err := s.workloads.DeleteSnapshotClaim(ctx, run.Namespace, run.Name+"-tmp", run.Name+"-snap")
+		if err != nil {
+			failed++
+			firstError = cmp.Or(firstError, err)
+			continue
+		}
 		cleaned[key] = true
-		deleted++
+		if claimDeleted {
+			deleted++
+		}
 	}
-	we.Int("backup.abandoned_claims", deleted).Success()
+	we.Int("backup.abandoned_claims", deleted)
+	if failed > 0 {
+		we.Int("backup.abandoned_claim_failures", failed).Failure(firstError)
+		return
+	}
+	we.Success()
 }
 
 // Recover adopts the runs a controller left behind in namespace (empty is every namespace) when it

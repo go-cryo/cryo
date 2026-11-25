@@ -516,6 +516,7 @@ type activeRuns interface {
 type workloads interface {
 	CreateStagingClaim(ctx context.Context, claim *workload.StagingClaim) error
 	DeleteClaim(ctx context.Context, namespace, name string)
+	DeleteSnapshotClaim(ctx context.Context, namespace, name, snapshotName string) (bool, error)
 	GetClaim(ctx context.Context, namespace, name string) (*corev1.PersistentVolumeClaim, error)
 	CreateSnapshotClaim(ctx context.Context, claim *workload.SnapshotClaim) error
 	CreateVolumeSnapshot(ctx context.Context, snapshot *workload.VolumeSnapshot) error

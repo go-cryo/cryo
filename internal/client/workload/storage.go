@@ -59,6 +59,33 @@ func (c *Client) DeleteClaim(ctx context.Context, namespace, name string) {
 	}
 }
 
+// DeleteSnapshotClaim deletes the PVC namespace/name only when it was restored from the VolumeSnapshot
+// snapshotName, the shape of a run's temporary PVC, and answers whether it deleted it. A PVC of that name
+// restored from anything else is not cryo's and stays, recorded on the wide event; one that is gone
+// already is no failure. The delete is bound to the PVC it checked, so a PVC created in between stays too.
+func (c *Client) DeleteSnapshotClaim(ctx context.Context, namespace, name, snapshotName string) (bool, error) {
+	claims := c.clientSet.CoreV1().PersistentVolumeClaims(namespace)
+	claim, err := claims.Get(ctx, name, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("getting PVC %s/%s: %w", namespace, name, err)
+	}
+	if source := claim.Spec.DataSource; source == nil || source.Kind != "VolumeSnapshot" || source.Name != snapshotName {
+		wideevent.FromContext(ctx).String("workload.claim_kept", namespace+"/"+name)
+		return false, nil
+	}
+	err = claims.Delete(ctx, name, metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &claim.UID}})
+	if apierrors.IsNotFound(err) || apierrors.IsConflict(err) {
+		return false, nil // gone, or replaced by a PVC this check did not see
+	}
+	if err != nil {
+		return false, fmt.Errorf("deleting PVC %s/%s: %w", namespace, name, err)
+	}
+	return true, nil
+}
+
 // GetClaim returns a PVC, such as the source of a snapshot.
 func (c *Client) GetClaim(ctx context.Context, namespace, name string) (*corev1.PersistentVolumeClaim, error) {
 	claim, err := c.clientSet.CoreV1().PersistentVolumeClaims(namespace).Get(ctx, name, metav1.GetOptions{})
@@ -72,6 +99,7 @@ func (c *Client) GetClaim(ctx context.Context, namespace, name string) (*corev1.
 type SnapshotClaim struct {
 	Namespace        string
 	Name             string
+	BackupJobName    string // labels the PVC as the job's
 	SnapshotName     string
 	AccessMode       corev1.PersistentVolumeAccessMode
 	Size             resource.Quantity
@@ -82,7 +110,11 @@ type SnapshotClaim struct {
 func (c *Client) CreateSnapshotClaim(ctx context.Context, claim *SnapshotClaim) error {
 	apiGroup := volumeSnapshotResource.Group
 	persistentVolumeClaim := &corev1.PersistentVolumeClaim{
-		ObjectMeta: metav1.ObjectMeta{Name: claim.Name, Namespace: claim.Namespace},
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      claim.Name,
+			Namespace: claim.Namespace,
+			Labels:    map[string]string{cryokubernetes.LabelBackupJob: claim.BackupJobName, cryokubernetes.LabelBackupJobNamespace: claim.Namespace},
+		},
 		Spec: corev1.PersistentVolumeClaimSpec{
 			AccessModes: []corev1.PersistentVolumeAccessMode{claim.AccessMode},
 			Resources: corev1.VolumeResourceRequirements{

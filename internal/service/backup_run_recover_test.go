@@ -11,10 +11,12 @@ import (
 	wideevent "github.com/govengers/wide-event-logger"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	k8stesting "k8s.io/client-go/testing"
 )
 
 // leftJob stores the worker Job of run name of backup job ops/bucket as a controller before a restart
@@ -247,19 +249,42 @@ func (f *runFixture) snapshot(t *testing.T, runName string, created time.Time) {
 	}
 }
 
+// restoredClaim is the temporary PVC of run runName as cryo creates it: restored from the run's snapshot.
+func restoredClaim(runName string) *corev1.PersistentVolumeClaim {
+	return &corev1.PersistentVolumeClaim{
+		ObjectMeta: metav1.ObjectMeta{Name: runName + "-tmp", Namespace: "ops"},
+		Spec:       corev1.PersistentVolumeClaimSpec{DataSource: &corev1.TypedLocalObjectReference{Kind: "VolumeSnapshot", Name: runName + "-snap"}},
+	}
+}
+
+// pvcDeletes counts the PVC deletes the fixture's clientset saw.
+func (f *runFixture) pvcDeletes() int {
+	deletes := 0
+	for _, action := range f.clientSet.Actions() {
+		if action.GetVerb() == "delete" && action.GetResource().Resource == "persistentvolumeclaims" {
+			deletes++
+		}
+	}
+	return deletes
+}
+
 func TestCleanupDeletesTheTemporaryPVCOfARunLostInItsSnapshotPhase(t *testing.T) {
 	fixture := newRunFixture(t, batchv1.JobComplete)
 	ctx := context.Background()
 	now := time.Now()
-	fixture.snapshot(t, "cryo-pvc-bucket-lost", now.Add(-2*time.Hour)) // no worker Job: lost before it
-	fixture.snapshot(t, "cryo-pvc-bucket-done", now.Add(-3*time.Hour))
-	fixture.leftJob(t, "cryo-pvc-bucket-done", now.Add(-3*time.Hour), batchv1.JobComplete, true)
-	fixture.snapshot(t, "cryo-pvc-bucket-fresh", now.Add(-time.Minute)) // a run restoring its snapshot right now
-	fixture.snapshot(t, "cryo-pvc-bucket-active", now.Add(-2*time.Hour))
+	runs := map[string]string{
+		"lost": "cryo-pvc-bucket-20261125-010000", "done": "cryo-pvc-bucket-20261125-000000",
+		"fresh": "cryo-pvc-bucket-20261125-030000", "active": "cryo-pvc-bucket-20261125-020000",
+	}
+	fixture.snapshot(t, runs["lost"], now.Add(-2*time.Hour)) // no worker Job: lost before it
+	fixture.snapshot(t, runs["done"], now.Add(-3*time.Hour))
+	fixture.leftJob(t, runs["done"], now.Add(-3*time.Hour), batchv1.JobComplete, true)
+	fixture.snapshot(t, runs["fresh"], now.Add(-time.Minute)) // a run restoring its snapshot right now
+	fixture.snapshot(t, runs["active"], now.Add(-2*time.Hour))
 	started := now.Add(-2 * time.Hour)
-	fixture.runs.SetActive(&model.BackupRun{JobName: "bucket", Namespace: "ops", Name: "cryo-pvc-bucket-active", StartTime: &started})
-	for _, run := range []string{"lost", "done", "fresh", "active"} {
-		fixture.add(t, &corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Name: "cryo-pvc-bucket-" + run + "-tmp", Namespace: "ops"}})
+	fixture.runs.SetActive(&model.BackupRun{JobName: "bucket", Namespace: "ops", Name: runs["active"], StartTime: &started})
+	for _, run := range runs {
+		fixture.add(t, restoredClaim(run))
 	}
 	cleaned := map[string]bool{}
 
@@ -267,20 +292,67 @@ func TestCleanupDeletesTheTemporaryPVCOfARunLostInItsSnapshotPhase(t *testing.T)
 	fixture.service.cleanAbandonedClaims(ctx, "ops", cleaned, now)
 
 	for run, want := range map[string]bool{"lost": false, "done": true, "fresh": true, "active": true} {
-		if got := claimExists(t, fixture, "cryo-pvc-bucket-"+run+"-tmp"); got != want {
+		if got := claimExists(t, fixture, runs[run]+"-tmp"); got != want {
 			t.Errorf("temporary PVC of run %s exists = %v, want %v", run, got, want)
 		}
 	}
 	if fields := fixture.events.last(t); fields["backup"].(map[string]any)["abandoned_claims"] != 0 {
 		t.Errorf("event %v, want nothing deleted by the second pass", fields)
 	}
-	var deletes int
-	for _, action := range fixture.clientSet.Actions() {
-		if action.GetVerb() == "delete" && action.GetResource().Resource == "persistentvolumeclaims" {
-			deletes++
-		}
+	if deletes := fixture.pvcDeletes(); deletes != 1 {
+		t.Errorf("%d PVC deletes, want one: a run is cleaned once per process", deletes)
 	}
-	if deletes != 1 {
-		t.Errorf("%d PVC deletes, want one: a run is tried once per process", deletes)
+}
+
+// A labeled snapshot outside cryo's run names, or a PVC of the temporary name that was not restored from
+// the run's snapshot, is not cryo's: the janitor deletes neither PVC.
+func TestCleanupKeepsAPVCThatIsNotARunsTemporaryPVC(t *testing.T) {
+	fixture := newRunFixture(t, batchv1.JobComplete)
+	ctx := context.Background()
+	now := time.Now()
+	fixture.snapshot(t, "production", now.Add(-2*time.Hour)) // a copied label on a name of its own
+	fixture.add(t, &corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Name: "production-tmp", Namespace: "ops"}})
+	replaced := "cryo-pvc-bucket-20261125-010000"
+	fixture.snapshot(t, replaced, now.Add(-2*time.Hour))
+	fixture.add(t, &corev1.PersistentVolumeClaim{ // an application PVC that took the name
+		ObjectMeta: metav1.ObjectMeta{Name: replaced + "-tmp", Namespace: "ops"},
+		Spec:       corev1.PersistentVolumeClaimSpec{DataSource: &corev1.TypedLocalObjectReference{Kind: "VolumeSnapshot", Name: "app-golden"}},
+	})
+
+	fixture.service.cleanAbandonedClaims(ctx, "ops", map[string]bool{}, now)
+
+	if !claimExists(t, fixture, "production-tmp") || !claimExists(t, fixture, replaced+"-tmp") {
+		t.Error("the janitor deleted a PVC cryo did not create")
+	}
+	if deletes := fixture.pvcDeletes(); deletes != 0 {
+		t.Errorf("%d PVC deletes, want none", deletes)
+	}
+}
+
+// A delete that failed is tried again on the next pass instead of leaking the volume clone.
+func TestCleanupRetriesAFailedDelete(t *testing.T) {
+	fixture := newRunFixture(t, batchv1.JobComplete)
+	ctx := context.Background()
+	now := time.Now()
+	lost := "cryo-pvc-bucket-20261125-010000"
+	fixture.snapshot(t, lost, now.Add(-2*time.Hour))
+	fixture.add(t, restoredClaim(lost))
+	failures := 1
+	fixture.clientSet.PrependReactor("delete", "persistentvolumeclaims", func(k8stesting.Action) (bool, runtime.Object, error) {
+		if failures > 0 {
+			failures--
+			return true, nil, apierrors.NewServiceUnavailable("etcd leader changed")
+		}
+		return false, nil, nil
+	})
+	cleaned := map[string]bool{}
+
+	fixture.service.cleanAbandonedClaims(ctx, "ops", cleaned, now)
+	if fields := fixture.events.last(t); fields[wideevent.KeyOutcome] != wideevent.OutcomeFailure {
+		t.Errorf("event %v, want the failed delete as the pass's failure", fields)
+	}
+	fixture.service.cleanAbandonedClaims(ctx, "ops", cleaned, now)
+	if claimExists(t, fixture, lost+"-tmp") {
+		t.Error("the second pass did not delete the PVC whose first delete failed")
 	}
 }

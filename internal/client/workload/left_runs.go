@@ -115,13 +115,27 @@ func (c *Client) AbandonedSnapshotRuns(ctx context.Context, namespace string, cu
 	}
 	var abandoned []SnapshotRun
 	for _, snapshot := range snapshots.Items {
+		backupJobName := snapshot.GetLabels()[cryokubernetes.LabelBackupJob]
 		runName, isRunSnapshot := strings.CutSuffix(snapshot.GetName(), "-snap")
+		// The label alone is no proof: GitOps or a hand-made snapshot may copy it onto a name of its own.
+		isRunSnapshot = isRunSnapshot && isPVCRunName(runName, backupJobName)
 		if !isRunSnapshot || !snapshot.GetCreationTimestamp().Time.Before(cutoff) || withJob[snapshot.GetNamespace()+"/"+runName] {
 			continue
 		}
-		abandoned = append(abandoned, SnapshotRun{
-			Namespace: snapshot.GetNamespace(), Name: runName, BackupJobName: snapshot.GetLabels()[cryokubernetes.LabelBackupJob],
-		})
+		abandoned = append(abandoned, SnapshotRun{Namespace: snapshot.GetNamespace(), Name: runName, BackupJobName: backupJobName})
 	}
 	return abandoned, nil
+}
+
+// runTimeLayout is the start time at the end of a run name, cryo-<type>-<job>-<time> (service.RunName).
+const runTimeLayout = "20060102-150405"
+
+// isPVCRunName reports whether name is a name cryo gives the runs of the pvc job backupJobName.
+func isPVCRunName(name, backupJobName string) bool {
+	started, found := strings.CutPrefix(name, "cryo-pvc-"+backupJobName+"-")
+	if !found {
+		return false
+	}
+	_, err := time.Parse(runTimeLayout, started)
+	return err == nil
 }
