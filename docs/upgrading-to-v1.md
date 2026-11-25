@@ -320,20 +320,26 @@ it instead. An Ingress that sets its own CSP must not loosen these.
 ## Controller restarts
 
 Backups run as Kubernetes Jobs, so a run outlives a controller restart (an upgrade, an eviction, a
-crash). On start the controller takes the runs up again from their Jobs:
+crash). On start the controller takes up the runs no controller saw through: a worker Job without a final
+condition, a finished one whose pods still exist, or a failed v1 Job without its
+`go-cryo.github.com/run-error` annotation.
 
-- an unfinished worker Job is the job's active run: a schedule or trigger meanwhile skips or answers
-  409, so no second worker starts beside it;
-- a run that failed while the controller was down gets its `go-cryo.github.com/run-error` annotation and
-  its failure mail;
-- the staging PVCs and the pvc job's `-tmp` PVCs of finished runs are deleted, and a snapshot prune the
-  restart skipped runs.
+- An unfinished worker Job is the job's active run: a schedule meanwhile skips and a trigger answers 409,
+  so no second worker starts beside it. A v0 worker Job (no `activeDeadlineSeconds`) gets the job's
+  effective deadline; one that already ran longer fails at once and sends its failure mail.
+- A run that failed while the controller was down gets its run-error annotation and its failure mail. A
+  failed v0 Job whose pods are gone counts as mailed by v0, so the upgrade sends no flood of old failures.
+- The `-staging` and `-tmp` PVCs of the runs taken up are deleted, and a pvc job's snapshots are pruned
+  after a success.
+- The schedule is reconciled every 5 minutes, and a failed ConfigMap read is retried (5 seconds doubling
+  to 5 minutes).
 
 A pvc run that was still taking its VolumeSnapshot (before its worker Job existed) is lost with the old
 process; the next schedule runs the job again.
 
-v0 left the claims of runs it lost behind. After the upgrade, once their Jobs finished, delete them:
-`kubectl delete pvc -l go-cryo.github.com/staging=true` and the unlabeled `cryo-pvc-*-tmp` claims.
+Claims of runs whose pods are already gone are not touched. v0 left the claims of runs it lost behind;
+after the upgrade, once their Jobs finished, delete them: `kubectl delete pvc -l
+go-cryo.github.com/staging=true` and the unlabeled `cryo-pvc-*-tmp` claims.
 
 ## Rollback to v0.5.3
 
