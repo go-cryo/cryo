@@ -281,7 +281,7 @@ func TestResticRepositoryServiceInitializeTimesOutAndRetries(t *testing.T) {
 	}
 
 	deadline := time.Now().Add(5 * time.Second)
-	for resticRepositories.initialization("ops", "nightly").State != model.InitializationReady {
+	for resticRepositories.storedState("ops", "nightly").State != model.InitializationReady {
 		if time.Now().After(deadline) {
 			t.Fatal("the repository was never initialized after the backend came back")
 		}
@@ -387,4 +387,101 @@ func TestResticRepositoryServiceCheckRecordsAFailedCheck(t *testing.T) {
 	if resticFields["failure"] != "check_failed" || resticFields["error"] != status.Message {
 		t.Errorf("event restic fields %v, want the failed check and its redacted diagnostic", resticFields)
 	}
+}
+
+func TestResticRepositoryServiceKeepsTheStateOfAWriteThatChangesNothing(t *testing.T) {
+	repositories := newTestRepositories(t)
+	repositories.createHostAndRepository(t)
+	client := &fakeRestic{probeError: errors.New("dial tcp: timeout")}
+	resticRepositories := newTestResticRepositoryService(t, repositories, client, &eventRecorder{})
+	resticRepositories.retryDelay = time.Hour
+	ctx := context.Background()
+	resticRepositories.Initialize(ctx, "ops", "nightly")
+
+	if _, err := resticRepositories.Update(ctx, "ops", "nightly", &model.UpdateResticRepositoryInput{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := resticRepositories.Update(ctx, "ops", "gone", &model.UpdateResticRepositoryInput{Path: "/x"}); err == nil {
+		t.Fatal("Update of an unknown repository succeeded")
+	}
+	if err := resticRepositories.Delete(ctx, "ops", "gone"); err == nil {
+		t.Fatal("Delete of an unknown repository succeeded")
+	}
+	if state := resticRepositories.storedState("ops", "nightly"); state.State != model.InitializationFailed || !strings.Contains(state.LastError, "timeout") {
+		t.Errorf("state after writes that brought no event = %+v, want still failed with its error", state)
+	}
+
+	if err := resticRepositories.Delete(ctx, "ops", "nightly"); err != nil {
+		t.Fatal(err)
+	}
+	if state := resticRepositories.storedState("ops", "nightly"); state.State != model.InitializationPending || state.LastError != "" {
+		t.Errorf("state after the delete = %+v, want none", state)
+	}
+}
+
+// A repository applied before its host (GitOps ordering) initializes once the host appears.
+func TestResticRepositoryServiceARepositoryWaitsForItsHost(t *testing.T) {
+	repositories := newTestRepositories(t)
+	repositories.createHostAndRepository(t)
+	ctx := context.Background()
+	if err := repositories.hosts.Delete(ctx, "ops", "storage"); err != nil {
+		t.Fatal(err)
+	}
+	client := &fakeRestic{probe: restic.ProbeReady}
+	resticRepositories := newTestResticRepositoryService(t, repositories, client, &eventRecorder{})
+	resticRepositories.retryDelay = time.Hour
+
+	resticRepositories.Initialize(ctx, "ops", "nightly")
+	if state := resticRepositories.storedState("ops", "nightly"); state.State != model.InitializationFailed || !strings.Contains(state.LastError, "host is missing") || state.NextAttempt == nil {
+		t.Fatalf("state without the host = %+v, want failed, naming the host, with a retry", state)
+	}
+
+	if _, err := repositories.hosts.Create(ctx, &model.CreateHostInput{Name: "storage", Namespace: "ops", BaseURL: "s3:http://storage:9000"}); err != nil {
+		t.Fatal(err)
+	}
+	resticRepositories.InitializeWaitingRepositories(ctx, "ops", "storage")
+	if state := resticRepositories.storedState("ops", "nightly"); state.State != model.InitializationReady {
+		t.Errorf("state once the host appeared = %+v, want ready", state)
+	}
+	resticRepositories.InitializeWaitingRepositories(ctx, "ops", "storage")
+	if len(client.opened) != 1 {
+		t.Errorf("restic opened %v, want one probe: a ready repository does not wait", client.opened)
+	}
+}
+
+func TestResticRepositoryServiceAChangedHostProbesItsRepositoriesAgain(t *testing.T) {
+	repositories := newTestRepositories(t)
+	repositories.createHostAndRepository(t)
+	client := &fakeRestic{probe: restic.ProbeReady}
+	resticRepositories := newTestResticRepositoryService(t, repositories, client, &eventRecorder{})
+	ctx := context.Background()
+	resticRepositories.Initialize(ctx, "ops", "nightly")
+	if _, err := repositories.hosts.Update(ctx, "ops", "storage", &model.UpdateHostInput{BaseURL: "s3:http://archive:9000"}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := resticRepositories.Get(ctx, "ops", "nightly"); err != nil || got.Initialization.State != model.InitializationPending {
+		t.Errorf("state at the new host URL before its probe = %+v, %v; want pending, not the old URL's ready", got, err)
+	}
+	client.probe = restic.ProbeWrongPassword // the new host URL holds another repository
+
+	resticRepositories.InitializeHostRepositories(ctx, "ops", "storage")
+	resticRepositories.InitializeHostRepositories(ctx, "ops", "other")
+
+	if state := resticRepositories.storedState("ops", "nightly"); state.State != model.InitializationFailed {
+		t.Errorf("state after the host change = %+v, want the new probe's failure", state)
+	}
+	if len(client.opened) != 2 {
+		t.Errorf("restic opened %v, want the repository probed again once, for its own host only", client.opened)
+	}
+	resticRepositories.cancelRetry("ops", "nightly")
+}
+
+// storedState is the repository's recorded initialization state, whatever URL it holds for.
+func (s *ResticRepositoryService) storedState(namespace, name string) model.Initialization {
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	if stored, found := s.states[namespace+"/"+name]; found {
+		return stored.state
+	}
+	return model.Initialization{State: model.InitializationPending}
 }

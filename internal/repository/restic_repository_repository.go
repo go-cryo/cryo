@@ -167,6 +167,9 @@ func (r *ResticRepositoryRepository) resolveViaHost(ctx context.Context, secret 
 		return nil, fmt.Errorf("invalid %s %q in secret %s/%s: %w", keyHostRef, hostRef, secret.Namespace, secret.Name, model.ErrInvalid)
 	}
 	host, err := r.hosts.Get(ctx, hostNamespace, hostName)
+	if errors.Is(err, model.ErrNotFound) {
+		err = model.ErrHostMissing
+	}
 	if err != nil {
 		return nil, fmt.Errorf("resolving host %s for repository %s/%s: %w", hostRef, secret.Namespace, secret.Name, err)
 	}

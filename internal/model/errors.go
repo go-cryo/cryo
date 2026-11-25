@@ -2,6 +2,7 @@ package model
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 )
 
@@ -15,6 +16,9 @@ var (
 	// ErrInProgress is work the controller started and has not finished, such as a repository it is
 	// still initializing.
 	ErrInProgress = errors.New("in progress")
+	// ErrHostMissing is a repository whose host Secret (HOST_REF) does not exist (yet); it is an
+	// ErrNotFound, but the repository itself exists.
+	ErrHostMissing = fmt.Errorf("the repository's host is missing: %w", ErrNotFound)
 )
 
 // ReferencedError is ErrReferenced naming the objects (namespace/name) that still reference the one a

@@ -376,7 +376,7 @@ func smtpSecurity(port int) smtp.Security {
 
 // watchChanges keeps the schedule and the repositories in step with the cluster: a backup job
 // ConfigMap that appears or changes is (re)scheduled, one that goes is unscheduled, and a repository
-// that appears or changes is initialized when restic finds nothing there.
+// that appears or changes, or whose host does, is initialized when restic finds nothing there.
 func watchChanges(watches *kubernetes.Informers, services *serviceLayer, backupScheduler *service.ScheduleService) error {
 	syncJob := func(namespace, name string) { backupScheduler.SyncJob(context.Background(), namespace, name) }
 	err := watches.Watch(kubernetes.ResourceBackupJobs, kubernetes.Handlers{
@@ -388,7 +388,19 @@ func watchChanges(watches *kubernetes.Informers, services *serviceLayer, backupS
 		return err
 	}
 	initialize := func(namespace, name string) { services.repositories.Initialize(context.Background(), namespace, name) }
-	return watches.Watch(kubernetes.ResourceRepositories, kubernetes.Handlers{OnAdd: initialize, OnUpdate: initialize})
+	if err := watches.Watch(kubernetes.ResourceRepositories, kubernetes.Handlers{OnAdd: initialize, OnUpdate: initialize}); err != nil {
+		return err
+	}
+	// A host that appears lets the repositories waiting for it initialize; a changed host re-probes all of
+	// its repositories at the new URL or with the new credentials.
+	return watches.Watch(kubernetes.ResourceHosts, kubernetes.Handlers{
+		OnAdd: func(namespace, name string) {
+			services.repositories.InitializeWaitingRepositories(context.Background(), namespace, name)
+		},
+		OnUpdate: func(namespace, name string) {
+			services.repositories.InitializeHostRepositories(context.Background(), namespace, name)
+		},
+	})
 }
 
 func newServices(options *applicationOptions, stores *providers, backupScheduler *service.ScheduleService, backupRuns *service.BackupRunService) (*serviceLayer, error) {
