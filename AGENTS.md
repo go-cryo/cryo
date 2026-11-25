@@ -1,4 +1,18 @@
-this is the cronjob we want to replace with this backup controller:
+# AGENTS.md
+
+Agent instructions for this repository are in [CLAUDE.md](CLAUDE.md) (architecture, commands, rules) and
+[ui/CLAUDE.md](ui/CLAUDE.md) (the UI). Release notes and the v0 to v1 changes:
+[docs/upgrading-to-v1.md](docs/upgrading-to-v1.md).
+
+## History: what cryo replaced
+
+The rest of this file is the historical reference cryo was built against: the Helm CronJob that did
+PVC backups before cryo, and the manifests that showed snapshot-and-restore on the development cluster.
+cryo's `pvc` backup type (`internal/service/backup_run_pvc.go`, `internal/client/workload/`) does the
+same steps (VolumeSnapshot, PVC restored from it, worker Job with restic, cleanup) without a shell
+orchestrator, and its worker deadline of 24 hours matches the CronJob's `activeDeadlineSeconds: 86400`.
+
+This is the CronJob cryo replaced:
 ```
 {{- range .Values.backupJobs }}
 ---
@@ -258,7 +272,7 @@ spec:
 {{- end }}
 ```
 
-Here we have the manifests that work for our development cluster for creating snapshots and mounting them to a new pvc to be mounted:
+The manifests that create a snapshot on the development cluster and mount it as a new PVC:
 
 ```
 apiVersion: v1
