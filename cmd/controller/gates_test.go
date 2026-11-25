@@ -23,6 +23,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/require"
 	batchv1 "k8s.io/api/batch/v1"
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -387,4 +388,54 @@ func TestARefusedDeleteAnswersConflictAndAFieldErrorNamesTheField(t *testing.T) 
 	require.Contains(t, badSchedule.body, `"schedule":"must be a valid cron expression`)
 	unknown := app.request(t, http.MethodPost, controller.BasePath+"/hosts", []byte(`{"name":"x","baseUrl":"/x","basicAuth":true}`), nil)
 	require.Equal(t, http.StatusBadRequest, unknown.status, "strict decoding refuses an unknown member")
+}
+
+// A run that ends changes no Kubernetes object any more (its Job completed before the run stopped being
+// active), yet the open job list must show its final state: the end of the active run is a change of its
+// own.
+func TestTheEndOfARunReachesTheLiveJobListWithoutAnInformerEvent(t *testing.T) {
+	t.Parallel()
+	app := newTestApplication(t, false)
+	app.seed(t)
+	ctx := t.Context()
+	runName := "cryo-pvc-nightly-20261125-003000"
+	started := fixedNow
+	app.runs.SetActive(&model.BackupRun{JobName: seededJobName, Namespace: testNamespace, Name: runName, Status: model.BackupRunStatusRunning, StartTime: &started})
+
+	url := "ws" + strings.TrimPrefix(app.http.URL, "http") + socketPath
+	connection, response, err := websocket.DefaultDialer.DialContext(ctx, url, http.Header{"Origin": {app.http.URL}})
+	require.NoError(t, err)
+	defer response.Body.Close()
+	defer connection.Close()
+	require.NoError(t, connection.WriteJSON(livewire.RequestFrame{ID: "1", Operation: livewire.OperationSubscribe, Target: "backupJobs"}))
+	// waitFor reads frames until one carries text, failing after five seconds.
+	waitFor := func(text string) {
+		t.Helper()
+		require.NoError(t, connection.SetReadDeadline(time.Now().Add(5*time.Second)))
+		for {
+			_, frame, err := connection.ReadMessage()
+			require.NoError(t, err, "no frame with %s", text)
+			if strings.Contains(string(frame), text) {
+				return
+			}
+		}
+	}
+	waitFor(`"status":"Running"`)
+
+	// the worker Job completes while the run is still active: its informer event re-runs a read that
+	// still answers the active run
+	_, err = app.clientSet.BatchV1().Jobs(testNamespace).Create(ctx, &batchv1.Job{
+		ObjectMeta: metav1.ObjectMeta{Name: runName, Namespace: testNamespace, Labels: map[string]string{
+			cryokubernetes.LabelBackupJob: seededJobName, cryokubernetes.LabelBackupJobNamespace: testNamespace,
+		}},
+		Status: batchv1.JobStatus{
+			StartTime:  &metav1.Time{Time: started},
+			Conditions: []batchv1.JobCondition{{Type: batchv1.JobComplete, Status: corev1.ConditionTrue, LastTransitionTime: metav1.Time{Time: started.Add(time.Minute)}}},
+		},
+	}, metav1.CreateOptions{})
+	require.NoError(t, err)
+	time.Sleep(300 * time.Millisecond) // the Job's event and its re-run are over
+
+	app.runs.ClearActive(testNamespace, seededJobName)
+	waitFor(`"status":"Succeeded"`)
 }

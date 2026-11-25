@@ -70,6 +70,7 @@ type application struct {
 	alerts         *service.AlertService // nil without SMTP_HOST
 	authentication *authentication.Authentication
 	idempotency    *livewireadapter.IdempotencyStore
+	runs           *repository.BackupRunRepository // the active runs, which the change feed cannot see
 	engine         *livewire.Engine
 	server         *server.Server
 }
@@ -120,7 +121,7 @@ func newApplication(ctx context.Context, options *applicationOptions) (*applicat
 		return nil, err
 	}
 
-	app := &application{watches: watches, idempotency: livewireadapter.NewIdempotencyStore()}
+	app := &application{watches: watches, idempotency: livewireadapter.NewIdempotencyStore(), runs: stores.runStore}
 	services, err := app.newBackupServices(options, stores)
 	if err != nil {
 		return nil, err
