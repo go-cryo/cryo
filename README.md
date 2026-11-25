@@ -98,6 +98,7 @@ Cryo is configured via environment variables:
 | `OIDC_SCOPES` | `openid,profile,email` | Comma-separated scopes |
 | `OIDC_ROLE` | | Role a user needs; empty lets every authenticated user in |
 | `OIDC_ROLE_PATH` | `realm_access.roles` | Claim path of the roles, e.g. `resource_access.<client>.roles` |
+| `OIDC_ALLOWED_EMAIL_DOMAINS` | | Comma-separated: admit only verified emails of these domains. The Google issuer needs it |
 | `SMTP_HOST` | | SMTP server for alert mails; empty disables alerting |
 | `SMTP_PORT` | `587` | SMTP port; `465` uses implicit TLS, `25` a plain relay, every other port requires STARTTLS |
 | `SMTP_USERNAME` | | SMTP username |
@@ -110,7 +111,7 @@ Cryo is configured via environment variables:
 ### Authentication
 
 - **Password login** (`AUTH_BASIC_ENABLED=true`): on the first start Cryo creates the admin user. Read its password with `kubectl get secret cryo-admin-credentials -o jsonpath='{.data.PASSWORD}' | base64 -d`.
-- **OIDC login** (`AUTH_OIDC_ENABLED=true`): authorization code flow with an optional role check (`OIDC_ROLE`, `OIDC_ROLE_PATH`). An unreachable identity provider never stops the controller or the backups: the discovery is retried, and the OIDC login answers 503 until it succeeds (`cryo_oidc_provider_ready` is 0 meanwhile).
+- **OIDC login** (`AUTH_OIDC_ENABLED=true`): authorization code flow with an optional role check (`OIDC_ROLE`, `OIDC_ROLE_PATH`) and email domain restriction (`OIDC_ALLOWED_EMAIL_DOMAINS`). An unreachable identity provider never stops the controller or the backups: the discovery is retried, and the OIDC login answers 503 until it succeeds (`cryo_oidc_provider_ready` is 0 meanwhile). An invalid OIDC configuration does not stop them either: the OIDC login stays off until a restart with a fixed configuration, `/auth/info` names the cause in `oidcDisabledReason`, and the `oidc.discovery` event records it with `oidc.classification: disabled`. The password login keeps working. The Google issuer (`https://accounts.google.com`) admits every Google account, so it needs `OIDC_ALLOWED_EMAIL_DOMAINS`, else the OIDC login stays off (Google's ID tokens carry no role claim for `OIDC_ROLE`).
 - **No login** (both `false`): every request acts as an anonymous operator. Use it only behind your own access control, such as `kubectl port-forward` or an authenticating proxy.
 
 Sessions are kept in the controller's memory in the cookie `__Host-cryo_session` (`cryo_session` with `DEV=true`). A controller restart logs everyone out.

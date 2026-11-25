@@ -33,22 +33,26 @@ var oidcRouteSuffixes = []string{"/login", "/callback", "/logout", "/frontchanne
 
 // OIDCOptions configures the OIDC login.
 type OIDCOptions struct {
-	Issuer       string       // required
-	ClientID     string       // required
-	ClientSecret string       // required
-	RedirectURI  string       // required: ends with /auth/oidc/callback, the external URL is what precedes it
-	Scopes       []string     // default openid, profile, email
-	Role         string       // optional: the role every user needs
-	RolePath     string       // where Role is looked up: realm_access.roles, resource_access.<client>.roles or a claims path
-	HTTPClient   *http.Client // optional: discovery, token exchange and JWKS; default 10 s timeout
+	Issuer       string   // required
+	ClientID     string   // required
+	ClientSecret string   // required
+	RedirectURI  string   // required: ends with /auth/oidc/callback, the external URL is what precedes it
+	Scopes       []string // default openid, profile, email
+	Role         string   // optional: the role every user needs
+	RolePath     string   // where Role is looked up: realm_access.roles, resource_access.<client>.roles or a claims path
+	// AllowedEmailDomains optionally admits only verified emails of these domains; the Google issuer needs it
+	// or Role, since it admits every Google account otherwise.
+	AllowedEmailDomains []string
+	HTTPClient          *http.Client // optional: discovery, token exchange and JWKS; default 10 s timeout
 }
 
 // lazyOIDC is the OIDC provider, built in the background: discovery needs the identity provider, and
-// backups must never depend on it (RES-007). New refuses invalid options; every discovery failure after
-// that is retried, and until one attempt succeeded the OIDC routes answer 503 while the password login and
-// the backups keep working.
+// backups must never depend on it (RES-007). Invalid options disable the OIDC login for the process's
+// lifetime; every discovery failure is retried. Until one attempt succeeded, the OIDC routes answer 503
+// while the password login and the backups keep working.
 type lazyOIDC struct {
 	options           oidc.Options
+	disabled          error // the invalid configuration that turned the OIDC login off, nil when valid
 	emitter           wideevent.Emitter
 	transport         *outageTransport
 	handlers          atomic.Pointer[map[string]http.Handler] // the provider's routes by path, nil before discovery
@@ -65,13 +69,16 @@ const (
 	discoveryConfiguration discoveryOutcome = "configuration" // answered, but unusable: retried at the maximum delay
 )
 
-func newLazyOIDC(options *OIDCOptions, store *session.Store, emitter wideevent.Emitter, observer auth.Observer) (*lazyOIDC, error) {
-	if err := requireOIDCOptions(options); err != nil {
-		return nil, err
-	}
+// classificationDisabled is the classification of invalid options on their one oidc.discovery event: no
+// discovery is attempted.
+const classificationDisabled = "disabled"
+
+// newLazyOIDC builds the provider's options and validates them; invalid ones disable the OIDC login
+// instead of failing, so a configuration error never stops the backups.
+func newLazyOIDC(options *OIDCOptions, store *session.Store, emitter wideevent.Emitter, observer auth.Observer) *lazyOIDC {
 	externalURL, found := strings.CutSuffix(options.RedirectURI, oidcCallbackPath)
-	if !found || externalURL == "" {
-		return nil, errors.New("authentication: OIDC_REDIRECT_URI must be an absolute URL ending with " + oidcCallbackPath)
+	if !found {
+		externalURL = ""
 	}
 	client := &http.Client{Timeout: 10 * time.Second} // the library's default
 	if options.HTTPClient != nil {
@@ -85,31 +92,49 @@ func newLazyOIDC(options *OIDCOptions, store *session.Store, emitter wideevent.E
 	client.Transport = transport
 	lazy := &lazyOIDC{
 		options: oidc.Options{
-			Name:         oidcName,
-			Issuer:       options.Issuer,
-			ClientID:     options.ClientID,
-			ClientSecret: options.ClientSecret,
-			Scopes:       options.Scopes,
-			ExternalURL:  externalURL,
-			PathPrefix:   oidcPathPrefix,
-			Sessions:     store,
-			HTTPClient:   client,
-			OnLogin:      requireRole(options.Role, options.RolePath, options.ClientID),
-			Observer:     observer,
+			Name:                oidcName,
+			Issuer:              options.Issuer,
+			ClientID:            options.ClientID,
+			ClientSecret:        options.ClientSecret,
+			Scopes:              options.Scopes,
+			ExternalURL:         externalURL,
+			PathPrefix:          oidcPathPrefix,
+			Sessions:            store,
+			HTTPClient:          client,
+			AllowedEmailDomains: options.AllowedEmailDomains,
+			OnLogin:             requireRole(options.Role, options.RolePath, options.ClientID),
+			Observer:            observer,
 		},
 		emitter:           emitter,
 		transport:         transport,
 		retryDelay:        discoveryRetryDelay,
 		maximumRetryDelay: discoveryMaximumRetryDelay,
 	}
-	// oidc.New validates every option before its first network call, which a cancelled context fails at
-	// once: an error that is not the cancellation is an invalid option.
+	lazy.disabled = validateOIDCOptions(options, &lazy.options)
+	return lazy
+}
+
+// validateOIDCOptions names the first invalid option. Last it runs oidc.New's validation alone: it checks
+// every option before its first network call, which a cancelled context fails at once, so an error that
+// is not the cancellation is an invalid option.
+func validateOIDCOptions(options *OIDCOptions, resolved *oidc.Options) error {
+	if err := requireOIDCOptions(options); err != nil {
+		return err
+	}
+	if resolved.ExternalURL == "" {
+		return errors.New("OIDC_REDIRECT_URI must be an absolute URL ending with " + oidcCallbackPath)
+	}
 	cancelled, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := oidc.New(cancelled, &lazy.options); !errors.Is(err, context.Canceled) {
-		return nil, fmt.Errorf("authentication: invalid OIDC configuration (OIDC_ISSUER, OIDC_SCOPES, OIDC_REDIRECT_URI): %w", err)
+	_, err := oidc.New(cancelled, resolved)
+	switch {
+	case errors.Is(err, context.Canceled):
+		return nil
+	case resolved.Issuer == oidc.GoogleIssuer && resolved.OnLogin == nil && len(resolved.AllowedEmailDomains) == 0:
+		return fmt.Errorf("the Google issuer admits every Google account: set OIDC_ALLOWED_EMAIL_DOMAINS: %w", err)
+	default:
+		return fmt.Errorf("invalid OIDC configuration (OIDC_ISSUER, OIDC_SCOPES, OIDC_REDIRECT_URI, OIDC_ALLOWED_EMAIL_DOMAINS): %w", err)
 	}
-	return lazy, nil
 }
 
 func requireOIDCOptions(options *OIDCOptions) error {
@@ -123,7 +148,7 @@ func requireOIDCOptions(options *OIDCOptions) error {
 	}
 	if len(missing) > 0 {
 		slices.Sort(missing)
-		return fmt.Errorf("authentication: the OIDC login needs %s", strings.Join(missing, ", "))
+		return fmt.Errorf("the OIDC login needs %s", strings.Join(missing, ", "))
 	}
 	return nil
 }
@@ -158,13 +183,14 @@ func (l *lazyOIDC) routes() []auth.Route {
 func (l *lazyOIDC) serve(path string, writer http.ResponseWriter, request *http.Request) {
 	handlers := l.handlers.Load()
 	if handlers == nil {
+		answer := auth.ErrorResponse{Code: "oidc_unavailable", Message: "The identity provider cannot be reached yet. Try again later."}
+		if l.disabled != nil {
+			answer = auth.ErrorResponse{Code: "oidc_disabled", Message: "The OIDC login is off: its configuration is invalid."}
+		}
 		writer.Header().Set("Content-Type", "application/json")
 		writer.Header().Set("Cache-Control", "no-store")
 		writer.WriteHeader(http.StatusServiceUnavailable)
-		_ = json.NewEncoder(writer).Encode(auth.ErrorResponse{ // the client hung up: nothing left to do
-			Code:    "oidc_unavailable",
-			Message: "The identity provider cannot be reached yet. Try again later.",
-		})
+		_ = json.NewEncoder(writer).Encode(answer) // the client hung up: nothing left to do
 		return
 	}
 	handler, found := (*handlers)[path]
@@ -177,8 +203,17 @@ func (l *lazyOIDC) serve(path string, writer http.ResponseWriter, request *http.
 
 // run builds the provider, retrying every failed discovery until one succeeds or ctx ends: an outage with
 // a delay that doubles up to the maximum, a configuration error (no discovery document, an issuer
-// mismatch, insecure endpoints) at the maximum, since only a fix at the identity provider helps.
+// mismatch, insecure endpoints) at the maximum, since only a fix at the identity provider helps. Invalid
+// options are reported once: only a restart with fixed ones helps.
 func (l *lazyOIDC) run(ctx context.Context) {
+	if l.disabled != nil {
+		wideevent.Begin(l.emitter, "oidc.discovery").
+			String("oidc.issuer", l.options.Issuer).
+			String("oidc.classification", classificationDisabled).
+			Failure(l.disabled).
+			Emit()
+		return
+	}
 	delay := l.retryDelay
 	for attempt := 1; ; attempt++ {
 		wait := delay

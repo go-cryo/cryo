@@ -43,6 +43,7 @@ const layout = computed(() => (info.value?.passwordEnabled === false ? 'provider
     <template #logo><Brand :name="t('app.name')" /></template>
     <template #after>
       <Banner v-if="failed" variant="danger">{{ t('app.authInfoFailed') }}</Banner>
+      <Banner v-else-if="info?.oidcDisabledReason" variant="warning">{{ t('app.oidcDisabled') }}</Banner>
       <Banner v-else-if="info?.oidcEnabled && !info.oidcAvailable" variant="warning">{{ t('app.oidcUnavailable') }}</Banner>
     </template>
   </LoginPage>

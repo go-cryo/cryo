@@ -43,8 +43,10 @@ type Authentication struct {
 	guard    *session.Guard     // nil while authentication is off
 }
 
-// New builds the session store, the enabled providers and the Guard. The OIDC provider is built by Run.
-// With both logins off, authentication is off: every request acts as the anonymous operator.
+// New builds the session store, the enabled providers and the Guard. The OIDC provider is built by Run;
+// invalid OIDC options do not fail New but turn the OIDC login off (/auth/info and the oidc.discovery event name why), so they never
+// stop the backups. With both logins off, authentication is off: every request acts as the anonymous
+// operator.
 func New(options *Options) (*Authentication, error) {
 	if options == nil {
 		return nil, errors.New("authentication: options are required")
@@ -74,9 +76,7 @@ func New(options *Options) (*Authentication, error) {
 		refreshers = append(refreshers, authentication.password) // a deleted user or changed password ends the session
 	}
 	if options.OIDC != nil {
-		if authentication.oidc, err = newLazyOIDC(options.OIDC, store, options.Emitter, options.Observer); err != nil {
-			return nil, err
-		}
+		authentication.oidc = newLazyOIDC(options.OIDC, store, options.Emitter, options.Observer)
 	}
 	authentication.guard, err = session.NewGuard(&session.GuardOptions{Store: store, Refreshers: refreshers, Observer: options.Observer})
 	if err != nil {
@@ -157,6 +157,9 @@ type Info struct {
 	OIDCEnabled     bool   `json:"oidcEnabled"`
 	OIDCAvailable   bool   `json:"oidcAvailable"` // false while discovery has not succeeded: the OIDC login answers 503
 	OIDCLoginURL    string `json:"oidcLoginUrl,omitempty"`
+	// OIDCDisabledReason names the invalid configuration that turned the enabled OIDC login off until a
+	// restart with a fixed one.
+	OIDCDisabledReason string `json:"oidcDisabledReason,omitempty"`
 }
 
 func (a *Authentication) info(writer http.ResponseWriter, _ *http.Request) {
@@ -164,6 +167,9 @@ func (a *Authentication) info(writer http.ResponseWriter, _ *http.Request) {
 	if info.OIDCEnabled {
 		info.OIDCAvailable = a.oidc.ready()
 		info.OIDCLoginURL = oidcLoginPath
+		if a.oidc.disabled != nil {
+			info.OIDCDisabledReason = a.oidc.disabled.Error()
+		}
 	}
 	writer.Header().Set("Content-Type", "application/json")
 	writer.Header().Set("Cache-Control", "no-store")

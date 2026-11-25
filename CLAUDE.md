@@ -197,10 +197,11 @@ Environment variables via `github.com/govengers/config/v2`, bound into `Configur
 | `AUTH_ADMIN_SECRET_NAME` | `cryo-admin-credentials` | Admin user Secret |
 | `AUTH_SESSION_SECRET_NAME` | `cryo-session-keys` | Session encryption key Secret |
 | `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | | Required with OIDC; the issuer must be https; the secret is `Sensitive()` |
-| `OIDC_REDIRECT_URI` | | Absolute URL ending with `/auth/oidc/callback`, else the start fails |
+| `OIDC_REDIRECT_URI` | | Absolute URL ending with `/auth/oidc/callback`. An invalid OIDC configuration never fails the start: it turns the OIDC login off (`/auth/info` `oidcDisabledReason`, `oidc.discovery` classification `disabled`) |
 | `OIDC_SCOPES` | `openid,profile,email` | Comma-separated list |
 | `OIDC_ROLE` | | Required role; empty allows every user |
 | `OIDC_ROLE_PATH` | `realm_access.roles` | `realm_access.roles`, `resource_access.<client>.roles` or any claim path |
+| `OIDC_ALLOWED_EMAIL_DOMAINS` | | Comma-separated email domains; the Google issuer needs it |
 | `SMTP_HOST` | | SMTP server for alert mails; empty disables alerting |
 | `SMTP_PORT` | `587` | SMTP port; `465` uses implicit TLS, `25` a plain relay, every other port requires STARTTLS |
 | `SMTP_USERNAME` | | SMTP username |

@@ -21,6 +21,7 @@ import (
 
 	"github.com/govengers/auth"
 	wideevent "github.com/govengers/wide-event-logger"
+	"k8s.io/client-go/kubernetes/fake"
 )
 
 const (
@@ -340,36 +341,102 @@ func TestOIDCRouteSuffixesMatchTheProvider(t *testing.T) {
 	}
 }
 
-func TestNewRefusesAnInvalidOIDCConfiguration(t *testing.T) {
+func TestAnInvalidOIDCConfigurationTurnsOnlyTheOIDCLoginOff(t *testing.T) {
 	valid := OIDCOptions{
 		Issuer: "https://issuer.example.com", ClientID: "cryo", ClientSecret: "secret",
 		RedirectURI: "https://cryo.example.com" + oidcCallbackPath,
 	}
 	testCases := []struct {
-		name      string
-		change    func(options *OIDCOptions)
-		wantError string // a part of the message: the variable to fix
+		name       string
+		change     func(options *OIDCOptions)
+		wantReason string // a part of the reason: the variable to fix
 	}{
-		{name: "redirect URI with another callback", change: func(options *OIDCOptions) { options.RedirectURI = "https://cryo.example.com/oidc/callback" }, wantError: "OIDC_REDIRECT_URI"},
-		{name: "relative redirect URI", change: func(options *OIDCOptions) { options.RedirectURI = oidcCallbackPath }, wantError: "OIDC_REDIRECT_URI"},
-		{name: "plain http issuer off loopback", change: func(options *OIDCOptions) { options.Issuer = "http://issuer.example.com" }, wantError: "OIDC_ISSUER"},
-		{name: "issuer is no URL", change: func(options *OIDCOptions) { options.Issuer = "issuer.example.com" }, wantError: "OIDC_ISSUER"},
-		{name: "missing client ID and secret", change: func(options *OIDCOptions) { options.ClientID, options.ClientSecret = "", "" }, wantError: "OIDC_CLIENT_ID, OIDC_CLIENT_SECRET"},
-		{name: "missing issuer", change: func(options *OIDCOptions) { options.Issuer = "" }, wantError: "OIDC_ISSUER"},
-		{name: "scope with a space", change: func(options *OIDCOptions) { options.Scopes = []string{"openid email"} }, wantError: "OIDC_SCOPES"},
+		{name: "redirect URI with another callback", change: func(options *OIDCOptions) { options.RedirectURI = "https://cryo.example.com/oidc/callback" }, wantReason: "OIDC_REDIRECT_URI"},
+		{name: "relative redirect URI", change: func(options *OIDCOptions) { options.RedirectURI = oidcCallbackPath }, wantReason: "OIDC_REDIRECT_URI"},
+		{name: "plain http issuer off loopback", change: func(options *OIDCOptions) { options.Issuer = "http://issuer.example.com" }, wantReason: "OIDC_ISSUER"},
+		{name: "issuer is no URL", change: func(options *OIDCOptions) { options.Issuer = "issuer.example.com" }, wantReason: "OIDC_ISSUER"},
+		{name: "missing client ID and secret", change: func(options *OIDCOptions) { options.ClientID, options.ClientSecret = "", "" }, wantReason: "OIDC_CLIENT_ID, OIDC_CLIENT_SECRET"},
+		{name: "missing issuer", change: func(options *OIDCOptions) { options.Issuer = "" }, wantReason: "OIDC_ISSUER"},
+		{name: "scope with a space", change: func(options *OIDCOptions) { options.Scopes = []string{"openid email"} }, wantReason: "OIDC_SCOPES"},
+		{name: "Google without a role or domains", change: func(options *OIDCOptions) { options.Issuer = "https://accounts.google.com" }, wantReason: "set OIDC_ALLOWED_EMAIL_DOMAINS"},
 	}
 	for _, testCase := range testCases {
 		t.Run(testCase.name, func(t *testing.T) {
 			options := valid
 			testCase.change(&options)
-			_, err := New(&Options{OIDC: &options, EncryptionKey: testEncryptionKey()})
-			if err == nil || !strings.Contains(err.Error(), testCase.wantError) {
-				t.Fatalf("New error = %v, want one naming %s", err, testCase.wantError)
-			}
+			events := &recordedEvents{}
+			clientset := fake.NewClientset(adminSecret(legacyDefaultHash))
+			var authentication *Authentication
+			server := startServer(t, func(string) *Authentication {
+				var err error
+				authentication, err = New(&Options{
+					PasswordEnabled: true,
+					Users:           newTestUsers(t, clientset),
+					OIDC:            &options,
+					EncryptionKey:   testEncryptionKey(),
+					InsecureCookie:  true,
+					Emitter:         events.emitter(),
+				})
+				if err != nil {
+					t.Fatalf("New: %v, want the OIDC login turned off instead", err)
+				}
+				return authentication
+			})
+
+			assertOIDCLoginOff(t, server, authentication, events, testCase.wantReason)
 		})
 	}
-	if _, err := New(&Options{OIDC: &valid, EncryptionKey: testEncryptionKey()}); err != nil {
-		t.Fatalf("New with a valid configuration of an unreachable issuer: %v", err)
+}
+
+// assertOIDCLoginOff runs Run and checks that only the OIDC login is off: one disabled oidc.discovery
+// event, /auth/info naming wantReason, the OIDC routes 503 oidc_disabled, the password login working.
+func assertOIDCLoginOff(t *testing.T, server *testServer, authentication *Authentication, events *recordedEvents, wantReason string) {
+	t.Helper()
+	if err := authentication.Run(t.Context()); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if classifications := events.classifications(); !slices.Equal(classifications, []any{classificationDisabled}) {
+		t.Fatalf("oidc.discovery classifications = %v, want one disabled", classifications)
+	}
+	if outcomes := events.outcomes("oidc.discovery"); !slices.Equal(outcomes, []any{wideevent.OutcomeFailure}) {
+		t.Fatalf("oidc.discovery outcomes = %v", outcomes)
+	}
+	var info Info
+	status, body := server.do(t, http.MethodGet, "/auth/info", "")
+	if err := json.Unmarshal([]byte(body), &info); err != nil || status != http.StatusOK || !info.OIDCEnabled || info.OIDCAvailable || !strings.Contains(info.OIDCDisabledReason, wantReason) {
+		t.Fatalf("/auth/info = %d %s, want OIDC unavailable with a reason naming %s", status, body, wantReason)
+	}
+	if status, body := server.do(t, http.MethodGet, oidcLoginPath, ""); status != http.StatusServiceUnavailable || !strings.Contains(body, `"oidc_disabled"`) {
+		t.Fatalf("OIDC login = %d %s, want 503 oidc_disabled", status, body)
+	}
+	if authentication.OIDCReady() {
+		t.Fatal("OIDCReady with an invalid configuration")
+	}
+	if status := server.login(t, "admin", legacyPassword); status != http.StatusOK {
+		t.Fatalf("password login beside the disabled OIDC login: %d, want 200", status)
+	}
+}
+
+func TestAValidOIDCConfigurationIsNotDisabled(t *testing.T) {
+	valid := OIDCOptions{
+		Issuer: "https://issuer.example.com", ClientID: "cryo", ClientSecret: "secret",
+		RedirectURI: "https://cryo.example.com" + oidcCallbackPath,
+	}
+	google := valid
+	google.Issuer = "https://accounts.google.com"
+	googleWithDomains, googleWithRole := google, google
+	googleWithDomains.AllowedEmailDomains = []string{"example.com"}
+	googleWithRole.Role, googleWithRole.RolePath = "cryo-admin", "groups"
+	for name, options := range map[string]OIDCOptions{"unreachable issuer": valid, "Google with email domains": googleWithDomains, "Google with a role": googleWithRole} {
+		t.Run(name, func(t *testing.T) {
+			authentication, err := New(&Options{OIDC: &options, EncryptionKey: testEncryptionKey()})
+			if err != nil {
+				t.Fatalf("New: %v", err)
+			}
+			if err := authentication.oidc.disabled; err != nil {
+				t.Fatalf("OIDC login turned off: %v", err)
+			}
+		})
 	}
 }
 

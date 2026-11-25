@@ -41,20 +41,36 @@ A failed login answers 401 `{"code": "invalid_credentials"}`. Logging in by emai
 **Change:** scripts that log in through the API use the new routes. An Ingress that routes only
 `/api` to cryo must also route `/auth`.
 
-### 3. OIDC_REDIRECT_URI must end with `/auth/oidc/callback`
+### 3. OIDC: the redirect URI rule, and Google needs a restriction
 
-The controller refuses to start when `OIDC_REDIRECT_URI` is not an absolute URL ending with
-`/auth/oidc/callback`. The old library's default callback was the same path, so the identity provider
-needs no change. Missing `OIDC_ISSUER`, `OIDC_CLIENT_ID` or `OIDC_CLIENT_SECRET`, an issuer that is not
-https, or invalid scopes also refuse the start.
+`OIDC_REDIRECT_URI` must be an absolute URL ending with `/auth/oidc/callback`. The old library's
+default callback was the same path, so the identity provider needs no change.
 
-The opposite holds for an unreachable identity provider: the controller starts, backups run, and the
-discovery is retried (outages with a doubling delay up to 5 minutes, configuration errors every
-5 minutes). Meanwhile `/auth/info` answers `oidcAvailable: false` and the OIDC routes answer
+The Google issuer (`https://accounts.google.com`) admits every Google account, so v1 refuses it without
+a restriction: set `OIDC_ALLOWED_EMAIL_DOMAINS` (new, comma-separated, e.g. `example.com`; a Workspace
+domain must also be the account's `hd` claim). `OIDC_ROLE` passes the check too, but Google's ID tokens
+carry no role claim, so it refuses every account. A v0 setup with Google and an empty `OIDC_ROLE`
+admitted every Google account; after the upgrade its OIDC login is off until
+`OIDC_ALLOWED_EMAIL_DOMAINS` is set.
+
+An invalid OIDC configuration never stops the controller: the backups and the password login keep
+running, and only the OIDC login is off until a restart with a fixed configuration. Invalid means a
+redirect URI against the rule above, a missing `OIDC_ISSUER`, `OIDC_CLIENT_ID` or `OIDC_CLIENT_SECRET`,
+an issuer that is not https, invalid scopes or the unrestricted Google issuer. Then:
+
+- `/auth/info` answers `oidcAvailable: false` and `oidcDisabledReason` names the variable to fix;
+- the OIDC routes answer 503 `{"code": "oidc_disabled"}`;
+- the `oidc.discovery` event records the cause with `oidc.classification: disabled`;
+- `cryo_oidc_provider_ready` stays 0, and the login page says single sign-on is turned off.
+
+An unreachable identity provider is no configuration error: the discovery is retried (outages with a
+doubling delay up to 5 minutes, configuration errors at the identity provider every 5 minutes).
+Meanwhile `/auth/info` answers `oidcAvailable: false` and the OIDC routes answer
 503 `{"code": "oidc_unavailable"}`.
 
-**Change:** check the value, for example
-`OIDC_REDIRECT_URI: https://cryo.example.com/auth/oidc/callback`.
+**Change:** check the redirect URI, for example
+`OIDC_REDIRECT_URI: https://cryo.example.com/auth/oidc/callback`. With Google, set
+`OIDC_ALLOWED_EMAIL_DOMAINS`. After the rollout, check that `cryo_oidc_provider_ready` is 1.
 
 ### 4. API wire format
 

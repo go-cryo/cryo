@@ -57,6 +57,7 @@ type Configuration struct {
 	OIDCScopes          []string
 	OIDCRole            string
 	OIDCRolePath        string
+	OIDCEmailDomains    []string
 	SessionSecretName   string
 	SMTPHost            string
 	SMTPPort            int
@@ -184,6 +185,7 @@ func configurationValues(configuration *Configuration) []config.Value {
 		config.StringArray("OIDC_SCOPES").Default([]string{"openid", "profile", "email"}).Into(&configuration.OIDCScopes),
 		config.String("OIDC_ROLE").Default("").Into(&configuration.OIDCRole),
 		config.String("OIDC_ROLE_PATH").Default("realm_access.roles").Into(&configuration.OIDCRolePath),
+		config.StringArray("OIDC_ALLOWED_EMAIL_DOMAINS").Default([]string{}).Into(&configuration.OIDCEmailDomains),
 		config.String("AUTH_SESSION_SECRET_NAME").Default("cryo-session-keys").Into(&configuration.SessionSecretName),
 		// Alert mails, off while SMTP_HOST is empty
 		config.String("SMTP_HOST").Default("").Into(&configuration.SMTPHost),

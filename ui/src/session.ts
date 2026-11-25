@@ -16,6 +16,8 @@ export interface AuthInfo {
   oidcEnabled: boolean
   oidcAvailable: boolean
   oidcLoginUrl?: string | undefined
+  /** Set when the OIDC configuration is invalid: the OIDC login stays off until a restart with a fixed one. */
+  oidcDisabledReason?: string | undefined
 }
 
 export async function readAuthInfo(): Promise<AuthInfo> {

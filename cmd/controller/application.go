@@ -462,13 +462,14 @@ func newAuthentication(ctx context.Context, options *applicationOptions) (*authe
 	}
 	if configuration.OIDCEnabled {
 		authenticationOptions.OIDC = &authentication.OIDCOptions{
-			Issuer:       configuration.OIDCIssuer,
-			ClientID:     configuration.OIDCClientID,
-			ClientSecret: configuration.OIDCClientSecret,
-			RedirectURI:  configuration.OIDCRedirectURI,
-			Scopes:       configuration.OIDCScopes,
-			Role:         configuration.OIDCRole,
-			RolePath:     configuration.OIDCRolePath,
+			Issuer:              configuration.OIDCIssuer,
+			ClientID:            configuration.OIDCClientID,
+			ClientSecret:        configuration.OIDCClientSecret,
+			RedirectURI:         configuration.OIDCRedirectURI,
+			Scopes:              configuration.OIDCScopes,
+			Role:                configuration.OIDCRole,
+			RolePath:            configuration.OIDCRolePath,
+			AllowedEmailDomains: configuration.OIDCEmailDomains,
 		}
 	}
 	sessionKeys, err := repository.NewSessionKeyRepository(&repository.SessionKeyRepositoryOptions{
