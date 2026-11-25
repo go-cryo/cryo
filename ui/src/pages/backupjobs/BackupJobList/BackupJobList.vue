@@ -107,7 +107,8 @@ const repository = (ref: string): RouteLocationRaw => { const [namespace = '', n
           <span v-else class="never">{{ t('backupjobs.list.never') }}</span>
         </template>
         <template #cell-type="{ row }"><Badge>{{ t(`backupjobs.job.types.${row.type}`) }}</Badge></template>
-        <template #cell-repositoryRef="{ row }"><RouterLink :to="repository(row.repositoryRef)">{{ row.repositoryRef }}</RouterLink></template>
+        <!-- A long reference breaks after the namespace, never inside a name. -->
+        <template #cell-repositoryRef="{ row }"><RouterLink :to="repository(row.repositoryRef)" class="ref"><template v-for="(part, index) in row.repositoryRef.split('/')" :key="index"><template v-if="index > 0">/<wbr></template><span>{{ part }}</span></template></RouterLink></template>
         <template #cell-schedule="{ row }"><code>{{ row.schedule }}</code></template>
         <template #cell-nextRun="{ row }">
           <Badge v-if="row.suspend" variant="neutral">{{ t('backupjobs.job.suspended') }}</Badge>
@@ -128,6 +129,9 @@ const repository = (ref: string): RouteLocationRaw => { const [namespace = '', n
 .toolbar { display: flex; flex-wrap: wrap; gap: var(--ui-space-3); }
 .search { flex: 0 1 24rem; }
 .name { font-weight: var(--ui-weight-medium); }
-.run { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--ui-space-2); }
+/* The run's state over its age, in every row alike, rather than side by side where the column allows. */
+.run { display: inline-flex; flex-direction: column; align-items: flex-start; gap: var(--ui-space-1); }
+.run time { color: var(--ui-muted); font-size: var(--ui-text-xs); }
+.ref span, code, time { white-space: nowrap; }
 .never { color: var(--ui-muted); }
 </style>
