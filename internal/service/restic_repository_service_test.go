@@ -12,6 +12,7 @@ import (
 	"github.com/go-cryo/cryo/internal/client/restic"
 	"github.com/go-cryo/cryo/internal/model"
 	wideevent "github.com/govengers/wide-event-logger"
+	"github.com/stretchr/testify/require"
 )
 
 // fakeRestic answers Probe with probe (or probeError), Snapshots and Browse with readError when it is
@@ -280,13 +281,10 @@ func TestResticRepositoryServiceInitializeTimesOutAndRetries(t *testing.T) {
 		t.Errorf("first attempt %v, want a failure that records the timeout", first)
 	}
 
-	deadline := time.Now().Add(5 * time.Second)
-	for resticRepositories.storedState("ops", "nightly").State != model.InitializationReady {
-		if time.Now().After(deadline) {
-			t.Fatal("the repository was never initialized after the backend came back")
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+	require.Eventually(t, func() bool {
+		return resticRepositories.storedState("ops", "nightly").State == model.InitializationReady
+	},
+		5*time.Second, 5*time.Millisecond, "the repository was never initialized after the backend came back")
 	events.mutex.Lock()
 	attempts := len(events.events)
 	events.mutex.Unlock()
@@ -300,9 +298,13 @@ func TestResticRepositoryServiceDoesNotRetryAGoneRepository(t *testing.T) {
 	resticRepositories := newTestResticRepositoryService(t, newTestRepositories(t), &fakeRestic{probe: restic.ProbeReady}, events)
 	resticRepositories.retryDelay = time.Millisecond
 	resticRepositories.Initialize(context.Background(), "ops", "gone")
-	time.Sleep(50 * time.Millisecond)
 	if fields := events.only(t); fields["repository"].(map[string]any)["retry_in"] != nil {
 		t.Errorf("event %v schedules a retry for a repository that does not exist", fields)
+	}
+	resticRepositories.mutex.Lock()
+	defer resticRepositories.mutex.Unlock()
+	if pending := len(resticRepositories.retries); pending != 0 {
+		t.Errorf("%d retries pending for a repository that does not exist", pending)
 	}
 }
 
