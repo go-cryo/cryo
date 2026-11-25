@@ -16,6 +16,7 @@ import Button from '@/ui/Button/Button.vue'
 import Card from '@/ui/Card/Card.vue'
 import Dialog from '@/ui/Dialog/Dialog.vue'
 import EmptyState from '@/ui/EmptyState/EmptyState.vue'
+import Facts from '@/ui/Facts/Facts.vue'
 import Icon from '@/ui/Icon/Icon.vue'
 import Page from '@/ui/Page/Page.vue'
 import PageHeader from '@/ui/PageHeader/PageHeader.vue'
@@ -176,7 +177,7 @@ useAgentAction(deleteBackupJob, () => remove())
       <Banner v-if="stale" icon="clock">{{ t('ui.stale') }}</Banner>
       <div class="columns">
         <Card :title="t('backupjobs.detail.configuration')" as="section">
-          <dl class="facts">
+          <Facts>
             <dt>{{ f('schedule') }}</dt><dd><code>{{ job.schedule }}</code></dd>
             <dt>{{ f('nextRun') }}</dt>
             <dd>
@@ -191,12 +192,12 @@ useAgentAction(deleteBackupJob, () => remove())
             <dd>{{ job.deadlineSeconds ? `${formatSpan(job.deadlineSeconds)} (${t('backupjobs.job.seconds', { n: job.deadlineSeconds })})` : t('backupjobs.detail.fromSettings') }}</dd>
             <dt>{{ f('image') }}</dt><dd>{{ job.image || t('backupjobs.job.defaultValue') }}</dd>
             <dt>{{ t('backupjobs.detail.created') }}</dt><dd>{{ formatDateTime(job.createdAt, locale) }}</dd>
-          </dl>
+          </Facts>
         </Card>
         <Card :title="t(`backupjobs.detail.source.${job.type}`)" as="section">
-          <dl class="facts">
+          <Facts>
             <template v-for="[label, value] in source" :key="label"><dt>{{ label }}</dt><dd>{{ value }}</dd></template>
-          </dl>
+          </Facts>
         </Card>
       </div>
 
@@ -221,13 +222,13 @@ useAgentAction(deleteBackupJob, () => remove())
     </template>
 
     <Sheet v-model="sheetOpen" :title="shownRun?.name ?? ''">
-      <dl v-if="shownRun" class="facts">
+      <Facts v-if="shownRun">
         <dt>{{ t('backupjobs.detail.runs.status') }}</dt>
         <dd><Badge :variant="runTone[shownRun.status]" dot>{{ t(`backupjobs.job.runStatus.${shownRun.status}`) }}</Badge></dd>
         <dt>{{ t('backupjobs.detail.runs.started') }}</dt><dd>{{ shownRun.startTime ? formatDateTime(shownRun.startTime, locale) : '' }}</dd>
         <dt>{{ t('backupjobs.detail.runs.ended') }}</dt><dd>{{ shownRun.endTime ? formatDateTime(shownRun.endTime, locale) : t('backupjobs.detail.runs.notEnded') }}</dd>
         <dt>{{ t('backupjobs.detail.runs.duration') }}</dt><dd>{{ runDuration(shownRun, now) }}</dd>
-      </dl>
+      </Facts>
       <template v-if="shownRun?.message">
         <h3 class="sheet-heading">{{ t('backupjobs.detail.runs.message') }}</h3>
         <pre class="message">{{ shownRun.message }}</pre>
@@ -248,9 +249,6 @@ useAgentAction(deleteBackupJob, () => remove())
 /* Configuration and source side by side, the runs below at full width: a Table under 48rem of its own width turns into cards. */
 .columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr)); gap: var(--ui-space-6); align-items: start; }
 .subtitle { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--ui-space-2); }
-.facts { display: grid; grid-template-columns: fit-content(40%) 1fr; gap: var(--ui-space-2) var(--ui-space-4); margin: 0; font-size: var(--ui-text-sm); }
-.facts dt { color: var(--ui-muted); }
-.facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .sheet-heading { margin: var(--ui-space-5) 0 var(--ui-space-2); font-size: var(--ui-text-sm); font-weight: var(--ui-weight-semibold); }
 .message { margin: 0; padding: var(--ui-space-3); background: var(--ui-sunk); border-radius: var(--ui-radius-control); font-size: var(--ui-text-xs); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 60dvh; overflow: auto; }
 </style>

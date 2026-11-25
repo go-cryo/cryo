@@ -16,6 +16,7 @@ import Button from '@/ui/Button/Button.vue'
 import Card from '@/ui/Card/Card.vue'
 import Dialog from '@/ui/Dialog/Dialog.vue'
 import EmptyState from '@/ui/EmptyState/EmptyState.vue'
+import Facts from '@/ui/Facts/Facts.vue'
 import Icon from '@/ui/Icon/Icon.vue'
 import Page from '@/ui/Page/Page.vue'
 import PageHeader from '@/ui/PageHeader/PageHeader.vue'
@@ -101,7 +102,7 @@ useAgentAction(deleteHost, () => remove())
     <template v-else>
       <Banner v-if="stale" icon="clock">{{ t('ui.stale') }}</Banner>
       <Card :title="t('hosts.detail.details')" as="section">
-        <dl class="facts" :aria-busy="host.loading.value || undefined">
+        <Facts :aria-busy="host.loading.value || undefined">
           <dt>{{ t('hosts.fields.type') }}</dt>
           <dd>
             <Badge v-if="host.data.value">{{ t(`hosts.types.${host.data.value.type}`) }}</Badge>
@@ -114,7 +115,7 @@ useAgentAction(deleteHost, () => remove())
           </dd>
           <dt>{{ t('hosts.fields.namespace') }}</dt>
           <dd>{{ namespace }}</dd>
-        </dl>
+        </Facts>
       </Card>
       <Card v-if="host.data.value" :title="t('hosts.detail.repositories')" as="section" :flush="referencing.length > 0">
         <template #actions>
@@ -161,9 +162,6 @@ useAgentAction(deleteHost, () => remove())
 </template>
 
 <style scoped>
-.facts { display: grid; grid-template-columns: max-content 1fr; gap: var(--ui-space-3) var(--ui-space-6); align-items: center; }
-.facts dt { color: var(--ui-muted); font-size: var(--ui-text-sm); }
-.facts dd { min-width: 0; }
 .url { overflow-wrap: anywhere; }
 .muted { color: var(--ui-muted); }
 .blocked { display: flex; flex-direction: column; gap: var(--ui-space-3); }

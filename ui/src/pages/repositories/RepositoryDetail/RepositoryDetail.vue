@@ -16,6 +16,7 @@ import Button from '@/ui/Button/Button.vue'
 import Card from '@/ui/Card/Card.vue'
 import Dialog from '@/ui/Dialog/Dialog.vue'
 import EmptyState from '@/ui/EmptyState/EmptyState.vue'
+import Facts from '@/ui/Facts/Facts.vue'
 import Icon from '@/ui/Icon/Icon.vue'
 import Page from '@/ui/Page/Page.vue'
 import PageHeader from '@/ui/PageHeader/PageHeader.vue'
@@ -133,7 +134,7 @@ useAgentAction(deleteRepository, () => remove())
       <Banner v-if="stale" icon="clock">{{ t('ui.stale') }}</Banner>
       <div class="columns">
         <Card :title="t('repositories.detail.details')" as="section">
-          <dl v-if="item" class="facts">
+          <Facts v-if="item">
             <dt>{{ t('repositories.detail.fields.type') }}</dt>
             <dd>{{ t(`repositories.detail.types.${item.type}`) }}</dd>
             <template v-if="item.hostRef">
@@ -144,7 +145,7 @@ useAgentAction(deleteRepository, () => remove())
             </template>
             <dt>{{ t('repositories.detail.fields.url') }}</dt>
             <dd><code>{{ item.url }}</code></dd>
-          </dl>
+          </Facts>
           <p v-if="item && !item.hostRef" class="note">{{ t('repositories.detail.legacy') }}</p>
           <Skeleton v-if="loading" :lines="4" />
         </Card>
@@ -238,11 +239,8 @@ useAgentAction(deleteRepository, () => remove())
 <style scoped>
 /* Details and health side by side, the tables below at full width: a Table under 48rem of its own width turns into cards. */
 .columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr)); gap: var(--ui-space-6); align-items: start; }
-.facts { display: grid; grid-template-columns: max-content 1fr; gap: var(--ui-space-2) var(--ui-space-4); margin: 0; }
-.facts dt { color: var(--ui-muted); font-size: var(--ui-text-sm); }
-.facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .note { color: var(--ui-muted); font-size: var(--ui-text-sm); }
-.facts + .note { margin-top: var(--ui-space-4); }
+.ui-facts + .note { margin-top: var(--ui-space-4); }
 .health { display: flex; flex-direction: column; gap: var(--ui-space-3); }
 .result { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ui-space-3); }
 .message { margin: 0; padding: var(--ui-space-3); background: var(--ui-sunk); border-radius: var(--ui-radius-control); font-size: var(--ui-text-xs); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 16rem; overflow: auto; }
