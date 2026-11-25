@@ -60,7 +60,8 @@ var (
 )
 
 // failure wraps a failed command's error with the condition restic reported: exit code 10 or 12, or an
-// unknown snapshot ID, which restic answers with exit code 1 and "no matching ID found".
+// unknown snapshot ID, which restic answers with exit code 1 and "no matching ID found" for a prefix, or
+// "failed to load snapshot" with the backend's not-found error for a full ID.
 func failure(err error, stderr string) error {
 	var exitError *exec.ExitError
 	var condition error
@@ -70,7 +71,7 @@ func failure(err error, stderr string) error {
 		condition = ErrRepositoryMissing
 	case exitError.ExitCode() == exitCodeWrongPassword:
 		condition = ErrWrongPassword
-	case strings.Contains(stderr, "no matching ID found"):
+	case strings.Contains(stderr, "no matching ID found"), unknownFullSnapshotID(stderr):
 		condition = ErrSnapshotNotFound
 	}
 	stderr = strings.TrimSpace(stderr)
@@ -78,6 +79,21 @@ func failure(err error, stderr string) error {
 		return fmt.Errorf("%w; stderr: %s", err, stderr)
 	}
 	return fmt.Errorf("%w: %w; stderr: %s", condition, err, stderr)
+}
+
+// unknownFullSnapshotID tells a full snapshot ID whose file the backend does not have from a snapshot
+// restic could not load for another reason, such as an unreachable backend.
+func unknownFullSnapshotID(stderr string) bool {
+	if !strings.Contains(stderr, "failed to load snapshot") {
+		return false
+	}
+	// The not-found wording of the local and SFTP backends, S3, and the REST server's status
+	for _, notFound := range []string{"no such file or directory", "does not exist", "404"} {
+		if strings.Contains(stderr, notFound) {
+			return true
+		}
+	}
+	return false
 }
 
 // Probe opens the repository with restic cat config: it reads one small file, so time and memory stay

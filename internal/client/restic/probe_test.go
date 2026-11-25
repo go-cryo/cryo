@@ -91,6 +91,8 @@ func TestFailuresCarryTheConditionResticReported(t *testing.T) {
 		{"missing", ErrRepositoryMissing},
 		{"wrong-password", ErrWrongPassword},
 		{"unknown-snapshot", ErrSnapshotNotFound},
+		{"unknown-full-snapshot", ErrSnapshotNotFound},
+		{"unloadable-snapshot", nil},
 		{"unreachable", nil},
 	}
 	for _, test := range tests {
