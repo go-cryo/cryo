@@ -154,7 +154,8 @@ useAgentAction(deleteBackupJob, () => remove())
     <PageHeader :title="name" :back="listRoute" :back-label="t('backupjobs.detail.back')">
       <template #subtitle>
         <span class="subtitle">
-          <Badge v-if="job">{{ t(`backupjobs.job.types.${job.type}`) }}</Badge>
+          <Badge v-if="job?.type">{{ t(`backupjobs.job.types.${job.type}`) }}</Badge>
+          <Badge v-if="job?.configError" variant="danger" dot data-config-error>{{ t('backupjobs.job.invalidConfig') }}</Badge>
           <Badge v-if="job?.suspend" variant="warning" dot>{{ t('backupjobs.job.suspended') }}</Badge>
           <span>{{ namespace }}</span>
         </span>
@@ -166,7 +167,8 @@ useAgentAction(deleteBackupJob, () => remove())
         <Button :to="{ name: 'backupjob-edit', params: { namespace, name } }">
           <template #icon><Icon name="pencil" /></template>{{ t('backupjobs.detail.edit') }}
         </Button>
-        <Button variant="primary" data-action="triggerBackupJob" :loading="triggering" @click="trigger">
+        <Button variant="primary" data-action="triggerBackupJob" :loading="triggering" :disabled="!!job.configError"
+          :aria-describedby="job.configError ? 'backupjob-config-error' : undefined" @click="trigger">
           <template #icon><Icon name="play" /></template>{{ t('backupjobs.detail.runNow') }}
         </Button>
       </template>
@@ -184,13 +186,18 @@ useAgentAction(deleteBackupJob, () => remove())
     </div>
     <template v-else>
       <Banner v-if="stale" icon="clock">{{ t('ui.stale') }}</Banner>
+      <Banner v-if="job.configError" id="backupjob-config-error" variant="danger" data-config-error>
+        {{ t('backupjobs.detail.invalidConfig') }}
+        <pre class="message config-error">{{ job.configError }}</pre>
+      </Banner>
       <div class="columns">
         <Card :title="t('backupjobs.detail.configuration')" as="section">
           <Facts>
             <dt>{{ f('schedule') }}</dt><dd><code>{{ job.schedule }}</code></dd>
             <dt>{{ f('nextRun') }}</dt>
             <dd>
-              <template v-if="job.suspend">{{ t('backupjobs.detail.suspendedHint') }}</template>
+              <template v-if="job.configError">{{ t('backupjobs.detail.invalidHint') }}</template>
+              <template v-else-if="job.suspend">{{ t('backupjobs.detail.suspendedHint') }}</template>
               <template v-else-if="job.nextRun">{{ formatDateTime(job.nextRun, locale) }} ({{ formatAge(job.nextRun, locale, now) }})</template>
               <Badge v-else variant="warning">{{ t('backupjobs.detail.unscheduled') }}</Badge>
             </dd>
@@ -203,7 +210,7 @@ useAgentAction(deleteBackupJob, () => remove())
             <dt>{{ t('backupjobs.detail.created') }}</dt><dd>{{ formatDateTime(job.createdAt, locale) }}</dd>
           </Facts>
         </Card>
-        <Card :title="t(`backupjobs.detail.source.${job.type}`)" as="section">
+        <Card v-if="job.type" :title="t(`backupjobs.detail.source.${job.type}`)" as="section">
           <Facts>
             <template v-for="[label, value] in source" :key="label"><dt>{{ label }}</dt><dd>{{ value }}</dd></template>
           </Facts>
@@ -259,5 +266,6 @@ useAgentAction(deleteBackupJob, () => remove())
 .columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr)); gap: var(--ui-space-6); align-items: start; }
 .subtitle { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--ui-space-2); }
 .sheet-heading { margin: var(--ui-space-5) 0 var(--ui-space-2); font-size: var(--ui-text-sm); font-weight: var(--ui-weight-semibold); }
+.config-error { margin-top: var(--ui-space-2); background: transparent; padding: 0; }
 .message { margin: 0; padding: var(--ui-space-3); background: var(--ui-sunk); border-radius: var(--ui-radius-control); font-size: var(--ui-text-xs); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 60dvh; overflow: auto; }
 </style>

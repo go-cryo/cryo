@@ -99,7 +99,14 @@ const repository = (ref: string): RouteLocationRaw => { const [namespace = '', n
         </Input>
       </div>
       <Table v-model:sort="sort" :columns="columns" :rows="rows" row-key="id" :loading="loading" :caption="t('backupjobs.list.title')" @row-click="open">
-        <template #cell-name="{ row }"><RouterLink :to="detail(row)" class="name">{{ row.name }}</RouterLink></template>
+        <template #cell-name="{ row }">
+          <RouterLink :to="detail(row)" class="name">{{ row.name }}</RouterLink>
+          <!-- An invalid config is not scheduled and cannot run: the row says so and why. -->
+          <span v-if="row.configError" class="config-error" data-config-error>
+            <Badge variant="danger" dot>{{ t('backupjobs.job.invalidConfig') }}</Badge>
+            <span class="config-error__message">{{ row.configError }}</span>
+          </span>
+        </template>
         <template #cell-lastRun="{ row }">
           <span v-if="row.lastRun" class="run">
             <Badge :variant="runTone[row.lastRun.status]" dot>{{ t(`backupjobs.job.runStatus.${row.lastRun.status}`) }}</Badge>
@@ -107,7 +114,7 @@ const repository = (ref: string): RouteLocationRaw => { const [namespace = '', n
           </span>
           <span v-else class="never">{{ t('backupjobs.list.never') }}</span>
         </template>
-        <template #cell-type="{ row }"><Badge>{{ t(`backupjobs.job.types.${row.type}`) }}</Badge></template>
+        <template #cell-type="{ row }"><Badge v-if="row.type">{{ t(`backupjobs.job.types.${row.type}`) }}</Badge></template>
         <!-- A long reference breaks after the namespace, never inside a name. -->
         <template #cell-repositoryRef="{ row }"><RouterLink :to="repository(row.repositoryRef)" class="ref"><template v-for="(part, index) in row.repositoryRef.split('/')" :key="index"><template v-if="index > 0">/<wbr></template><span>{{ part }}</span></template></RouterLink></template>
         <template #cell-schedule="{ row }"><code>{{ row.schedule }}</code></template>
@@ -135,4 +142,6 @@ const repository = (ref: string): RouteLocationRaw => { const [namespace = '', n
 .run time { color: var(--ui-muted); font-size: var(--ui-text-xs); }
 .ref span, code, time { white-space: nowrap; }
 .never { color: var(--ui-muted); }
+.config-error { display: flex; flex-direction: column; align-items: flex-start; gap: var(--ui-space-1); margin-top: var(--ui-space-1); }
+.config-error__message { color: var(--ui-muted); font-size: var(--ui-text-xs); overflow-wrap: anywhere; }
 </style>

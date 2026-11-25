@@ -10,6 +10,7 @@ export const messages = {
         tiles: {
           jobs: 'Backup jobs',
           suspended: '{n} suspended',
+          invalid: '{n} with an invalid config',
           failing: 'Last run failed',
           failingState: 'Jobs whose last run failed',
           running: 'Running now',
@@ -27,6 +28,7 @@ export const messages = {
           nextRun: 'Next run',
           noRun: 'No run yet',
           suspended: 'Suspended',
+          invalid: 'Invalid config',
           empty: 'No backup jobs yet',
           emptyHint: 'A backup job dumps a PostgreSQL database, an S3 bucket or a PVC into a restic repository on a schedule.',
           add: 'Add backup job',

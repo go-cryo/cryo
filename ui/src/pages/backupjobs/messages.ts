@@ -4,6 +4,7 @@ export const job = {
   types: { psql: 'PostgreSQL', s3: 'S3 bucket', pvc: 'PVC' },
   runStatus: { Running: 'Running', Succeeded: 'Succeeded', Failed: 'Failed' },
   suspended: 'Suspended',
+  invalidConfig: 'Invalid config',
   defaultValue: 'Default',
   none: 'None',
   fields: {

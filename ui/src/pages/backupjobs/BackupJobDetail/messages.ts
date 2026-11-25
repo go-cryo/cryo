@@ -25,6 +25,8 @@ export const messages = {
         configuration: 'Configuration',
         source: { psql: 'PostgreSQL database', s3: 'S3 bucket', pvc: 'PVC' },
         suspendedHint: 'None: the job is suspended',
+        invalidHint: 'None: the config is invalid',
+        invalidConfig: 'The stored config of this job is invalid. It is not scheduled and Run now is off until the config is fixed: edit the job here or fix its ConfigMap.',
         unscheduled: 'Not scheduled: check the schedule',
         keepAll: 'None: every snapshot is kept',
         fromSettings: 'Default from Settings',

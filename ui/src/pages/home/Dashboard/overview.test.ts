@@ -15,16 +15,18 @@ describe('overview', () => {
       job('c-failed', { lastRun: run('Failed'), nextRun: '2026-11-25T05:00:00Z' }),
       job('d-paused', { suspend: true, nextRun: '2026-11-25T00:01:00Z' }),
       job('e-running', { lastRun: run('Running') }),
+      job('f-invalid', { type: '' as BackupJobItem['type'], configError: 'psql.stagingVolume: "tmpfs" is not one of pvc, emptyDir' }),
     ])
     expect(result.failing).toBe(1)
     expect(result.running).toBe(1)
     expect(result.suspended).toBe(1)
+    expect(result.invalid).toBe(1)
     // 03:00+01:00 is 02:00Z, after b's 01:30Z; the suspended job's earlier time does not count.
     expect(result.next?.name).toBe('b-idle')
-    expect(result.rows.map(row => row.name)).toEqual(['c-failed', 'e-running', 'a-ok', 'b-idle', 'd-paused'])
+    expect(result.rows.map(row => row.name)).toEqual(['f-invalid', 'c-failed', 'e-running', 'a-ok', 'b-idle', 'd-paused'])
   })
 
   test('no jobs', () => {
-    expect(overview([])).toEqual({ failing: 0, running: 0, suspended: 0, next: undefined, rows: [] })
+    expect(overview([])).toEqual({ failing: 0, running: 0, suspended: 0, invalid: 0, next: undefined, rows: [] })
   })
 })

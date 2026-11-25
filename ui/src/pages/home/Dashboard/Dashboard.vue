@@ -48,6 +48,15 @@ const nextLine = computed((): string | undefined => {
   return next.value ? `${next.value.namespace}/${next.value.name}` : t('home.dashboard.tiles.none')
 })
 
+// The jobs tile's second line: how many are suspended and how many have an invalid config.
+const jobsLine = computed((): string | undefined => {
+  const parts = [
+    figures.value.invalid > 0 ? t('home.dashboard.tiles.invalid', { n: figures.value.invalid }) : '',
+    figures.value.suspended > 0 ? t('home.dashboard.tiles.suspended', { n: figures.value.suspended }) : '',
+  ].filter(part => part !== '')
+  return parts.length > 0 ? parts.join(', ') : undefined
+})
+
 // A count shows '-' when the read failed: a 0 would claim nothing failed.
 const count = (value: number): number | string => (jobs.error.value ? '-' : value)
 
@@ -74,7 +83,7 @@ const runTime = (job: BackupJobItem): string | undefined => job.lastRun?.endTime
 
     <div class="dashboard__tiles">
       <StatusTile :label="t('home.dashboard.tiles.jobs')" :value="count(items.length)" :loading="loading" :to="{ name: 'backupjobs' }">
-        <template v-if="figures.suspended > 0" #default>{{ t('home.dashboard.tiles.suspended', { n: figures.suspended }) }}</template>
+        <template v-if="jobsLine" #default>{{ jobsLine }}</template>
       </StatusTile>
       <StatusTile
         :label="t('home.dashboard.tiles.failing')"
@@ -107,9 +116,10 @@ const runTime = (job: BackupJobItem): string | undefined => job.lastRun?.endTime
           <span>
             <RouterLink :to="{ name: 'backupjob-detail', params: { namespace: row.namespace, name: row.name } }">{{ row.name }}</RouterLink>
             <span class="dashboard__namespace">{{ row.namespace }}</span>
+            <Badge v-if="row.configError" variant="danger" dot data-config-error :title="row.configError">{{ t('home.dashboard.table.invalid') }}</Badge>
           </span>
         </template>
-        <template #cell-type="{ row }"><Badge>{{ t(`home.dashboard.type.${row.type}`) }}</Badge></template>
+        <template #cell-type="{ row }"><Badge v-if="row.type">{{ t(`home.dashboard.type.${row.type}`) }}</Badge></template>
         <template #cell-lastRun="{ row }">
           <Badge v-if="row.lastRun" :variant="runTone[row.lastRun.status]" dot>{{ t(`home.dashboard.status.${row.lastRun.status}`) }}</Badge>
           <span v-else class="dashboard__muted">{{ t('home.dashboard.table.noRun') }}</span>
