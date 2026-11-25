@@ -27,10 +27,18 @@ export interface BackupJobItem {
   lastRun?: BackupRunItem
   nextRun?: string
   configError?: string
+  warnings?: BackupJobWarning[]
 }
 
 /** github.com/go-cryo/cryo/internal/model.BackupJobType */
 export type BackupJobType = 'psql' | 's3' | 'pvc'
+
+/** github.com/go-cryo/cryo/internal/controller.BackupJobWarning */
+export interface BackupJobWarning {
+  code: string
+  message: string
+  jobs?: string[]
+}
 
 /** github.com/go-cryo/cryo/internal/controller.BackupRunItem */
 export interface BackupRunItem {

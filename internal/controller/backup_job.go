@@ -50,6 +50,18 @@ type BackupJobItem struct {
 	// other fields hold what of it parsed. Such a job is not scheduled, cannot be triggered and is alerted
 	// until its config is fixed. Absent on a valid job.
 	ConfigError string `json:"configError,omitempty"`
+	// Warnings are problems of a job that still runs, such as a snapshot group it shares with other jobs.
+	Warnings []BackupJobWarning `json:"warnings,omitempty"`
+}
+
+// BackupJobWarning is one problem of a backup job that does not stop it from running. Code
+// shared_snapshot_group: the job writes into the same restic snapshot group (the database, bucket or
+// claim name) of the same repository as the jobs named, so each run's retention prunes their snapshots
+// too.
+type BackupJobWarning struct {
+	Code    string   `json:"code"`
+	Message string   `json:"message"`
+	Jobs    []string `json:"jobs,omitempty"` // the other backup jobs involved, namespace/name
 }
 
 // Retention is restic's forget policy as a job stores it; an absent or zero interval takes the default
@@ -320,6 +332,9 @@ func toBackupJobItem(job *model.BackupJob) BackupJobItem {
 		CreatedAt:       job.CreatedAt,
 		NextRun:         job.NextRun,
 		ConfigError:     job.ConfigError,
+	}
+	for _, warning := range job.Warnings {
+		item.Warnings = append(item.Warnings, BackupJobWarning{Code: warning.Code, Message: warning.Message, Jobs: warning.Jobs})
 	}
 	effective := job.Retention.Effective()
 	item.EffectiveRetention = *toRetention(&effective)

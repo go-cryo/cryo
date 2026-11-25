@@ -346,6 +346,21 @@ Claims of runs whose pods are already gone are not touched. v0 left the claims o
 after the upgrade, once their Jobs finished, delete them: `kubectl delete pvc -l
 go-cryo.github.com/staging=true` and the unlabeled `cryo-pvc-*-tmp` claims.
 
+## Known issue: jobs that share a snapshot group prune each other
+
+Older than v1 (the worker scripts are unchanged since v0.5.3). restic groups a job's snapshots by the
+database, bucket or claim name plus `-backup` (`app-backup` for the database `app`), not by the backup job
+or its namespace, and every run forgets that whole group with its own job's retention. Two jobs that write
+the same name into the same repository, such as two psql jobs for databases named `app` on different
+servers, or one claim name in two namespaces, therefore prune each other's snapshots, and a restore by
+group mixes both.
+
+v1 detects it and changes nothing about the grouping: each such job carries a `shared_snapshot_group`
+warning in the API (`warnings` on the backup job item, shown in the UI), the overdue check mails each new
+conflict once ("[cryo] 1 snapshot group(s) shared") and records `alert.shared_groups`. The jobs keep
+running. Use one repository per backup job, or distinct database, bucket or claim names. A per-job group
+with a migration of the existing snapshots is planned for v1.1.
+
 ## Rollback to v0.5.3
 
 v0.5.3 can be redeployed: the storage is shared, and the v0 manifest and Role work again (`strategy:

@@ -171,6 +171,8 @@ data:
 
 **Worker deadline.** A worker Job ends after the job's `deadlineSeconds`, else the settings' `jobDeadlineSeconds`, else 86400 seconds, retries included. A run past it fails with `ran longer than its deadline of <duration>` and sends the failure mail. A failed worker pod is retried once before the run counts as failed.
 
+**Known issue: one repository per job.** restic groups a job's snapshots by the database, bucket or claim name plus `-backup`, not by the job, and every run forgets the whole group with its own retention. Jobs that write the same name into the same repository prune each other's snapshots. Cryo warns about such jobs (`warnings` on the backup job, one alert mail per conflict) but does not change the grouping yet: use one repository per backup job, or distinct database, bucket or claim names.
+
 **Settings** live in the ConfigMap `cryo-settings` (UI: Settings): `defaultStorageClassName`, `defaultRetention` (prefills the retention of a new job in the UI; never applied to existing jobs), `jobTTLSeconds` (default 604800), `jobDeadlineSeconds` (default 86400).
 
 ## Architecture

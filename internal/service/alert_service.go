@@ -52,6 +52,7 @@ type AlertService struct {
 	emitter       wideevent.Emitter
 	notified      map[string]time.Time // job key -> due time already alerted; sendOverdueDigest only
 	invalid       map[string]string    // job key -> invalid config already alerted, by version and reason; sendOverdueDigest only
+	shared        map[string]bool      // shared snapshot group key -> alerted; sendOverdueDigest only
 }
 
 // NewAlertService builds the service from options.
@@ -72,6 +73,7 @@ func NewAlertService(options *AlertServiceOptions) (*AlertService, error) {
 		emitter:       options.Emitter,
 		notified:      make(map[string]time.Time),
 		invalid:       make(map[string]string),
+		shared:        make(map[string]bool),
 	}, nil
 }
 
@@ -129,18 +131,21 @@ func (s *AlertService) Run(ctx context.Context) {
 type overdueDigest struct {
 	overdueLines []string
 	invalidLines []string
+	sharedLines  []string
 	due          map[string]time.Time // job key -> the due time this digest alerts
 	versions     map[string]string    // job key -> the invalid config version this digest alerts
+	shared       []string             // the shared snapshot groups this digest alerts
 	onTime       []string             // jobs suspended or not overdue: their next due time alerts again
 	valid        []string             // jobs with a valid config: breaking it again alerts again
 }
 
 func (d *overdueDigest) empty() bool {
-	return len(d.overdueLines) == 0 && len(d.invalidLines) == 0
+	return len(d.overdueLines) == 0 && len(d.invalidLines) == 0 && len(d.sharedLines) == 0
 }
 
 // sendOverdueDigest is the unit of work alert.overdue_check: one digest mail for the jobs that became
-// overdue since the last mail and the jobs whose config became invalid.
+// overdue since the last mail, the jobs whose config became invalid and the snapshot groups that several
+// jobs came to share.
 func (s *AlertService) sendOverdueDigest(ctx context.Context, now time.Time) {
 	we := wideevent.Begin(s.emitter, "alert.overdue_check")
 	defer we.Emit()
@@ -152,7 +157,10 @@ func (s *AlertService) sendOverdueDigest(ctx context.Context, now time.Time) {
 		return
 	}
 	digest := s.collectOverdue(ctx, jobs, now)
-	we.Int("alert.jobs", len(jobs)).Int("alert.overdue", len(digest.overdueLines)).Int("alert.invalid", len(digest.invalidLines))
+	groups := sharedSnapshotGroups(jobs)
+	s.collectShared(digest, groups)
+	we.Int("alert.jobs", len(jobs)).Int("alert.overdue", len(digest.overdueLines)).Int("alert.invalid", len(digest.invalidLines)).
+		Int("alert.shared_groups", len(groups))
 	for _, key := range digest.onTime {
 		delete(s.notified, key)
 	}
@@ -171,6 +179,9 @@ func (s *AlertService) sendOverdueDigest(ctx context.Context, now time.Time) {
 	}
 	maps.Copy(s.notified, digest.due)
 	maps.Copy(s.invalid, digest.versions)
+	for _, key := range digest.shared {
+		s.shared[key] = true
+	}
 	we.Success()
 }
 
@@ -188,6 +199,12 @@ func (s *AlertService) digestMail(digest *overdueDigest) (subject, body string) 
 		sections = append(sections, fmt.Sprintf("%d backup job(s) have an invalid config and do not run until it is fixed:\n\n%s",
 			len(lines), strings.Join(lines, "\n\n")))
 		subjects = append(subjects, fmt.Sprintf("%d backup config(s) invalid", len(lines)))
+	}
+	if lines := digest.sharedLines; len(lines) > 0 {
+		sections = append(sections, fmt.Sprintf("%d restic snapshot group(s) are shared by several backup jobs of one repository. Each run "+
+			"forgets the whole group with its own job's retention, so these jobs prune each other's snapshots. Use one repository per "+
+			"backup job, or distinct database, bucket or claim names:\n\n%s", len(lines), strings.Join(lines, "\n\n")))
+		subjects = append(subjects, fmt.Sprintf("%d snapshot group(s) shared", len(lines)))
 	}
 	return s.prefix + " " + strings.Join(subjects, ", "), strings.Join(sections, "\n\n") + "\n"
 }
@@ -243,6 +260,22 @@ func (s *AlertService) collectOverdue(ctx context.Context, jobs []*model.BackupJ
 		wideevent.FromContext(ctx).Int("alert.run_list_failures", listFailures).Err("alert.run_list_error", firstListError)
 	}
 	return digest
+}
+
+// collectShared adds every shared snapshot group that was not alerted yet to the digest, and forgets the
+// alerted groups that are no longer shared, so sharing one again alerts again.
+func (s *AlertService) collectShared(digest *overdueDigest, groups []*sharedSnapshotGroup) {
+	current := make(map[string]bool, len(groups))
+	for _, group := range groups {
+		key := group.key()
+		current[key] = true
+		if s.shared[key] {
+			continue
+		}
+		digest.shared = append(digest.shared, key)
+		digest.sharedLines = append(digest.sharedLines, fmt.Sprintf("- repository %s, snapshot group %s\n  jobs: %s", group.repository, group.group, strings.Join(group.jobs, ", ")))
+	}
+	maps.DeleteFunc(s.shared, func(key string, _ bool) bool { return !current[key] })
 }
 
 // collectInvalid adds the job with an invalid config to the digest unless it was alerted in this version.

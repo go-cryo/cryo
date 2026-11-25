@@ -23,6 +23,11 @@ Tech debt and follow-ups. None block the current functionality.
   referenced host could list the repositories again), `Removes` effects for `{namespace}/{name}`
   paths, an exported `oidc.Validate` in govengers/auth, `password/passwordtest` after the next
   auth tag (replaces the ported cases in `internal/repository/user_repository_test.go`).
+- **Per-job snapshot group (v1.1).** The workers group and forget by `<database|bucket|claim>-backup`
+  (`--host`), so jobs that share a repository and that name prune each other's snapshots; v1 only
+  warns (`shared_snapshot_group`). Fix: the controller passes a per-job tag or host
+  (`<namespace>/<job>`) and forgets by it, with a migration for the snapshots of existing jobs
+  (forget them once under the old group, or keep the old group for jobs created before v1.1).
 - **Not built (nobody asked yet)**: a Go client or `cryo` CLI for triggers, a per-job
   `last_success` gauge.
 

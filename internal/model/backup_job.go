@@ -62,6 +62,20 @@ type BackupJob struct {
 	CreatedAt       time.Time       `json:"createdAt"`
 	LastRun         *BackupRun      `json:"lastRun,omitempty"`
 	NextRun         *time.Time      `json:"nextRun,omitempty"`
+	// Warnings are problems of the job's config that do not stop it from running; filled by the reader.
+	Warnings []BackupJobWarning `json:"warnings,omitempty"`
+}
+
+// BackupJobWarningSharedSnapshotGroup is the warning of a job that writes into the same restic snapshot
+// group of the same repository as other jobs: each of their runs forgets the group's snapshots with its
+// own retention, the other jobs' snapshots included.
+const BackupJobWarningSharedSnapshotGroup = "shared_snapshot_group"
+
+// BackupJobWarning is one problem of a job's config that does not stop it from running.
+type BackupJobWarning struct {
+	Code    string   `json:"code"`
+	Message string   `json:"message"`
+	Jobs    []string `json:"jobs,omitempty"` // the other backup jobs involved, namespace/name
 }
 
 // RetentionPolicy is restic's forget policy as a job stores it; an interval that is zero (or a policy

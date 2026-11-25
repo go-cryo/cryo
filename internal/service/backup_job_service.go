@@ -10,6 +10,7 @@ import (
 	"github.com/robfig/cron/v3"
 
 	"github.com/go-cryo/cryo/internal/model"
+	wideevent "github.com/govengers/wide-event-logger"
 )
 
 // BackupJobServiceOptions configures a BackupJobService.
@@ -43,13 +44,14 @@ func NewBackupJobService(options *BackupJobServiceOptions) (*BackupJobService, e
 	return &BackupJobService{backupJobs: options.BackupJobs, runs: options.Runs, schedule: options.Schedule, runner: options.Runner, now: now}, nil
 }
 
-// List returns every backup job with its last run and its next scheduled run. The runs come from one
-// list of the worker Jobs per namespace, not one per backup job.
+// List returns every backup job with its last run, its next scheduled run and its warnings. The runs
+// come from one list of the worker Jobs per namespace, not one per backup job.
 func (s *BackupJobService) List(ctx context.Context) ([]*model.BackupJob, error) {
 	jobs, err := s.backupJobs.List(ctx)
 	if err != nil {
 		return nil, err
 	}
+	sharedSnapshotGroups(jobs)
 	runsByJob := map[string][]*model.BackupRun{}
 	listed := map[string]bool{}
 	for _, job := range jobs {
@@ -72,7 +74,7 @@ func (s *BackupJobService) List(ctx context.Context) ([]*model.BackupJob, error)
 	return jobs, nil
 }
 
-// Get returns one backup job with its last run and its next scheduled run.
+// Get returns one backup job with its last run, its next scheduled run and its warnings.
 func (s *BackupJobService) Get(ctx context.Context, namespace, name string) (*model.BackupJob, error) {
 	job, err := s.backupJobs.Get(ctx, namespace, name)
 	if err != nil {
@@ -182,13 +184,28 @@ func nextRun(job *model.BackupJob, now time.Time) *time.Time {
 	return new(schedule.Next(now))
 }
 
-// withListedRuns fills the job's last run from its worker Jobs and its next scheduled run.
+// withListedRuns fills the job's last run from its worker Jobs, its next scheduled run and its warnings.
 func (s *BackupJobService) withListedRuns(ctx context.Context, job *model.BackupJob) (*model.BackupJob, error) {
 	runs, err := s.runs.List(ctx, job.Namespace, job.Name)
 	if err != nil {
 		return nil, err
 	}
+	s.withWarnings(ctx, job)
 	return s.withRuns(job, runs), nil
+}
+
+// withWarnings fills the job's warnings, which compare it with every other job. A failed list leaves
+// them out, recorded on the wide event: the job itself was read.
+func (s *BackupJobService) withWarnings(ctx context.Context, job *model.BackupJob) {
+	jobs, err := s.backupJobs.List(ctx)
+	if err != nil {
+		wideevent.FromContext(ctx).Err("backup_job.warnings_error", err)
+		return
+	}
+	jobs = slices.DeleteFunc(jobs, func(listed *model.BackupJob) bool {
+		return listed.Namespace == job.Namespace && listed.Name == job.Name
+	})
+	sharedSnapshotGroups(append(jobs, job))
 }
 
 // withRuns fills the job's last run, from its runs, and its next scheduled run.

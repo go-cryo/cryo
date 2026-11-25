@@ -81,6 +81,12 @@
           },
           "type": {
             "$ref": "#/components/schemas/BackupJobType"
+          },
+          "warnings": {
+            "items": {
+              "$ref": "#/components/schemas/BackupJobWarning"
+            },
+            "type": "array"
           }
         },
         "required": [
@@ -136,6 +142,27 @@
           "pvc"
         ],
         "type": "string"
+      },
+      "BackupJobWarning": {
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "jobs": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ],
+        "type": "object"
       },
       "BackupRunItem": {
         "properties": {
