@@ -74,7 +74,8 @@ repository root.
   `clearAwsCredentials` (hosts), `clearDefaultRetention` (settings). A clear flag together with a value
   for the same field is a 400 on the flag. A given `psql`, `s3` or `pvc` block replaces the stored one.
   An empty update is a no-op (it was a 400).
-- `POST /backupjobs/{namespace}/{name}/trigger` answers 202 with the started run (it was an empty body).
+- `POST /backupjobs/{namespace}/{name}/trigger` answers 202 with the started run (it was an empty body),
+  and 409 `in_progress` while a run of the job is still going on.
 - `GET /repositories/{namespace}/{name}/snapshots/{snapshotId}/browse?path=` answers a list of the
   folder's entries (it was `{snapshotId, path, entries}`); `path` defaults to `/`.
 - restic reads answer 404 `not_found` for an unknown snapshot, 409 `in_progress` while a new repository
@@ -319,7 +320,18 @@ bottom. With both logins off there is no sign-out.
   pushes agree.
 - **`lastRun` falls back to the newest finished run** when no run is active.
 - **Browse lists only the requested folder**, not the whole snapshot tree.
-- **restic read errors answer their own codes** (404, 409) instead of 500.
+- **restic read errors answer their own codes** (404, 409) instead of 500, an unknown full 64-character
+  snapshot ID included.
+- **One run per backup job at a time**, like the CronJob's `concurrencyPolicy: Forbid`: a second trigger
+  is a 409, a schedule that fires while the previous run goes on skips (`backup.skipped` on the
+  `backup.run` event). Before, two triggers in the same second shared a run name and the second failed.
+- **A run that failed before its worker Job existed** (a pvc run in its snapshot phase) stays in the run
+  history as Failed; before, it vanished from the list. Such runs are kept in memory, the newest per job.
+- **A forbidden worker Job patch is named**: when the controller's role lacks `patch` on `batch/jobs`,
+  the run is still reported Failed with its own error, and `workload.hint` on the event names the
+  missing permission.
+- **A missing UI asset answers 404** instead of the app's `index.html`, and `index.html` is no longer
+  cached for a day, so an upgrade shows the new UI at once.
 - **Readable validation messages** (`is required`, `must be one of pvc, emptyDir`, ...).
 - **Trigger feedback and live runs**: the two open UI items of v0 (the trigger banner never showed, the
   runs table did not update) are closed by the new API and UI.

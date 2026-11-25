@@ -100,7 +100,7 @@ livewire declarations, base path `/api/v1` (`controller.BasePath`; `API_BASE_URL
 | `backupJobs` / `backupJob` | `GET /backupjobs`, `GET /backupjobs/{namespace}/{name}` (with `lastRun`, `nextRun`) | backupjobs, backupruns |
 | `backupRuns` | `GET /backupjobs/{namespace}/{name}/runs` | backupruns |
 | `createBackupJob` / `updateBackupJob` / `deleteBackupJob` | `POST /backupjobs`, `PUT`, `DELETE /backupjobs/{namespace}/{name}` | - |
-| `triggerBackupJob` | `POST /backupjobs/{namespace}/{name}/trigger` (202, the pending run) | - |
+| `triggerBackupJob` | `POST /backupjobs/{namespace}/{name}/trigger` (202, the pending run; 409 `in_progress` while one runs) | - |
 | `settings` / `updateSettings` | `GET /settings`, `PUT /settings` | settings |
 
 The restic reads lift the server's WriteTimeout (`longReads` in `internal/server/server.go`). Updates: empty keeps the value, `clear*` flags remove optional ones (`clearImage`, `clearRetention`, `clearDeadlineSeconds`, `clearAwsDefaultRegion`, `clearAwsCredentials`, `clearDefaultRetention`).

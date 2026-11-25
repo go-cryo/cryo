@@ -198,7 +198,7 @@ Base URL: `/api/v1`. The full contract is [`openapi.yaml`](openapi.yaml); lists 
 | `GET /repositories/{namespace}/{name}/snapshots/{snapshotId}/browse?path=` | List a folder of a snapshot |
 | `GET/POST /backupjobs` | List/create backup jobs (items carry `lastRun`, `nextRun`) |
 | `GET/PUT/DELETE /backupjobs/{namespace}/{name}` | Manage a backup job |
-| `POST /backupjobs/{namespace}/{name}/trigger` | Run a backup now (202 with the started run) |
+| `POST /backupjobs/{namespace}/{name}/trigger` | Run a backup now (202 with the started run, 409 while a run of the job goes on) |
 | `GET /backupjobs/{namespace}/{name}/runs` | List backup runs |
 | `GET/PUT /settings` | Read/change the settings |
 | `GET /version` | Controller version |
