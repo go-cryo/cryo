@@ -83,6 +83,8 @@ type providers struct {
 	settings   *repository.SettingsRepository
 	runStore   *repository.BackupRunRepository
 	restic     resticClient
+	// reportRepository tells the change feed of a repository's changed initialization state
+	reportRepository func(namespace, name string)
 }
 
 // serviceLayer is the business logic the API calls.
@@ -109,10 +111,7 @@ func newApplication(ctx context.Context, options *applicationOptions) (*applicat
 	if err != nil {
 		return nil, fmt.Errorf("create change feed: %w", err)
 	}
-	reportRun := func(namespace, runName string) {
-		feed.Report(string(kubernetes.ResourceBackupRuns), namespace+"/"+runName)
-	}
-	stores, err := newProviders(options.clientSet, configuration.TargetNamespace, options.restic, reportRun)
+	stores, err := newProviders(options.clientSet, configuration.TargetNamespace, options.restic, feed)
 	if err != nil {
 		return nil, err
 	}
@@ -215,7 +214,12 @@ func (a *application) serve(ctx context.Context) error {
 	return errors.Join(serveError, closeError, group.Wait())
 }
 
-func newProviders(clientSet k8s.Interface, namespace string, resticCLI resticClient, onActiveRun func(namespace, runName string)) (*providers, error) {
+// newProviders builds the repositories; the state they keep in memory (the active runs, the
+// repositories' initialization) is reported to feed, which no informer tells of it.
+func newProviders(clientSet k8s.Interface, namespace string, resticCLI resticClient, feed *livewireadapter.ChangeFeed) (*providers, error) {
+	onActiveRun := func(namespace, runName string) {
+		feed.Report(string(kubernetes.ResourceBackupRuns), namespace+"/"+runName)
+	}
 	hosts, err := repository.NewHostRepository(&repository.HostRepositoryOptions{ClientSet: clientSet, Namespace: namespace})
 	if err != nil {
 		return nil, fmt.Errorf("create host repository: %w", err)
@@ -247,6 +251,9 @@ func newProviders(clientSet k8s.Interface, namespace string, resticCLI resticCli
 		settings:   settingsRepository,
 		runStore:   backupRuns,
 		restic:     resticCLI,
+		reportRepository: func(namespace, name string) {
+			feed.Report(string(kubernetes.ResourceRepositories), namespace+"/"+name)
+		},
 	}, nil
 }
 
@@ -376,9 +383,10 @@ func newServices(options *applicationOptions, stores *providers, backupScheduler
 		return nil, fmt.Errorf("create host service: %w", err)
 	}
 	resticRepositories, err := service.NewResticRepositoryService(&service.ResticRepositoryServiceOptions{
-		Repositories: stores.repository,
-		Restic:       stores.restic,
-		Emitter:      options.emitter,
+		Repositories:           stores.repository,
+		Restic:                 stores.restic,
+		Emitter:                options.emitter,
+		OnInitializationChange: stores.reportRepository,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("create restic repository service: %w", err)

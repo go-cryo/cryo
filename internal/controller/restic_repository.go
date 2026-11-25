@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"cmp"
 	"context"
 	"net/http"
 	"time"
@@ -34,6 +35,18 @@ type ResticRepositoryItem struct {
 	URL       string            `json:"url"`
 	HostRef   string            `json:"hostRef,omitempty"`
 	Path      string            `json:"path,omitempty"`
+	// Initialization is how far the controller got opening or creating the repository at its URL.
+	Initialization InitializationItem `json:"initialization"`
+}
+
+// InitializationItem is a repository's initialization at its current URL: pending until the first
+// attempt ends, ready once restic opened or created it, failed with the last error (credentials and URL
+// userinfo redacted) and the time of the next attempt while it keeps failing.
+type InitializationItem struct {
+	State       model.InitializationState `json:"state"`
+	LastError   string                    `json:"lastError,omitempty"`
+	LastAttempt *time.Time                `json:"lastAttempt,omitempty"`
+	NextAttempt *time.Time                `json:"nextAttempt,omitempty"`
 }
 
 // CreateResticRepositoryPayload creates a repository at path on the host hostRef (namespace/name);
@@ -224,6 +237,12 @@ func toResticRepositoryItem(resticRepository *model.ResticRepository) ResticRepo
 		URL:       resticRepository.URL,
 		HostRef:   resticRepository.HostRef,
 		Path:      resticRepository.Path,
+		Initialization: InitializationItem{
+			State:       cmp.Or(resticRepository.Initialization.State, model.InitializationPending),
+			LastError:   resticRepository.Initialization.LastError,
+			LastAttempt: resticRepository.Initialization.LastAttempt,
+			NextAttempt: resticRepository.Initialization.NextAttempt,
+		},
 	}
 }
 

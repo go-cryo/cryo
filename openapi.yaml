@@ -549,6 +549,36 @@
         ],
         "type": "object"
       },
+      "InitializationItem": {
+        "properties": {
+          "lastAttempt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "lastError": {
+            "type": "string"
+          },
+          "nextAttempt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/InitializationState"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "type": "object"
+      },
+      "InitializationState": {
+        "enum": [
+          "pending",
+          "ready",
+          "failed"
+        ],
+        "type": "string"
+      },
       "PVCConfig": {
         "properties": {
           "claimName": {
@@ -693,6 +723,9 @@
           "id": {
             "type": "string"
           },
+          "initialization": {
+            "$ref": "#/components/schemas/InitializationItem"
+          },
           "name": {
             "type": "string"
           },
@@ -714,7 +747,8 @@
           "name",
           "namespace",
           "type",
-          "url"
+          "url",
+          "initialization"
         ],
         "type": "object"
       },

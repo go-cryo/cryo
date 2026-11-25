@@ -90,6 +90,17 @@ export interface HostItem {
   awsDefaultRegion?: string
 }
 
+/** github.com/go-cryo/cryo/internal/controller.InitializationItem */
+export interface InitializationItem {
+  state: InitializationState
+  lastError?: string
+  lastAttempt?: string
+  nextAttempt?: string
+}
+
+/** github.com/go-cryo/cryo/internal/model.InitializationState */
+export type InitializationState = 'pending' | 'ready' | 'failed'
+
 /** github.com/go-cryo/cryo/internal/controller.PVCConfig */
 export interface PVCConfig {
   claimName: string
@@ -139,6 +150,7 @@ export interface ResticRepositoryItem {
   url: string
   hostRef?: string
   path?: string
+  initialization: InitializationItem
 }
 
 /** github.com/go-cryo/cryo/internal/controller.Retention */

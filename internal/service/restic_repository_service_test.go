@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -276,7 +277,7 @@ func TestResticRepositoryServiceInitializeTimesOutAndRetries(t *testing.T) {
 	}
 
 	deadline := time.Now().Add(5 * time.Second)
-	for !resticRepositories.isInitialized("ops", "nightly") {
+	for resticRepositories.initialization("ops", "nightly").State != model.InitializationReady {
 		if time.Now().After(deadline) {
 			t.Fatal("the repository was never initialized after the backend came back")
 		}
@@ -298,5 +299,66 @@ func TestResticRepositoryServiceDoesNotRetryAGoneRepository(t *testing.T) {
 	time.Sleep(50 * time.Millisecond)
 	if fields := events.only(t); fields["repository"].(map[string]any)["retry_in"] != nil {
 		t.Errorf("event %v schedules a retry for a repository that does not exist", fields)
+	}
+}
+
+func TestResticRepositoryServiceAFailedInitializationIsReadableAndRedacted(t *testing.T) {
+	repositories := newTestRepositories(t)
+	repositories.createHostAndRepository(t)
+	stored, err := repositories.resticRepositories.Get(context.Background(), "ops", "nightly")
+	if err != nil {
+		t.Fatal(err)
+	}
+	password := stored.Credentials["RESTIC_PASSWORD"]
+	client := &fakeRestic{probe: restic.ProbeMissing, initError: errors.New("Fatal: create repository at s3:http://admin:hunter22@storage:9000/nightly failed: key " + password + " refused")}
+	var changes []string
+	resticRepositories, err := NewResticRepositoryService(&ResticRepositoryServiceOptions{
+		Repositories: repositories.resticRepositories, Restic: client, Emitter: &eventRecorder{},
+		OnInitializationChange: func(namespace, name string) { changes = append(changes, namespace+"/"+name) },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if got, _ := resticRepositories.Get(ctx, "ops", "nightly"); got.Initialization.State != model.InitializationPending {
+		t.Errorf("state before the first attempt = %q, want pending", got.Initialization.State)
+	}
+
+	resticRepositories.Initialize(ctx, "ops", "nightly")
+	resticRepositories.cancelRetry("ops", "nightly")
+
+	listed, err := resticRepositories.List(ctx)
+	if err != nil || len(listed) != 1 {
+		t.Fatalf("List = %v, %v", listed, err)
+	}
+	state := listed[0].Initialization
+	if state.State != model.InitializationFailed || state.LastAttempt == nil || state.NextAttempt == nil || !state.NextAttempt.After(*state.LastAttempt) {
+		t.Errorf("state %+v, want failed with its last and next attempt", state)
+	}
+	if strings.Contains(state.LastError, "hunter22") || strings.Contains(state.LastError, password) || !strings.Contains(state.LastError, "s3:http://[redacted]@storage:9000/nightly") {
+		t.Errorf("lastError %q, want the URL userinfo and the password redacted", state.LastError)
+	}
+	if len(changes) == 0 || changes[len(changes)-1] != "ops/nightly" {
+		t.Errorf("changes reported %v, want the repository", changes)
+	}
+	client.readError = fmt.Errorf("%w: exit status 10", restic.ErrRepositoryMissing)
+	if _, err := resticRepositories.Snapshots(ctx, "ops", "nightly"); !errors.Is(err, model.ErrConflict) {
+		t.Errorf("Snapshots of a repository whose initialization failed = %v, want ErrConflict, not in progress", err)
+	}
+	if _, err := resticRepositories.Update(ctx, "ops", "nightly", &model.UpdateResticRepositoryInput{Path: "/moved"}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := resticRepositories.Get(ctx, "ops", "nightly"); got.Initialization.State != model.InitializationPending {
+		t.Errorf("state after a path change = %q, want pending", got.Initialization.State)
+	}
+}
+
+func TestRedactBoundsTheMessage(t *testing.T) {
+	message := redact(strings.Repeat("x", 3*lastErrorMaxBytes), map[string]string{"SHORT": "ab"})
+	if len(message) > lastErrorMaxBytes+4 || !strings.HasSuffix(message, " ...") {
+		t.Errorf("redacted message of %d bytes, want at most %d plus the ellipsis", len(message), lastErrorMaxBytes)
+	}
+	if got := redact("ab and abc", map[string]string{"SHORT": "ab"}); got != "ab and abc" {
+		t.Errorf("redact = %q, want values under 4 bytes kept", got)
 	}
 }

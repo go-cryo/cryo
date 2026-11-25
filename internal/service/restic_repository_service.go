@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
+	"strings"
 	"sync"
 	"time"
 
@@ -17,6 +19,9 @@ type ResticRepositoryServiceOptions struct {
 	Repositories resticRepositoryStore // required
 	Restic       resticClient          // required
 	Emitter      wideevent.Emitter     // required, receives the repository.initialize events
+	// OnInitializationChange is told of every repository whose initialization state changed, so the
+	// live repository reads re-run: the state lives in memory, no informer reports it. Optional.
+	OnInitializationChange func(namespace, name string)
 }
 
 // ResticRepositoryService manages the restic repositories and runs restic against them.
@@ -24,11 +29,12 @@ type ResticRepositoryService struct {
 	repositories resticRepositoryStore
 	restic       resticClient
 	emitter      wideevent.Emitter
+	onChange     func(namespace, name string)
 	mutex        sync.Mutex
-	initialized  map[string]bool        // namespace/name -> restic opened or created the repository at its current URL
-	retries      map[string]*time.Timer // namespace/name -> the pending retry of a failed initialization
-	retryDelay   time.Duration          // before the first retry; it doubles up to maximumInitializeRetryDelay
-	timeout      time.Duration          // of one initialization attempt
+	states       map[string]model.Initialization // namespace/name -> its state at the current URL; absent is pending
+	retries      map[string]*time.Timer          // namespace/name -> the pending retry of a failed initialization
+	retryDelay   time.Duration                   // before the first retry; it doubles up to maximumInitializeRetryDelay
+	timeout      time.Duration                   // of one initialization attempt
 }
 
 const (
@@ -45,40 +51,52 @@ func NewResticRepositoryService(options *ResticRepositoryServiceOptions) (*Resti
 	if options == nil || options.Repositories == nil || options.Restic == nil || options.Emitter == nil {
 		return nil, errors.New("restic repository service: Repositories, Restic and Emitter are required")
 	}
+	onChange := options.OnInitializationChange
+	if onChange == nil {
+		onChange = func(string, string) {}
+	}
 	return &ResticRepositoryService{
-		repositories: options.Repositories, restic: options.Restic, emitter: options.Emitter,
-		initialized: map[string]bool{}, retries: map[string]*time.Timer{}, retryDelay: firstInitializeRetryDelay, timeout: initializeTimeout,
+		repositories: options.Repositories, restic: options.Restic, emitter: options.Emitter, onChange: onChange,
+		states: map[string]model.Initialization{}, retries: map[string]*time.Timer{}, retryDelay: firstInitializeRetryDelay, timeout: initializeTimeout,
 	}, nil
 }
 
-// List returns every repository.
+// List returns every repository with its initialization state.
 func (s *ResticRepositoryService) List(ctx context.Context) ([]*model.ResticRepository, error) {
-	return s.repositories.List(ctx)
+	resticRepositories, err := s.repositories.List(ctx)
+	for _, resticRepository := range resticRepositories {
+		resticRepository.Initialization = s.initialization(resticRepository.Namespace, resticRepository.Name)
+	}
+	return resticRepositories, err
 }
 
-// Get returns one repository.
+// Get returns one repository with its initialization state.
 func (s *ResticRepositoryService) Get(ctx context.Context, namespace, name string) (*model.ResticRepository, error) {
-	return s.repositories.Get(ctx, namespace, name)
+	resticRepository, err := s.repositories.Get(ctx, namespace, name)
+	if err == nil {
+		resticRepository.Initialization = s.initialization(namespace, name)
+	}
+	return resticRepository, err
 }
 
 // Create stores a new repository; the informer's add event initializes it.
 func (s *ResticRepositoryService) Create(ctx context.Context, input *model.CreateResticRepositoryInput) (*model.ResticRepository, error) {
 	resticRepository, err := s.repositories.Create(ctx, input)
 	if err == nil {
-		s.setInitialized(resticRepository.Namespace, resticRepository.Name, false)
+		s.resetInitialization(resticRepository.Namespace, resticRepository.Name)
 	}
 	return resticRepository, err
 }
 
 // Update changes a repository; the informer's update event initializes it at its new URL.
 func (s *ResticRepositoryService) Update(ctx context.Context, namespace, name string, input *model.UpdateResticRepositoryInput) (*model.ResticRepository, error) {
-	s.setInitialized(namespace, name, false)
+	s.resetInitialization(namespace, name)
 	return s.repositories.Update(ctx, namespace, name, input)
 }
 
 // Delete removes the repository's Secret; the restic data stays on the host.
 func (s *ResticRepositoryService) Delete(ctx context.Context, namespace, name string) error {
-	s.setInitialized(namespace, name, false)
+	s.resetInitialization(namespace, name)
 	return s.repositories.Delete(ctx, namespace, name)
 }
 
@@ -114,9 +132,9 @@ func (s *ResticRepositoryService) Browse(ctx context.Context, namespace, name, s
 
 // resticError turns what restic reported into the condition a caller branches on and records it with
 // restic's error on the wide event: an unknown snapshot is ErrNotFound; a URL without a repository is
-// ErrInProgress while the repository was not initialized at that URL yet (right after a create or a URL
-// change, or while initialization keeps failing), ErrConflict after it was; a wrong password is
-// ErrConflict. Any other failure stays as it is.
+// ErrInProgress while the repository's initialization is pending (right after a create or a URL change),
+// ErrConflict once its initialization failed (the repository read names the error) or after it was
+// initialized; a wrong password is ErrConflict. Any other failure stays as it is.
 func (s *ResticRepositoryService) resticError(ctx context.Context, namespace, name string, err error) error {
 	if err == nil {
 		return nil
@@ -126,8 +144,10 @@ func (s *ResticRepositoryService) resticError(ctx context.Context, namespace, na
 	switch {
 	case errors.Is(err, restic.ErrSnapshotNotFound):
 		condition, failure = model.ErrNotFound, "snapshot_not_found"
-	case errors.Is(err, restic.ErrRepositoryMissing) && !s.isInitialized(namespace, name):
+	case errors.Is(err, restic.ErrRepositoryMissing) && s.initialization(namespace, name).State == model.InitializationPending:
 		condition, failure = model.ErrInProgress, "initializing"
+	case errors.Is(err, restic.ErrRepositoryMissing) && s.initialization(namespace, name).State == model.InitializationFailed:
+		condition, failure = model.ErrConflict, "initialization_failed"
 	case errors.Is(err, restic.ErrRepositoryMissing):
 		condition, failure = model.ErrConflict, "repository_missing"
 	case errors.Is(err, restic.ErrWrongPassword):
@@ -139,20 +159,34 @@ func (s *ResticRepositoryService) resticError(ctx context.Context, namespace, na
 	return fmt.Errorf("%w: %w", condition, err)
 }
 
-func (s *ResticRepositoryService) setInitialized(namespace, name string, initialized bool) {
+// initialization answers the repository's initialization state at its current URL.
+func (s *ResticRepositoryService) initialization(namespace, name string) model.Initialization {
 	s.mutex.Lock()
 	defer s.mutex.Unlock()
-	if initialized {
-		s.initialized[namespace+"/"+name] = true
-		return
+	if state, found := s.states[namespace+"/"+name]; found {
+		return state
 	}
-	delete(s.initialized, namespace+"/"+name)
+	return model.Initialization{State: model.InitializationPending}
 }
 
-func (s *ResticRepositoryService) isInitialized(namespace, name string) bool {
+// setInitialization records the repository's state and reports the change.
+func (s *ResticRepositoryService) setInitialization(namespace, name string, state model.Initialization) {
 	s.mutex.Lock()
-	defer s.mutex.Unlock()
-	return s.initialized[namespace+"/"+name]
+	s.states[namespace+"/"+name] = state
+	s.mutex.Unlock()
+	s.onChange(namespace, name)
+}
+
+// resetInitialization makes the repository pending again (a new URL or a new repository), reported when it
+// was not pending before.
+func (s *ResticRepositoryService) resetInitialization(namespace, name string) {
+	s.mutex.Lock()
+	_, found := s.states[namespace+"/"+name]
+	delete(s.states, namespace+"/"+name)
+	s.mutex.Unlock()
+	if found {
+		s.onChange(namespace, name)
+	}
 }
 
 // Initialize is the unit of work for one repository event (LOG-001): restic init when nothing exists
@@ -170,12 +204,15 @@ func (s *ResticRepositoryService) initialize(ctx context.Context, namespace, nam
 		Int("repository.attempt", attempt+1)
 	defer event.Emit()
 	s.cancelRetry(namespace, name)
-	s.setInitialized(namespace, name, false) // the event may be a URL change
+	if attempt == 0 {
+		s.resetInitialization(namespace, name) // the event may be a URL change; a retry keeps the failed state
+	}
+	started := time.Now()
 	attemptContext, cancel := context.WithTimeout(ctx, s.timeout)
 	defer cancel()
-	err := s.ensureInitialized(wideevent.NewContext(attemptContext, event), namespace, name)
+	credentials, err := s.ensureInitialized(wideevent.NewContext(attemptContext, event), namespace, name)
 	if err == nil {
-		s.setInitialized(namespace, name, true)
+		s.setInitialization(namespace, name, model.Initialization{State: model.InitializationReady, LastAttempt: &started})
 		event.Success()
 		return
 	}
@@ -183,9 +220,37 @@ func (s *ResticRepositoryService) initialize(ctx context.Context, namespace, nam
 		event.Duration("repository.timeout", s.timeout)
 	}
 	event.Failure(err)
-	if !errors.Is(err, model.ErrNotFound) { // a deleted repository needs no retry
-		event.Duration("repository.retry_in", s.scheduleRetry(namespace, name, attempt+1))
+	if errors.Is(err, model.ErrNotFound) { // a deleted repository needs no retry and no state
+		s.resetInitialization(namespace, name)
+		return
 	}
+	delay := s.scheduleRetry(namespace, name, attempt+1)
+	event.Duration("repository.retry_in", delay)
+	next := started.Add(delay)
+	s.setInitialization(namespace, name, model.Initialization{
+		State: model.InitializationFailed, LastError: redact(err.Error(), credentials), LastAttempt: &started, NextAttempt: &next,
+	})
+}
+
+// userinfo is the user[:password]@ part of a URL.
+var userinfo = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://)[^/@\s]+@`)
+
+// lastErrorMaxBytes bounds the error a repository read answers; restic's stderr can be long.
+const lastErrorMaxBytes = 1 << 10
+
+// redact removes from message what the API must not show: the value of every credential restic ran with
+// and the userinfo of URLs. It keeps at most lastErrorMaxBytes, from the start.
+func redact(message string, credentials map[string]string) string {
+	for _, value := range credentials {
+		if len(value) >= 4 { // shorter values would redact ordinary words
+			message = strings.ReplaceAll(message, value, "[redacted]")
+		}
+	}
+	message = userinfo.ReplaceAllString(message, "${1}[redacted]@")
+	if len(message) > lastErrorMaxBytes {
+		message = strings.ToValidUTF8(message[:lastErrorMaxBytes], "") + " ..."
+	}
+	return message
 }
 
 // scheduleRetry starts the next attempt after a delay that doubles with every attempt, and answers it.
@@ -213,25 +278,25 @@ func (s *ResticRepositoryService) cancelRetry(namespace, name string) {
 }
 
 // ensureInitialized probes the repository with restic cat config and runs restic init only when nothing
-// is there. It never runs restic check: that loads the whole index and ran the controller out of
-// memory on large repositories.
-func (s *ResticRepositoryService) ensureInitialized(ctx context.Context, namespace, name string) error {
+// is there, and answers the credentials restic ran with, so the caller can redact them. It never runs
+// restic check: that loads the whole index and ran the controller out of memory on large repositories.
+func (s *ResticRepositoryService) ensureInitialized(ctx context.Context, namespace, name string) (map[string]string, error) {
 	resticRepository, err := s.repositories.Get(ctx, namespace, name)
 	if err != nil {
-		return fmt.Errorf("resolve repository: %w", err)
+		return nil, fmt.Errorf("resolve repository: %w", err)
 	}
 	probe, err := s.restic.Probe(ctx, resticRepository)
 	if err != nil {
-		return err
+		return resticRepository.Credentials, err
 	}
 	wideevent.FromContext(ctx).String("restic.probe", string(probe))
 	switch probe {
 	case restic.ProbeMissing:
-		return s.restic.Init(ctx, resticRepository)
+		return resticRepository.Credentials, s.restic.Init(ctx, resticRepository)
 	case restic.ProbeWrongPassword:
-		return errors.New("a repository exists at the URL, but its password does not open it")
+		return nil, errors.New("a repository exists at the URL, but its password does not open it")
 	default:
-		return nil
+		return nil, nil
 	}
 }
 
