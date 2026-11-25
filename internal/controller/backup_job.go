@@ -43,6 +43,10 @@ type BackupJobItem struct {
 	CreatedAt       time.Time           `json:"createdAt"`
 	LastRun         *BackupRunItem      `json:"lastRun,omitempty"`
 	NextRun         *time.Time          `json:"nextRun,omitempty"`
+	// ConfigError says why the job's stored config is invalid (a GitOps ConfigMap that breaks a rule); the
+	// other fields hold what of it parsed. Such a job is not scheduled, cannot be triggered and is alerted
+	// until its config is fixed. Absent on a valid job.
+	ConfigError string `json:"configError,omitempty"`
 }
 
 // Retention is restic's forget policy; zero or absent keeps that interval unbounded.
@@ -310,6 +314,7 @@ func toBackupJobItem(job *model.BackupJob) BackupJobItem {
 		DeadlineSeconds: job.DeadlineSeconds,
 		CreatedAt:       job.CreatedAt,
 		NextRun:         job.NextRun,
+		ConfigError:     job.ConfigError,
 	}
 	if job.Postgres != nil {
 		item.Postgres = &PostgresConfigItem{

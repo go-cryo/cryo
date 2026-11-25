@@ -221,3 +221,47 @@ func TestAlertServiceCheckOverdueSkipsARunningJob(t *testing.T) {
 		t.Errorf("event %v, want one running and no overdue job", fields)
 	}
 }
+
+func TestAlertServiceCheckOverdueMailsAnInvalidConfigOncePerVersion(t *testing.T) {
+	repositories := overdueFixture(t)
+	configMaps := repositories.clientSet.CoreV1().ConfigMaps("ops")
+	configMap, err := configMaps.Get(context.Background(), "cnpg-intranet", metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	configMap.ResourceVersion = "2"
+	configMap.Data["config"] += "  stagingVolume: tmpfs\n"
+	if _, err := configMaps.Update(context.Background(), configMap, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	server := newSMTPServer(t)
+	alerts := newTestAlertService(t, repositories, server.mailer(t), &eventRecorder{})
+	now := at("2026-09-21 12:00") // the last success was this night, so the job is not overdue
+
+	alerts.checkOverdue(context.Background(), now)
+	alerts.checkOverdue(context.Background(), now.Add(15*time.Minute))
+	messages := server.Messages()
+	if len(messages) != 1 {
+		t.Fatalf("got %d mails, want one for the invalid config", len(messages))
+	}
+	if subject, text := messages[0].Message.Subject, messages[0].Message.Text; subject != "[cryo] 1 backup config(s) invalid" ||
+		!strings.Contains(text, "ops/cnpg-intranet") || !strings.Contains(text, "psql.stagingVolume") {
+		t.Errorf("mail %q:\n%s\nwant the job and the invalid field", subject, text)
+	}
+
+	configMap.ResourceVersion = "3"
+	configMap.Data["config"] += "  stagingSize: 2Gi\n"
+	if _, err := configMaps.Update(context.Background(), configMap, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	alerts.checkOverdue(context.Background(), now.Add(30*time.Minute))
+	if len(server.Messages()) != 2 {
+		t.Errorf("got %d mails, want a second one for the new, still invalid config version", len(server.Messages()))
+	}
+
+	// Never scheduled, the job also turns overdue: the digest names it.
+	alerts.checkOverdue(context.Background(), at("2026-09-22 12:00"))
+	if messages := server.Messages(); len(messages) != 3 || !strings.Contains(messages[2].Message.Subject, "1 backup(s) overdue") {
+		t.Errorf("got %d mails, want the invalid job's overdue digest", len(messages))
+	}
+}

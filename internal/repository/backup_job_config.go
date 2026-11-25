@@ -25,14 +25,14 @@ type backupJobConfig struct {
 }
 
 // parseBackupJobConfig reads and validates the YAML of a backup job; a config that fails validation
-// wraps model.ErrInvalid.
+// wraps model.ErrInvalid and still comes back as far as it parsed.
 func parseBackupJobConfig(data string) (*backupJobConfig, error) {
 	var config backupJobConfig
 	if err := yaml.Unmarshal([]byte(data), &config); err != nil {
-		return nil, fmt.Errorf("parsing backup job config: %w: %w", model.ErrInvalid, err)
+		return &backupJobConfig{}, fmt.Errorf("parsing backup job config: %w: %w", model.ErrInvalid, err)
 	}
 	if err := config.validate(); err != nil {
-		return nil, fmt.Errorf("backup job config %w: %w", model.ErrInvalid, err)
+		return &config, fmt.Errorf("backup job config %w: %w", model.ErrInvalid, err)
 	}
 	return &config, nil
 }

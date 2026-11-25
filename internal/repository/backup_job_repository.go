@@ -1,6 +1,7 @@
 package repository
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -8,6 +9,7 @@ import (
 
 	cryokubernetes "github.com/go-cryo/cryo/internal/kubernetes"
 	"github.com/go-cryo/cryo/internal/model"
+	wideevent "github.com/govengers/wide-event-logger"
 	"gopkg.in/yaml.v3"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -42,38 +44,37 @@ func NewBackupJobRepository(options *BackupJobRepositoryOptions) (*BackupJobRepo
 	return &BackupJobRepository{clientSet: options.ClientSet, namespace: options.Namespace}, nil
 }
 
-// List returns every backup job of the watched namespace. ConfigMaps whose config does not parse are
-// left out and recorded on the wide event.
+// List returns every backup job of the watched namespace, the ones with an invalid config too (their
+// ConfigError says why); how many are invalid is recorded on the wide event.
 func (r *BackupJobRepository) List(ctx context.Context) ([]*model.BackupJob, error) {
 	configMaps, err := r.clientSet.CoreV1().ConfigMaps(r.namespace).List(ctx, metav1.ListOptions{LabelSelector: backupJobSelector})
 	if err != nil {
 		return nil, fmt.Errorf("listing backup job config maps: %w", mapError(err))
 	}
 	jobs := make([]*model.BackupJob, 0, len(configMaps.Items))
-	skipped, firstError := 0, error(nil)
+	invalid, firstError := 0, ""
 	for index := range configMaps.Items {
-		job, err := toBackupJob(&configMaps.Items[index])
-		if err != nil {
-			skipped++
-			if firstError == nil {
-				firstError = err
-			}
-			continue
+		job := toBackupJob(&configMaps.Items[index])
+		if job.ConfigError != "" {
+			invalid++
+			firstError = cmp.Or(firstError, job.ConfigError)
 		}
 		jobs = append(jobs, job)
 	}
-	recordSkipped(ctx, "backup_jobs", skipped, firstError)
+	if invalid > 0 {
+		wideevent.FromContext(ctx).Int("kubernetes.invalid.backup_jobs", invalid).String("kubernetes.invalid.backup_jobs_error", firstError)
+	}
 	return jobs, nil
 }
 
-// Get returns one backup job.
+// Get returns one backup job; one with an invalid config carries its ConfigError.
 func (r *BackupJobRepository) Get(ctx context.Context, namespace, name string) (*model.BackupJob, error) {
 	namespace = targetNamespace(namespace, r.namespace)
 	configMap, err := r.clientSet.CoreV1().ConfigMaps(namespace).Get(ctx, name, metav1.GetOptions{})
 	if err != nil {
 		return nil, fmt.Errorf("getting backup job config map %s/%s: %w", namespace, name, mapError(err))
 	}
-	return toBackupJob(configMap)
+	return toBackupJob(configMap), nil
 }
 
 // Create writes the job's credential Secrets, then its ConfigMap.
@@ -108,7 +109,7 @@ func (r *BackupJobRepository) Create(ctx context.Context, input *model.CreateBac
 	if err != nil {
 		return nil, fmt.Errorf("creating backup job config map %s/%s: %w", namespace, input.Name, mapError(err))
 	}
-	return toBackupJob(created)
+	return toBackupJob(created), nil
 }
 
 // Update changes the non-empty values of input, guarded by the read resourceVersion (DAT-008).
@@ -139,7 +140,7 @@ func (r *BackupJobRepository) Update(ctx context.Context, namespace, name string
 	if err != nil {
 		return nil, fmt.Errorf("updating backup job config map %s/%s: %w", namespace, name, mapError(err))
 	}
-	return toBackupJob(updated)
+	return toBackupJob(updated), nil
 }
 
 // Delete removes the job's ConfigMap. Its credential Secrets stay, as before.
@@ -249,32 +250,37 @@ func (r *BackupJobRepository) writeCredentialSecret(ctx context.Context, secret 
 	return mapError(err)
 }
 
-func toBackupJob(configMap *corev1.ConfigMap) (*model.BackupJob, error) {
+// toBackupJob reads the job from its ConfigMap. A config that does not parse or validate gives the job
+// what parsed and the reason as its ConfigError: the job stays visible to the API and the alerts instead
+// of dropping out of them.
+func toBackupJob(configMap *corev1.ConfigMap) *model.BackupJob {
+	job := &model.BackupJob{
+		Name:          configMap.Name,
+		Namespace:     configMap.Namespace,
+		CreatedAt:     configMap.CreationTimestamp.Time,
+		ConfigVersion: configMap.ResourceVersion,
+	}
 	data := configMap.Data[backupJobDataKey]
 	if data == "" {
-		return nil, fmt.Errorf("config map %s/%s missing %q data key: %w", configMap.Namespace, configMap.Name, backupJobDataKey, model.ErrInvalid)
+		job.ConfigError = fmt.Sprintf("config map %s/%s misses the %q data key", configMap.Namespace, configMap.Name, backupJobDataKey)
+		return job
 	}
 	config, err := parseBackupJobConfig(data)
+	job.Type = config.Type
+	job.Schedule = config.Schedule
+	job.Suspend = config.Suspend
+	job.RepositoryRef = config.RepositoryRef
+	job.Image = config.Image
+	job.Retention = config.Retention
+	job.DeadlineSeconds = config.DeadlineSeconds
+	job.Postgres = config.Postgres
+	job.S3 = config.S3
+	job.PVC = config.PVC
+	if err == nil {
+		err = job.Validate()
+	}
 	if err != nil {
-		return nil, fmt.Errorf("parsing config from config map %s/%s: %w", configMap.Namespace, configMap.Name, err)
+		job.ConfigError = err.Error()
 	}
-	job := &model.BackupJob{
-		Name:            configMap.Name,
-		Namespace:       configMap.Namespace,
-		Type:            config.Type,
-		Schedule:        config.Schedule,
-		Suspend:         config.Suspend,
-		RepositoryRef:   config.RepositoryRef,
-		Image:           config.Image,
-		Retention:       config.Retention,
-		DeadlineSeconds: config.DeadlineSeconds,
-		Postgres:        config.Postgres,
-		S3:              config.S3,
-		PVC:             config.PVC,
-		CreatedAt:       configMap.CreationTimestamp.Time,
-	}
-	if err := job.Validate(); err != nil {
-		return nil, fmt.Errorf("config from config map %s/%s: %w", configMap.Namespace, configMap.Name, err)
-	}
-	return job, nil
+	return job
 }

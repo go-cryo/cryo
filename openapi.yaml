@@ -25,6 +25,9 @@
       },
       "BackupJobItem": {
         "properties": {
+          "configError": {
+            "type": "string"
+          },
           "createdAt": {
             "format": "date-time",
             "type": "string"

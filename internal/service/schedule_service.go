@@ -1,6 +1,7 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -90,6 +91,11 @@ func (s *ScheduleService) SyncAll(ctx context.Context) error {
 
 	scheduled, suspended, failed, firstError := 0, 0, 0, error(nil)
 	for _, job := range jobs {
+		if job.ConfigError != "" {
+			failed++
+			firstError = cmp.Or(firstError, errors.New(job.ConfigError))
+			continue
+		}
 		if job.Suspend {
 			suspended++
 			continue
@@ -112,8 +118,8 @@ func (s *ScheduleService) SyncAll(ctx context.Context) error {
 	return nil
 }
 
-// SyncJob brings one job's schedule in step with its ConfigMap: scheduled, unscheduled when suspended
-// or gone. A read error keeps the current schedule: a transient apiserver error must not silently skip
+// SyncJob brings one job's schedule in step with its ConfigMap: scheduled, unscheduled when suspended,
+// invalid or gone. A read error keeps the current schedule: a transient apiserver error must not silently skip
 // nightly backups until the next informer event.
 func (s *ScheduleService) SyncJob(ctx context.Context, namespace, name string) {
 	event := wideevent.Begin(s.emitter, "schedule.sync").String("schedule.job", namespace+"/"+name)
@@ -135,6 +141,10 @@ func (s *ScheduleService) SyncJob(ctx context.Context, namespace, name string) {
 	s.mutex.Lock()
 	defer s.mutex.Unlock()
 	s.removeLocked(namespace, name)
+	if job.ConfigError != "" {
+		event.String("schedule.action", "invalid").Failure(errors.New(job.ConfigError))
+		return
+	}
 	if job.Suspend {
 		event.String("schedule.action", "suspended").Success()
 		return

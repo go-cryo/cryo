@@ -25,6 +25,7 @@ export interface BackupJobItem {
   createdAt: string
   lastRun?: BackupRunItem
   nextRun?: string
+  configError?: string
 }
 
 /** github.com/go-cryo/cryo/internal/model.BackupJobType */

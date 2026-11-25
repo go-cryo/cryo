@@ -41,6 +41,7 @@ type AlertService struct {
 	overdueAfter time.Duration
 	emitter      wideevent.Emitter
 	notified     map[string]time.Time // job key -> due time already alerted; checkOverdue only
+	invalid      map[string]string    // job key -> invalid config already alerted, by version and reason; checkOverdue only
 }
 
 // NewAlertService builds the service from options.
@@ -58,6 +59,7 @@ func NewAlertService(options *AlertServiceOptions) (*AlertService, error) {
 		overdueAfter: options.OverdueAfter,
 		emitter:      options.Emitter,
 		notified:     make(map[string]time.Time),
+		invalid:      make(map[string]string),
 	}, nil
 }
 
@@ -106,7 +108,7 @@ func (s *AlertService) Run(ctx context.Context) {
 }
 
 // checkOverdue is the unit of work alert.overdue_check: one digest mail for the jobs that became
-// overdue since the last mail.
+// overdue since the last mail and the jobs whose config became invalid.
 func (s *AlertService) checkOverdue(ctx context.Context, now time.Time) {
 	event := wideevent.Begin(s.emitter, "alert.overdue_check")
 	defer event.Emit()
@@ -118,24 +120,59 @@ func (s *AlertService) checkOverdue(ctx context.Context, now time.Time) {
 		return
 	}
 	lines, pending := s.overdueLines(ctx, jobs, now)
-	event.Int("alert.jobs", len(jobs)).Int("alert.overdue", len(lines))
-	if len(lines) == 0 {
+	invalidLines, pendingInvalid := s.invalidLines(jobs)
+	event.Int("alert.jobs", len(jobs)).Int("alert.overdue", len(lines)).Int("alert.invalid", len(invalidLines))
+	if len(lines) == 0 && len(invalidLines) == 0 {
 		event.Success()
 		return
 	}
 
-	sort.Strings(lines)
-	body := fmt.Sprintf("%d backup job(s) have not completed a successful run for more than %s after their scheduled time:\n\n%s\n",
-		len(lines), s.overdueAfter, strings.Join(lines, "\n\n"))
+	var sections, subjects []string
+	if len(lines) > 0 {
+		sort.Strings(lines)
+		sections = append(sections, fmt.Sprintf("%d backup job(s) have not completed a successful run for more than %s after their scheduled time:\n\n%s",
+			len(lines), s.overdueAfter, strings.Join(lines, "\n\n")))
+		subjects = append(subjects, fmt.Sprintf("%d backup(s) overdue", len(lines)))
+	}
+	if len(invalidLines) > 0 {
+		sort.Strings(invalidLines)
+		sections = append(sections, fmt.Sprintf("%d backup job(s) have an invalid config and do not run until it is fixed:\n\n%s",
+			len(invalidLines), strings.Join(invalidLines, "\n\n")))
+		subjects = append(subjects, fmt.Sprintf("%d backup config(s) invalid", len(invalidLines)))
+	}
 	// Only mark as alerted once the mail went out, so a failed send retries.
-	if err := s.send(ctx, fmt.Sprintf("%s %d backup(s) overdue", s.prefix, len(lines)), body); err != nil {
+	if err := s.send(ctx, s.prefix+" "+strings.Join(subjects, ", "), strings.Join(sections, "\n\n")+"\n"); err != nil {
 		event.Failure(err)
 		return
 	}
 	for key, due := range pending {
 		s.notified[key] = due
 	}
+	for key, version := range pendingInvalid {
+		s.invalid[key] = version
+	}
 	event.Success()
+}
+
+// invalidLines returns a digest line per job whose config is invalid and not alerted in this version
+// yet, and those jobs' versions. A job that is valid again is forgotten, so breaking it again alerts.
+func (s *AlertService) invalidLines(jobs []*model.BackupJob) ([]string, map[string]string) {
+	var lines []string
+	pending := make(map[string]string)
+	for _, job := range jobs {
+		key := job.Namespace + "/" + job.Name
+		if job.ConfigError == "" {
+			delete(s.invalid, key)
+			continue
+		}
+		version := job.ConfigVersion + "\x00" + job.ConfigError
+		if s.invalid[key] == version {
+			continue
+		}
+		pending[key] = version
+		lines = append(lines, fmt.Sprintf("- %s\n  error: %s", key, job.ConfigError))
+	}
+	return lines, pending
 }
 
 // overdueLines returns a digest line per job that is overdue and not alerted for this due time yet,

@@ -243,3 +243,31 @@ func TestScheduleServiceRecoversAPanickingRun(t *testing.T) {
 	}
 	t.Fatal("the panicking run was not recorded")
 }
+
+func TestScheduleServiceUnschedulesAnInvalidJob(t *testing.T) {
+	backupJobs := newFakeBackupJobs(scheduledJob("nightly", "*/5 * * * *", false))
+	events := &eventRecorder{}
+	schedule := newTestScheduleService(t, backupJobs, events)
+	schedule.SyncJob(context.Background(), "ops", "nightly")
+
+	invalid := scheduledJob("nightly", "*/5 * * * *", false)
+	invalid.ConfigError = "s3.stagingStorageClassName: applies to pvc staging only"
+	backupJobs.put(invalid)
+	schedule.SyncJob(context.Background(), "ops", "nightly")
+
+	if schedule.scheduled("ops", "nightly") {
+		t.Error("a job with an invalid config is still scheduled")
+	}
+	last := events.last(t)
+	if last["schedule"].(map[string]any)["action"] != "invalid" || last[wideevent.KeyOutcome] != wideevent.OutcomeFailure {
+		t.Errorf("event %v, want the invalid config as a failure", last)
+	}
+}
+
+// scheduled reports whether the job has a cron entry.
+func (s *ScheduleService) scheduled(namespace, name string) bool {
+	s.mutex.RLock()
+	defer s.mutex.RUnlock()
+	_, found := s.entries[namespace+"/"+name]
+	return found
+}

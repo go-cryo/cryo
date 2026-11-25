@@ -40,6 +40,11 @@ func (v StagingVolume) OrDefault() StagingVolume {
 // BackupJob is a scheduled backup into a restic repository. LastRun and NextRun are filled by the
 // reader, not stored.
 type BackupJob struct {
+	// ConfigError, when set, says why the stored config is invalid; such a job holds what of its config
+	// parsed, is not scheduled and cannot be triggered until its config is fixed.
+	ConfigError string `json:"configError,omitempty"`
+	// ConfigVersion is the stored config's version (the ConfigMap's resourceVersion).
+	ConfigVersion string           `json:"-"`
 	Name          string           `json:"name"`
 	Namespace     string           `json:"namespace"`
 	Type          BackupJobType    `json:"type"`

@@ -2,7 +2,6 @@ package repository
 
 import (
 	"context"
-	"errors"
 	"strings"
 	"testing"
 
@@ -355,20 +354,29 @@ func TestBackupJobRepositoryStagingVolumeRoundTrip(t *testing.T) {
 	}
 }
 
-func TestBackupJobRepositoryRefusesInvalidStaging(t *testing.T) {
+func TestBackupJobRepositoryKeepsAnInvalidJobVisible(t *testing.T) {
 	configMap := &corev1.ConfigMap{
-		ObjectMeta: metav1.ObjectMeta{Name: "bucket", Namespace: "test-ns", Labels: map[string]string{"go-cryo.github.com/config": "true"}},
+		ObjectMeta: metav1.ObjectMeta{Name: "bucket", Namespace: "test-ns", ResourceVersion: "7", Labels: map[string]string{"go-cryo.github.com/config": "true"}},
 		Data: map[string]string{"config": "type: s3\nschedule: \"0 3 * * *\"\nrepositoryRef: test-ns/my-repo\n" +
 			"s3:\n  endpoint: s3\n  bucket: data\n  stagingVolume: emptyDir\n  stagingStorageClassName: fast\n"},
 	}
-	backupJobs := newTestBackupJobs(t, fake.NewClientset(configMap))
-
-	_, err := backupJobs.Get(context.Background(), "test-ns", "bucket")
-	var fieldError *model.FieldError
-	if !errors.As(err, &fieldError) || fieldError.Field != "s3.stagingStorageClassName" {
-		t.Fatalf("Get = %v, want the FieldError for s3.stagingStorageClassName", err)
+	broken := &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{Name: "broken", Namespace: "test-ns", Labels: map[string]string{"go-cryo.github.com/config": "true"}},
+		Data:       map[string]string{"config": "type: [s3"},
 	}
-	if jobs, err := backupJobs.List(context.Background()); err != nil || len(jobs) != 0 {
-		t.Errorf("List = %v, %v; want the invalid job left out", jobs, err)
+	backupJobs := newTestBackupJobs(t, fake.NewClientset(configMap, broken))
+
+	job, err := backupJobs.Get(context.Background(), "test-ns", "bucket")
+	if err != nil || !strings.Contains(job.ConfigError, "s3.stagingStorageClassName") || job.Schedule != "0 3 * * *" || job.ConfigVersion != "7" {
+		t.Fatalf("Get = %+v, %v; want the job as it parsed with the field's error and its version", job, err)
+	}
+	jobs, err := backupJobs.List(context.Background())
+	if err != nil || len(jobs) != 2 {
+		t.Fatalf("List = %v, %v; want both invalid jobs listed", jobs, err)
+	}
+	for _, job := range jobs {
+		if job.ConfigError == "" {
+			t.Errorf("job %s listed without its ConfigError", job.Name)
+		}
 	}
 }

@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/go-cryo/cryo/internal/model"
 	batchv1 "k8s.io/api/batch/v1"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -247,5 +249,24 @@ func TestBackupJobServiceUpdateClearsOverrides(t *testing.T) {
 	}
 	if cleared.Schedule != testJobInput.Schedule {
 		t.Errorf("schedule %q changed by a clear", cleared.Schedule)
+	}
+}
+
+func TestBackupJobServiceAnInvalidJobIsVisibleButNeitherScheduledNorTriggered(t *testing.T) {
+	repositories := newTestRepositories(t)
+	if err := repositories.clientSet.Tracker().Add(&corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{Name: "bucket", Namespace: "ops", Labels: map[string]string{"go-cryo.github.com/config": "true"}},
+		Data:       map[string]string{"config": "type: s3\nschedule: \"40 3 * * *\"\nrepositoryRef: ops/nightly\ns3:\n  endpoint: s3\n  bucket: data\n  stagingVolume: tmpfs\n"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	backupJobs := newTestBackupJobService(t, repositories, &fakeSchedule{}, &fakeRunner{names: make(chan string, 1)})
+
+	jobs, err := backupJobs.List(context.Background())
+	if err != nil || len(jobs) != 1 || !strings.Contains(jobs[0].ConfigError, "s3.stagingVolume") || jobs[0].NextRun != nil {
+		t.Fatalf("List = %+v, %v; want the job with its config error and no next run", jobs, err)
+	}
+	if _, err := backupJobs.Trigger(context.Background(), "ops", "bucket"); !errors.Is(err, model.ErrConflict) {
+		t.Errorf("Trigger = %v, want ErrConflict for an invalid config", err)
 	}
 }

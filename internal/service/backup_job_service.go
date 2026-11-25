@@ -126,11 +126,14 @@ func (s *BackupJobService) Delete(ctx context.Context, namespace, name string) e
 
 // Trigger starts a run of the job now and returns it as it starts: running, under the name its worker
 // Job will carry. The run goes on after the caller's request ends. While a run of the job is active it
-// answers model.ErrInProgress.
+// answers model.ErrInProgress, for a job with an invalid config model.ErrConflict.
 func (s *BackupJobService) Trigger(ctx context.Context, namespace, name string) (*model.BackupRun, error) {
 	job, err := s.backupJobs.Get(ctx, namespace, name)
 	if err != nil {
 		return nil, err
+	}
+	if job.ConfigError != "" {
+		return nil, fmt.Errorf("backup job %s/%s has an invalid config: %s: %w", namespace, name, job.ConfigError, model.ErrConflict)
 	}
 	started := time.Now()
 	run := &model.BackupRun{
@@ -167,9 +170,9 @@ func (s *BackupJobService) Runs(ctx context.Context, namespace, name string) ([]
 
 // nextRun is when the job runs next after now, from its own schedule: a pure function of the stored job,
 // so every read of one job version answers the same, whether the scheduler registered the change yet or
-// not. A suspended job or a schedule cron cannot parse has none.
+// not. A suspended job, an invalid one or a schedule cron cannot parse has none.
 func nextRun(job *model.BackupJob, now time.Time) *time.Time {
-	if job.Suspend {
+	if job.Suspend || job.ConfigError != "" {
 		return nil
 	}
 	schedule, err := cron.ParseStandard(job.Schedule)
