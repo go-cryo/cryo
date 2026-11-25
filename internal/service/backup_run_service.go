@@ -80,6 +80,9 @@ func NewBackupRunService(options *BackupRunServiceOptions) (*BackupRunService, e
 	}, nil
 }
 
+// errPanicked is a run whose unit of work panicked; the panic's value follows it in the message.
+var errPanicked = errors.New("panicked")
+
 // RunName names a run, and with it the run's worker Job, after the backup type, the job and the start
 // second.
 func RunName(job *model.BackupJob, started time.Time) string {
@@ -130,7 +133,7 @@ func (s *BackupRunService) beginRun(namespace, jobName, runName string) *wideeve
 func (s *BackupRunService) recoverRun(we *wideevent.Event, namespace, jobName, runName string, err *error) {
 	if recovered := recover(); recovered != nil {
 		s.runs.ClearActive(namespace, jobName, runName)
-		*err = fmt.Errorf("backup run panicked: %v", recovered)
+		*err = fmt.Errorf("backup run %w: %v", errPanicked, recovered)
 		we.Failure(*err)
 	}
 }
@@ -195,7 +198,7 @@ func (s *BackupRunService) finish(ctx context.Context, job *model.BackupJob, act
 func (s *BackupRunService) execute(ctx context.Context, job *model.BackupJob, runName string, resticRepository *model.ResticRepository) (err error) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
-			err = fmt.Errorf("backup run panicked: %v", recovered)
+			err = fmt.Errorf("backup run %w: %v", errPanicked, recovered)
 		}
 	}()
 	switch job.Type {

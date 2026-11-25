@@ -31,6 +31,9 @@ const (
 	metricsShutdownTimeout = 5 * time.Second
 )
 
+// errInvalidConfiguration is a configuration that loaded but breaks a rule validate checks.
+var errInvalidConfiguration = errors.New("invalid configuration")
+
 // Configuration holds every environment value, loaded and validated once at startup (CFG-001, CFG-006).
 type Configuration struct {
 	DeploymentImageTag  string
@@ -157,7 +160,7 @@ func loadConfiguration() (*Configuration, error) {
 	}
 	configuration.ResticEnvironment = resticEnvironment()
 	if err := configuration.validate(); err != nil {
-		return nil, fmt.Errorf("invalid configuration: %w", err)
+		return nil, fmt.Errorf("%w: %w", errInvalidConfiguration, err)
 	}
 	return configuration, nil
 }

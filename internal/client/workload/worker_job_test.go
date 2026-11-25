@@ -67,8 +67,8 @@ func TestWaitForJob(t *testing.T) {
 	t.Run("failed", func(t *testing.T) {
 		clientSet := fake.NewClientset(jobWithCondition(batchv1.JobFailed, "BackoffLimitExceeded"))
 		err := newTestClient(t, clientSet).waitForJob(context.Background(), "ops", "run", "")
-		if err == nil || !strings.Contains(err.Error(), "BackoffLimitExceeded") {
-			t.Fatalf("want failure message, got %v", err)
+		if !errors.Is(err, ErrJobFailed) || !strings.Contains(err.Error(), "BackoffLimitExceeded") {
+			t.Fatalf("want ErrJobFailed with the Job controller's message, got %v", err)
 		}
 	})
 
@@ -138,8 +138,7 @@ func TestRunWorkerJobFailure(t *testing.T) {
 		err := newTestClient(t, clientSet).RunWorkerJob(context.Background(), &WorkerJob{
 			Namespace: "ops", Name: "run", BackupJobName: "nightly", Image: "img", TTLSeconds: 60, DeadlineSeconds: 86400,
 		})
-		if err == nil || !strings.Contains(err.Error(), "BackoffLimitExceeded") ||
-			!strings.Contains(err.Error(), "pod run-retry") || !strings.Contains(err.Error(), "fake logs") {
+		if !errors.Is(err, ErrJobFailed) || !strings.Contains(err.Error(), "pod run-retry") || !strings.Contains(err.Error(), "fake logs") {
 			t.Fatalf("want job failure with the retry pod's logs, got %v", err)
 		}
 
@@ -161,8 +160,8 @@ func TestRunWorkerJobFailure(t *testing.T) {
 		ctx, event := eventContext()
 
 		err := newTestClient(t, clientSet).RunWorkerJob(ctx, &WorkerJob{Namespace: "ops", Name: "run", BackupJobName: "nightly", Image: "img", TTLSeconds: 60})
-		if err == nil || err.Error() != "job ops/run failed: BackoffLimitExceeded" {
-			t.Fatalf("want the unchanged job error, got %v", err)
+		if !errors.Is(err, ErrJobFailed) || strings.Contains(err.Error(), "logs") {
+			t.Fatalf("want the job error without a log section, got %v", err)
 		}
 		fields := workloadFields(event)
 		if fields["job"] != "ops/run" || fields["job_result"] != "failed" {

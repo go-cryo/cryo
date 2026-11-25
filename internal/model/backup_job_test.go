@@ -68,7 +68,8 @@ func TestUpdateSettingsInputValidate(t *testing.T) {
 
 func TestValidateNamesTheAllowedVolumes(t *testing.T) {
 	err := (&BackupJob{S3: &S3Config{StagingVolume: "hostPath"}}).Validate()
-	if err == nil || !strings.Contains(err.Error(), "pvc, emptyDir") {
+	var fieldError *FieldError
+	if !errors.As(err, &fieldError) || fieldError.Field != "s3.stagingVolume" || !strings.Contains(fieldError.Reason, "pvc, emptyDir") {
 		t.Errorf("Validate = %v, want the allowed values named", err)
 	}
 }

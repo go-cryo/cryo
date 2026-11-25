@@ -9,6 +9,7 @@ import (
 
 	wideevent "github.com/govengers/wide-event-logger"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -79,7 +80,11 @@ func TestCreateStagingClaim(t *testing.T) {
 	if err := client.CreateStagingClaim(ctx, &StagingClaim{Namespace: "ops", Name: "default-class", Size: "1Gi"}); err != nil {
 		t.Fatal(err)
 	}
-	if claim, _ := client.GetClaim(ctx, "ops", "default-class"); claim.Spec.StorageClassName != nil {
+	claim, err = client.GetClaim(ctx, "ops", "default-class")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if claim.Spec.StorageClassName != nil {
 		t.Errorf("storage class %q, want none so the cluster default applies", *claim.Spec.StorageClassName)
 	}
 	if err := client.CreateStagingClaim(ctx, &StagingClaim{Namespace: "ops", Name: "bad", Size: "lots"}); err == nil || !strings.Contains(err.Error(), `"lots"`) {
@@ -88,7 +93,7 @@ func TestCreateStagingClaim(t *testing.T) {
 	if err := client.CreateStagingClaim(ctx, &StagingClaim{Namespace: "ops", Name: "run-staging", Size: "1Gi"}); err == nil {
 		t.Error("CreateStagingClaim of an existing name = nil, want the conflict")
 	}
-	if _, err := client.GetClaim(ctx, "ops", "gone"); err == nil || !strings.Contains(err.Error(), "ops/gone") {
+	if _, err := client.GetClaim(ctx, "ops", "gone"); !apierrors.IsNotFound(err) || !strings.Contains(err.Error(), "ops/gone") {
 		t.Errorf("GetClaim of a missing PVC = %v, want it named", err)
 	}
 }
@@ -215,7 +220,7 @@ func TestWaitForVolumeSnapshot(t *testing.T) {
 	})
 	t.Run("never ready times out", func(t *testing.T) {
 		client, _ := newStorageClient(t, fake.NewClientset(), volumeSnapshot("snap", now, false))
-		if err := client.WaitForVolumeSnapshot(context.Background(), "ops", "snap"); err == nil || !strings.Contains(err.Error(), "timeout") {
+		if err := client.WaitForVolumeSnapshot(context.Background(), "ops", "snap"); !errors.Is(err, ErrSnapshotTimeout) {
 			t.Fatalf("WaitForVolumeSnapshot = %v, want a timeout", err)
 		}
 	})

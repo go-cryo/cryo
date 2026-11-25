@@ -37,6 +37,13 @@ const workerContainerName = "backup"
 // grew past the volume's sizeLimit.
 var ErrStagingLimitExceeded = errors.New("pod evicted")
 
+// ErrJobFailed is a worker Job the Job controller marked failed; ErrJobDeadlineExceeded one it stopped
+// at its activeDeadlineSeconds. Their texts are part of the run's message.
+var (
+	ErrJobFailed           = errors.New("failed")
+	ErrJobDeadlineExceeded = errors.New("ran longer than its deadline")
+)
+
 // WorkerJob is the backup worker Job of one run.
 type WorkerJob struct {
 	Namespace     string
@@ -229,9 +236,9 @@ func jobFinished(job *batchv1.Job) (bool, error) {
 		case batchv1.JobFailed:
 			if condition.Reason == batchv1.JobReasonDeadlineExceeded && job.Spec.ActiveDeadlineSeconds != nil {
 				deadline := time.Duration(*job.Spec.ActiveDeadlineSeconds) * time.Second
-				return true, fmt.Errorf("job %s/%s ran longer than its deadline of %s and was stopped", job.Namespace, job.Name, deadline)
+				return true, fmt.Errorf("job %s/%s %w of %s and was stopped", job.Namespace, job.Name, ErrJobDeadlineExceeded, deadline)
 			}
-			return true, fmt.Errorf("job %s/%s failed: %s", job.Namespace, job.Name, condition.Message)
+			return true, fmt.Errorf("job %s/%s %w: %s", job.Namespace, job.Name, ErrJobFailed, condition.Message)
 		}
 	}
 	return false, nil

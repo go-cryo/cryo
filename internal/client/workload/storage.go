@@ -3,6 +3,7 @@ package workload
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"time"
@@ -169,6 +170,9 @@ func (c *Client) CreateVolumeSnapshot(ctx context.Context, snapshot *VolumeSnaps
 	return nil
 }
 
+// ErrSnapshotTimeout is a VolumeSnapshot that did not become ready within the snapshot timeout.
+var ErrSnapshotTimeout = errors.New("timeout")
+
 // WaitForVolumeSnapshot polls until the snapshot is ready to use, up to the snapshot timeout. Read
 // errors and a missing status are retried; how long the wait took, its result and the read errors go on
 // the wide event.
@@ -192,7 +196,7 @@ func (c *Client) WaitForVolumeSnapshot(ctx context.Context, namespace, name stri
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-timeout:
-			return fmt.Errorf("timeout waiting for volume snapshot %s to be ready", name)
+			return fmt.Errorf("%w waiting for volume snapshot %s to be ready", ErrSnapshotTimeout, name)
 		case <-ticker.C:
 			snapshot, err := c.dynamicClient.Resource(volumeSnapshotResource).Namespace(namespace).Get(ctx, name, metav1.GetOptions{})
 			if err != nil {

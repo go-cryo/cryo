@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -46,8 +47,9 @@ func TestLoadConfiguration(t *testing.T) {
 			}
 			configuration, err := loadConfiguration()
 			if test.wantError != "" {
-				if err == nil || !strings.Contains(err.Error(), test.wantError) {
-					t.Fatalf("error = %v, want one containing %q", err, test.wantError)
+				// The variable's name is what the operator reads in the crash log.
+				if !errors.Is(err, errInvalidConfiguration) || !strings.Contains(err.Error(), test.wantError) {
+					t.Fatalf("error = %v, want an invalid configuration naming %q", err, test.wantError)
 				}
 				return
 			}

@@ -43,6 +43,7 @@ func TestProbe(t *testing.T) {
 			if got != test.want || (err != nil) != test.wantError {
 				t.Fatalf("Probe = %q, %v; want %q, error %v", got, err, test.want, test.wantError)
 			}
+			// The text users read: restic's own stderr travels in the message, nothing to branch on.
 			if test.wantError && !strings.Contains(err.Error(), "connection refused") {
 				t.Errorf("error %q lacks restic's stderr", err)
 			}
@@ -104,6 +105,7 @@ func TestFailuresCarryTheConditionResticReported(t *testing.T) {
 			_, snapshotsError := New(nil).Snapshots(context.Background(), repository)
 			_, browseError := New(nil).Browse(context.Background(), repository, "deadbeef", "/")
 			for _, err := range []error{snapshotsError, browseError} {
+				// The text users read: the message carries restic's stderr; the conditions are checked below.
 				if err == nil || !strings.Contains(err.Error(), "stderr:") {
 					t.Fatalf("error %v, want one with restic's stderr", err)
 				}

@@ -554,7 +554,7 @@ func TestBackupRunServiceExecuteRecoversAPanicInTheFailureHook(t *testing.T) {
 
 	_, err := fixture.service.Execute(context.Background(), testS3Job, "cryo-s3-bucket-1")
 
-	if err == nil || !strings.Contains(err.Error(), "panicked: nil mailer") {
+	if !errors.Is(err, errPanicked) || !strings.Contains(err.Error(), "nil mailer") {
 		t.Fatalf("Execute = %v, want the panic as the run's error", err)
 	}
 	if active := fixture.runs.GetActive("ops", "bucket"); active != nil {
