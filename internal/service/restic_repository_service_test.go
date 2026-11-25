@@ -23,6 +23,7 @@ type fakeRestic struct {
 	readError  error
 	inits      int
 	checks     int
+	checkError string   // restic check's stderr; empty is a passing check
 	opened     []string // the URLs restic was run against
 }
 
@@ -40,6 +41,9 @@ func (f *fakeRestic) Init(_ context.Context, repository *model.ResticRepository)
 func (f *fakeRestic) Check(_ context.Context, repository *model.ResticRepository) (*model.RepositoryStatus, error) {
 	f.opened = append(f.opened, repository.URL)
 	f.checks++
+	if f.checkError != "" {
+		return &model.RepositoryStatus{OK: false, Message: f.checkError}, nil
+	}
 	return &model.RepositoryStatus{OK: true}, nil
 }
 
@@ -363,5 +367,24 @@ func TestRedactBoundsTheMessage(t *testing.T) {
 	}
 	if got := redact("mkdir /srv/restic/daily: denied", map[string]string{"RESTIC_REPOSITORY": "/srv/restic/daily", "BASE_URL": "/srv/restic"}); got != "mkdir /srv/restic/daily: denied" {
 		t.Errorf("redact = %q, want the repository URL kept", got)
+	}
+}
+
+func TestResticRepositoryServiceCheckRecordsAFailedCheck(t *testing.T) {
+	repositories := newTestRepositories(t)
+	repositories.createHostAndRepository(t)
+	client := &fakeRestic{checkError: "Fatal: repository contains errors, password secret"}
+	events := &eventRecorder{}
+	event := wideevent.Begin(events, "request")
+
+	status, err := newTestResticRepositoryService(t, repositories, client, events).Check(wideevent.NewContext(context.Background(), event), "ops", "nightly")
+	event.Success().Emit()
+
+	if err != nil || status.OK || status.Message != "Fatal: repository contains errors, password [redacted]" {
+		t.Fatalf("Check = %+v, %v; want the failed check with the password redacted", status, err)
+	}
+	resticFields, _ := events.only(t)["restic"].(map[string]any)
+	if resticFields["failure"] != "check_failed" || resticFields["error"] != status.Message {
+		t.Errorf("event restic fields %v, want the failed check and its redacted diagnostic", resticFields)
 	}
 }

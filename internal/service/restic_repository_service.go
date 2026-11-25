@@ -107,7 +107,13 @@ func (s *ResticRepositoryService) Check(ctx context.Context, namespace, name str
 	if err != nil {
 		return nil, err
 	}
-	return s.restic.Check(ctx, resticRepository)
+	status, err := s.restic.Check(ctx, resticRepository)
+	if err == nil && !status.OK {
+		// A failed check is the answer, not the request's error; its event still says why (LOG-002).
+		status.Message = redactCredentials(status.Message, resticRepository.Credentials)
+		wideevent.FromContext(ctx).String("restic.failure", "check_failed").Err("restic.error", errors.New(status.Message))
+	}
+	return status, err
 }
 
 // Snapshots lists the repository's snapshots.
