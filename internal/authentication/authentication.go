@@ -168,7 +168,7 @@ func (a *Service) info(writer http.ResponseWriter, _ *http.Request) {
 		info.OIDCAvailable = a.oidc.ready()
 		info.OIDCLoginURL = oidcLoginPath
 		if a.oidc.disabled != nil {
-			info.OIDCDisabledReason = a.oidc.disabled.Error()
+			info.OIDCDisabledReason = disabledReason(a.oidc.disabled)
 		}
 	}
 	writer.Header().Set("Content-Type", "application/json")

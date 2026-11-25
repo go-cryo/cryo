@@ -147,10 +147,30 @@ func validateOIDCOptions(options *OIDCOptions, resolved *oidc.Options) error {
 	case errors.Is(err, context.Canceled):
 		return nil
 	case resolved.Issuer == oidc.GoogleIssuer && resolved.OnLogin == nil && len(resolved.AllowedEmailDomains) == 0:
-		return fmt.Errorf("the Google issuer admits every Google account: set OIDC_ALLOWED_EMAIL_DOMAINS: %w", err)
+		// The library's text names its Go options (AllowedEmailDomains, OnLogin, AllowAnyAccount), which
+		// an operator cannot set: the reason says it in cryo's variable, the event keeps the library's.
+		return &configurationError{reason: "the Google issuer admits every Google account: set OIDC_ALLOWED_EMAIL_DOMAINS", err: err}
 	default:
 		return fmt.Errorf("invalid OIDC configuration (OIDC_ISSUER, OIDC_SCOPES, OIDC_REDIRECT_URI, OIDC_ALLOWED_EMAIL_DOMAINS): %w", err)
 	}
+}
+
+// configurationError is an invalid OIDC configuration whose reason, in cryo's environment variables, is
+// what an operator reads (/auth/info); Error adds the library's error for the wide event.
+type configurationError struct {
+	reason string
+	err    error
+}
+
+func (e *configurationError) Error() string { return e.reason + ": " + e.err.Error() }
+func (e *configurationError) Unwrap() error { return e.err }
+
+// disabledReason is what /auth/info says about the configuration error that turned the OIDC login off.
+func disabledReason(disabled error) string {
+	if configuration, ok := errors.AsType[*configurationError](disabled); ok {
+		return configuration.reason
+	}
+	return disabled.Error()
 }
 
 func requireOIDCOptions(options *OIDCOptions) error {

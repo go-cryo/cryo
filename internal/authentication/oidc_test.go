@@ -406,6 +406,11 @@ func assertOIDCLoginOff(t *testing.T, server *testServer, authentication *Servic
 	if err := json.Unmarshal([]byte(body), &info); err != nil || status != http.StatusOK || !info.OIDCEnabled || info.OIDCAvailable || !strings.Contains(info.OIDCDisabledReason, wantReason) {
 		t.Fatalf("/auth/info = %d %s, want OIDC unavailable with a reason naming %s", status, body, wantReason)
 	}
+	for _, option := range []string{"AllowedEmailDomains", "OnLogin", "AllowAnyAccount"} {
+		if strings.Contains(info.OIDCDisabledReason, option) {
+			t.Errorf("oidcDisabledReason %q names the library option %s, which no environment variable sets", info.OIDCDisabledReason, option)
+		}
+	}
 	if status, body := server.do(t, http.MethodGet, oidcLoginPath, ""); status != http.StatusServiceUnavailable || !strings.Contains(body, `"oidc_disabled"`) {
 		t.Fatalf("OIDC login = %d %s, want 503 oidc_disabled", status, body)
 	}
