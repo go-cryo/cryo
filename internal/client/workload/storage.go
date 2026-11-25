@@ -4,7 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
-	"sort"
+	"slices"
 	"time"
 
 	cryokubernetes "github.com/go-cryo/cryo/internal/kubernetes"
@@ -180,32 +180,40 @@ func (c *Client) WaitForVolumeSnapshot(ctx context.Context, namespace, name stri
 // PruneVolumeSnapshots keeps the newest keep snapshots of a backup job and deletes the rest. It is best
 // effort: failures are counted on the wide event.
 func (c *Client) PruneVolumeSnapshots(ctx context.Context, namespace, backupJobName string, keep int) {
-	event := wideevent.FromContext(ctx)
+	we := wideevent.FromContext(ctx)
 	snapshots := c.dynamicClient.Resource(volumeSnapshotResource).Namespace(namespace)
 	list, err := snapshots.List(ctx, metav1.ListOptions{LabelSelector: cryokubernetes.LabelBackupJob + "=" + backupJobName})
 	if err != nil {
-		event.Err("workload.snapshot_prune_error", err)
+		we.Err("workload.snapshot_prune_error", err)
 		return
 	}
 	if len(list.Items) <= keep {
 		return
 	}
-	sort.Slice(list.Items, func(first, second int) bool { // newest first
-		return list.Items[first].GetCreationTimestamp().After(list.Items[second].GetCreationTimestamp().Time)
-	})
 	pruned, failed, firstError := 0, 0, error(nil)
-	for _, snapshot := range list.Items[keep:] {
-		if err := snapshots.Delete(ctx, snapshot.GetName(), metav1.DeleteOptions{}); err != nil {
+	for _, name := range oldest(list.Items, keep) {
+		if err := snapshots.Delete(ctx, name, metav1.DeleteOptions{}); err != nil {
 			failed++
-			if firstError == nil {
-				firstError = err
-			}
+			firstError = cmp.Or(firstError, err)
 			continue
 		}
 		pruned++
 	}
-	event.Int("workload.snapshots_pruned", pruned)
+	we.Int("workload.snapshots_pruned", pruned)
 	if failed > 0 {
-		event.Int("workload.snapshot_prune_failures", failed).Err("workload.snapshot_prune_error", firstError)
+		we.Int("workload.snapshot_prune_failures", failed).Err("workload.snapshot_prune_error", firstError)
 	}
+}
+
+// oldest names the objects beyond the newest keep, by creation time.
+func oldest(objects []unstructured.Unstructured, keep int) []string {
+	sorted := slices.Clone(objects)
+	slices.SortFunc(sorted, func(first, second unstructured.Unstructured) int { // newest first
+		return second.GetCreationTimestamp().Compare(first.GetCreationTimestamp().Time)
+	})
+	names := make([]string, 0, max(len(sorted)-keep, 0))
+	for _, object := range sorted[min(keep, len(sorted)):] {
+		names = append(names, object.GetName())
+	}
+	return names
 }

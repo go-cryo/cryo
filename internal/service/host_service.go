@@ -58,17 +58,21 @@ func (s *HostService) Delete(ctx context.Context, namespace, name string) error 
 	if err != nil {
 		return fmt.Errorf("listing repositories for the host reference check: %w", err)
 	}
-	hostRef := namespace + "/" + name
-	var references []string
-	for _, resticRepository := range repositories {
-		if resticRepository.HostRef == hostRef {
-			references = append(references, resticRepository.Namespace+"/"+resticRepository.Name)
-		}
-	}
-	if len(references) > 0 {
+	if references := repositoriesReferencing(repositories, namespace+"/"+name); len(references) > 0 {
 		return &model.ReferencedError{References: references}
 	}
 	return s.hosts.Delete(ctx, namespace, name)
+}
+
+// repositoriesReferencing names (namespace/name) the repositories whose HostRef is hostReference.
+func repositoriesReferencing(repositories []*model.ResticRepository, hostReference string) []string {
+	var references []string
+	for _, resticRepository := range repositories {
+		if resticRepository.HostRef == hostReference {
+			references = append(references, resticRepository.Namespace+"/"+resticRepository.Name)
+		}
+	}
+	return references
 }
 
 // hostStore keeps the hosts.

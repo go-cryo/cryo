@@ -89,16 +89,7 @@ func newLazyOIDC(lazyOptions *lazyOIDCOptions) *lazyOIDC {
 	if !found {
 		externalURL = ""
 	}
-	client := &http.Client{Timeout: 10 * time.Second} // the library's default
-	if options.HTTPClient != nil {
-		copied := *options.HTTPClient
-		client = &copied
-	}
-	transport := &outageTransport{next: client.Transport}
-	if transport.next == nil {
-		transport.next = http.DefaultTransport
-	}
-	client.Transport = transport
+	client, transport := discoveryClient(options.HTTPClient)
 	lazy := &lazyOIDC{
 		options: oidc.Options{
 			Name:                oidcName,
@@ -121,6 +112,22 @@ func newLazyOIDC(lazyOptions *lazyOIDCOptions) *lazyOIDC {
 	}
 	lazy.disabled = validateOIDCOptions(options, &lazy.options)
 	return lazy
+}
+
+// discoveryClient copies configured (default: a 10 s timeout, the library's) and routes it through an
+// outageTransport, which tells an identity provider outage from a configuration error.
+func discoveryClient(configured *http.Client) (*http.Client, *outageTransport) {
+	client := &http.Client{Timeout: 10 * time.Second}
+	if configured != nil {
+		copied := *configured
+		client = &copied
+	}
+	transport := &outageTransport{next: client.Transport}
+	if transport.next == nil {
+		transport.next = http.DefaultTransport
+	}
+	client.Transport = transport
+	return client, transport
 }
 
 // validateOIDCOptions names the first invalid option. Last it runs oidc.New's validation alone: it checks
