@@ -361,4 +361,7 @@ func TestRedactBoundsTheMessage(t *testing.T) {
 	if got := redact("ab and abc", map[string]string{"SHORT": "ab"}); got != "ab and abc" {
 		t.Errorf("redact = %q, want values under 4 bytes kept", got)
 	}
+	if got := redact("mkdir /srv/restic/daily: denied", map[string]string{"RESTIC_REPOSITORY": "/srv/restic/daily", "BASE_URL": "/srv/restic"}); got != "mkdir /srv/restic/daily: denied" {
+		t.Errorf("redact = %q, want the repository URL kept", got)
+	}
 }

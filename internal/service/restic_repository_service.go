@@ -238,11 +238,15 @@ var userinfo = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://)[^/@\s]+@`)
 // lastErrorMaxBytes bounds the error a repository read answers; restic's stderr can be long.
 const lastErrorMaxBytes = 1 << 10
 
+// shownSettings are the entries of a repository's environment the API shows anyway (its URL, host and
+// region); every other value counts as a credential.
+var shownSettings = map[string]bool{"RESTIC_REPOSITORY": true, "BASE_URL": true, "AWS_DEFAULT_REGION": true, "HOST_REF": true, "PATH": true}
+
 // redact removes from message what the API must not show: the value of every credential restic ran with
 // and the userinfo of URLs. It keeps at most lastErrorMaxBytes, from the start.
 func redact(message string, credentials map[string]string) string {
-	for _, value := range credentials {
-		if len(value) >= 4 { // shorter values would redact ordinary words
+	for key, value := range credentials {
+		if !shownSettings[key] && len(value) >= 4 { // shorter values would redact ordinary words
 			message = strings.ReplaceAll(message, value, "[redacted]")
 		}
 	}
