@@ -3,7 +3,9 @@
 // the block of the job's type (PostgreSQL, S3, PVC) with its staging settings, retention, and the
 // advanced overrides. Every control is named after its API field, so a server `Invalid` lands on
 // the matching Field (`errors['psql.stagingVolume']`). The parent owns `fields` and mutates nothing
-// else; this component writes into it as the controls change.
+// else; this component writes into it as the controls change. On the edit page `stored` is the job
+// as saved: an override it sets (image, retention, deadline) gets a Remove button that sets the
+// field's clear flag; the field then shows empty and disabled until Save or Keep.
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { live } from '@/api/api'
@@ -15,7 +17,7 @@ import Field from '@/ui/Field/Field.vue'
 import Input from '@/ui/Input/Input.vue'
 import RadioGroup from '@/ui/RadioGroup/RadioGroup.vue'
 import Select from '@/ui/Select/Select.vue'
-import type { JobFields, PostgresFields, S3Credentials, S3Fields } from './fields'
+import { clearOverride, hasOverride, overrideFlags, type JobFields, type Override, type PostgresFields, type S3Credentials, type S3Fields } from './fields'
 import { messages } from './messages'
 
 const props = defineProps<{
@@ -25,6 +27,8 @@ const props = defineProps<{
   disabled: boolean
   /** The edit page: write-only and keep-on-empty fields say so. */
   editing: boolean
+  /** The edit page: the job as saved, whose overrides can be removed. */
+  stored?: JobFields | undefined
 }>()
 
 const credentials = defineModel<S3Credentials>('credentials', { required: true })
@@ -67,6 +71,18 @@ function setCredentials(choice: S3Credentials): void {
   const bucket = props.fields.s3
   if (choice === 'secret' && bucket && !bucket.credentialsSecretRef) bucket.credentialsSecretRef = { name: '', accessKeyKey: '', secretKeyKey: '' }
 }
+
+const removable = (field: Override): boolean => props.stored !== undefined && hasOverride(props.stored, field)
+const cleared = (field: Override): boolean => props.fields[overrideFlags[field]] === true
+function remove(field: Override): void {
+  if (props.stored) clearOverride(props.fields, props.stored, field)
+}
+function keep(field: Override): void {
+  props.fields[overrideFlags[field]] = false
+}
+/** The hint of an override: what applies once it is removed, what an empty field does while editing, or the create hint. */
+const overrideHint = (field: 'image' | 'deadline', override: Override): string =>
+  cleared(override) ? k(`${field}Cleared`) : removable(override) ? k(`${field}Keep`) : k(`${field}Hint`)
 
 const numberOrNull = (value: string | number | null): number | null => (typeof value === 'number' && !Number.isNaN(value) ? value : null)
 </script>
@@ -194,23 +210,38 @@ const numberOrNull = (value: string | number | null): number | null => (typeof v
 
   <fieldset class="section">
     <legend class="section__title">{{ label('retention') }}</legend>
-    <p class="note">{{ k('retentionHint') }}<template v-if="!editing"> {{ k('retentionDefault') }}</template></p>
+    <p class="note">
+      <template v-if="cleared('retention')">{{ k('retentionCleared') }}</template>
+      <template v-else>{{ k('retentionHint') }}<template v-if="!editing"> {{ k('retentionDefault') }}</template></template>
+      <Button v-if="cleared('retention')" variant="ghost" size="sm" data-clear="retention" :disabled="disabled" @click="keep('retention')">{{ k('keepOverride') }}</Button>
+      <Button v-else-if="removable('retention')" variant="ghost" size="sm" data-clear="retention" :disabled="disabled" @click="remove('retention')">{{ k('removeOverride') }}</Button>
+    </p>
     <div class="quad">
       <Field v-for="key in (['keepLast', 'keepDaily', 'keepWeekly', 'keepMonthly'] as const)" :key="key" :label="label(key)" :error="errors[`retention.${key}`]">
-        <Input :model-value="fields.retention[key]" type="number" :name="`retention.${key}`" :min="0" :disabled="disabled"
+        <Input :model-value="cleared('retention') ? null : fields.retention[key]" type="number" :name="`retention.${key}`" :min="0" :disabled="disabled || cleared('retention')"
           @update:model-value="value => (fields.retention[key] = numberOrNull(value))" />
       </Field>
     </div>
+    <p v-if="errors['clearRetention']" class="note note--error" role="alert">{{ errors['clearRetention'] }}</p>
   </fieldset>
 
   <fieldset class="section">
     <legend class="section__title">{{ k('advanced') }}</legend>
-    <Field :label="label('image')" :hint="editing ? k('imageKeep') : k('imageHint')" :error="errors['image']">
-      <Input v-model="fields.image" name="image" autocomplete="off" :disabled="disabled" />
+    <Field :label="label('image')" :hint="overrideHint('image', 'image')" :error="errors['image'] ?? errors['clearImage']">
+      <div class="clearable">
+        <Input :model-value="cleared('image') ? '' : fields.image" name="image" autocomplete="off" :disabled="disabled || cleared('image')"
+          @update:model-value="value => (fields.image = String(value ?? ''))" />
+        <Button v-if="cleared('image')" variant="ghost" data-clear="image" :disabled="disabled" @click="keep('image')">{{ k('keepOverride') }}</Button>
+        <Button v-else-if="removable('image')" variant="ghost" data-clear="image" :disabled="disabled" @click="remove('image')">{{ k('removeOverride') }}</Button>
+      </div>
     </Field>
-    <Field :label="k('deadlineLabel')" :hint="editing ? k('deadlineKeep') : k('deadlineHint')" :error="errors['deadlineSeconds']">
-      <Input :model-value="fields.deadlineSeconds" type="number" name="deadlineSeconds" :min="1" :disabled="disabled"
-        @update:model-value="value => (fields.deadlineSeconds = numberOrNull(value))" />
+    <Field :label="k('deadlineLabel')" :hint="overrideHint('deadline', 'deadlineSeconds')" :error="errors['deadlineSeconds'] ?? errors['clearDeadlineSeconds']">
+      <div class="clearable">
+        <Input :model-value="cleared('deadlineSeconds') ? null : fields.deadlineSeconds" type="number" name="deadlineSeconds" :min="1" :disabled="disabled || cleared('deadlineSeconds')"
+          @update:model-value="value => (fields.deadlineSeconds = numberOrNull(value))" />
+        <Button v-if="cleared('deadlineSeconds')" variant="ghost" data-clear="deadlineSeconds" :disabled="disabled" @click="keep('deadlineSeconds')">{{ k('keepOverride') }}</Button>
+        <Button v-else-if="removable('deadlineSeconds')" variant="ghost" data-clear="deadlineSeconds" :disabled="disabled" @click="remove('deadlineSeconds')">{{ k('removeOverride') }}</Button>
+      </div>
     </Field>
   </fieldset>
 </template>
@@ -222,5 +253,9 @@ const numberOrNull = (value: string | number | null): number | null => (typeof v
 .section__title { padding: 0; margin-bottom: var(--ui-space-4); font-size: var(--ui-text-md); font-weight: var(--ui-weight-semibold); color: var(--ui-ink); }
 .pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); gap: var(--ui-space-4); }
 .quad { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr)); gap: var(--ui-space-4); }
+/* A removable field: the input takes the row, its Remove or Keep button sits at the end. */
+.clearable { display: flex; gap: var(--ui-space-2); align-items: center; }
+.clearable > :first-child { flex: 1; min-width: 0; }
 .note { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: var(--ui-space-2); font-size: var(--ui-text-sm); color: var(--ui-muted); }
+.note--error { color: var(--ui-danger); }
 </style>

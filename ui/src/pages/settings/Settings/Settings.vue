@@ -9,6 +9,7 @@ import { useI18n } from 'vue-i18n'
 import { calls, live } from '@/api/api'
 import type { Retention, SettingsItem, UpdateSettingsPayload } from '@/api/types'
 import { useLiveConnection } from '@/api/vue'
+import Button from '@/ui/Button/Button.vue'
 import Card from '@/ui/Card/Card.vue'
 import Field from '@/ui/Field/Field.vue'
 import Input from '@/ui/Input/Input.vue'
@@ -38,8 +39,16 @@ const defaults = useLiveForm({
     defaultRetention: normalizeRetention(settings.defaultRetention ?? {}),
     jobTTLSeconds: settings.jobTTLSeconds,
     jobDeadlineSeconds: settings.jobDeadlineSeconds,
+    clearDefaultRetention: false,
   }),
 })
+// Remove puts the stored policy back before it sets the flag: Save then sends the flag alone (the
+// server refuses it together with a policy).
+const storedRetention = computed(() => normalizeRetention(defaults.item.value?.defaultRetention ?? {}))
+const hasRetention = computed(() => Object.keys(storedRetention.value).length > 0)
+function removeRetention(): void {
+  Object.assign(defaults.fields, { defaultRetention: storedRetention.value, clearDefaultRetention: true })
+}
 function setRetention(key: keyof Retention, value: string | number | null | undefined): void {
   defaults.fields.defaultRetention = normalizeRetention({ ...defaults.fields.defaultRetention, [key]: typeof value === 'number' && !Number.isNaN(value) ? value : 0 })
 }
@@ -71,19 +80,26 @@ useAgentAction(updateSettings, params => connection.value.call(calls.updateSetti
         <Field :label="t('settings.defaults.storageClass')" :hint="t('settings.defaults.storageClassHint')" :error="errors['defaultStorageClassName']">
           <Input v-model="fields.defaultStorageClassName" name="defaultStorageClassName" autocomplete="off" :disabled="disabled" />
         </Field>
-        <Field :label="t('settings.defaults.retention')" :hint="t('settings.defaults.retentionHint')" :error="errors['defaultRetention']" group>
+        <Field :label="t('settings.defaults.retention')" :hint="fields.clearDefaultRetention ? t('settings.defaults.retentionCleared') : t('settings.defaults.retentionHint')"
+          :error="errors['defaultRetention'] ?? errors['clearDefaultRetention']" group>
           <div class="settings__retention">
             <Field v-for="key in retentionKeys" :key="key" :label="t(`settings.defaults.${key}`)" :error="errors[`defaultRetention.${key}`]">
               <Input
                 type="number"
                 :name="`defaultRetention.${key}`"
-                :model-value="fields.defaultRetention?.[key]"
+                :model-value="fields.clearDefaultRetention ? null : fields.defaultRetention?.[key]"
                 min="0"
                 step="1"
-                :disabled="disabled"
+                :disabled="disabled || fields.clearDefaultRetention"
                 @update:model-value="value => setRetention(key, value)"
               />
             </Field>
+          </div>
+          <div v-if="fields.clearDefaultRetention || hasRetention" class="settings__clear">
+            <Button v-if="fields.clearDefaultRetention" variant="ghost" size="sm" data-clear="defaultRetention" :disabled="disabled" @click="fields.clearDefaultRetention = false">
+              {{ t('settings.defaults.keepRetention') }}
+            </Button>
+            <Button v-else variant="ghost" size="sm" data-clear="defaultRetention" :disabled="disabled" @click="removeRetention">{{ t('settings.defaults.removeRetention') }}</Button>
           </div>
         </Field>
         <Field :label="t('settings.workers.ttl')" :hint="t('settings.workers.ttlHint', { duration: ttl })" :error="errors['jobTTLSeconds']" required>
@@ -104,5 +120,6 @@ useAgentAction(updateSettings, params => connection.value.call(calls.updateSetti
 </template>
 
 <style scoped>
+.settings__clear { display: flex; }
 .settings__retention { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(9rem, 100%), 1fr)); gap: var(--ui-space-4); }
 </style>

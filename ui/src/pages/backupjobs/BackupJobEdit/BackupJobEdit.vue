@@ -38,6 +38,8 @@ const { item: job, error } = form
 const notFound = computed(() => error.value instanceof ApiError && error.value.code === 'not_found')
 const status = useLiveStatus()
 const stale = computed(() => status.value !== 'open' && job.value !== undefined)
+/** The job as saved, for the Remove override buttons. */
+const stored = computed(() => (job.value ? jobFields(job.value) : undefined))
 
 // A job that names a Secret edits that reference; new keys replace it with <job>-s3-credentials.
 const credentials = ref<S3Credentials>('secret')
@@ -66,7 +68,7 @@ useAgentAction(updateBackupJob, async (params) => {
       <Banner v-if="stale" icon="clock">{{ t('ui.stale') }}</Banner>
       <DetailForm :form="form" :title="t('backupjobs.edit.card')" action="updateBackupJob" @saved="saved" @cancelled="router.push(detailRoute)">
         <template #default="{ fields, errors, disabled }">
-          <BackupJobFields v-if="job" v-model:credentials="credentials" :fields="fields" :type="job.type" :errors="errors" :disabled="disabled" editing />
+          <BackupJobFields v-if="job" v-model:credentials="credentials" :fields="fields" :type="job.type" :errors="errors" :disabled="disabled" :stored="stored" editing />
         </template>
       </DetailForm>
     </template>

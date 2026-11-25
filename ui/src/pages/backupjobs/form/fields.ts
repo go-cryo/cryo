@@ -52,7 +52,15 @@ export interface JobFields {
   psql?: PostgresFields | undefined
   s3?: S3Fields | undefined
   pvc?: PVCFields | undefined
+  /** Edit only: Save removes the override, so the default applies again (clearOverride). */
+  clearImage?: boolean | undefined
+  clearRetention?: boolean | undefined
+  clearDeadlineSeconds?: boolean | undefined
 }
+
+/** The fields an edit can remove, with the update body's flag that removes each. */
+export const overrideFlags = { image: 'clearImage', retention: 'clearRetention', deadlineSeconds: 'clearDeadlineSeconds' } as const
+export type Override = keyof typeof overrideFlags
 
 /** The create page's form: the job's identity and type, and every type's block so a type switch keeps what was typed. */
 export interface JobDraft extends JobFields {
@@ -98,6 +106,9 @@ export function jobFields(job: BackupJobItem): JobFields {
     image: job.image ?? '',
     deadlineSeconds: job.deadlineSeconds ?? null,
     retention: retentionFields(job.retention),
+    clearImage: false,
+    clearRetention: false,
+    clearDeadlineSeconds: false,
   }
   if (job.psql) {
     const { hostname, port, username, database, stagingVolume, stagingSize, stagingStorageClassName } = job.psql
@@ -119,6 +130,23 @@ export function jobFields(job: BackupJobItem): JobFields {
     }
   }
   return fields
+}
+
+/** Whether the stored job sets the field, so there is an override to remove. */
+export function hasOverride(stored: JobFields, field: Override): boolean {
+  if (field === 'retention') return Object.values(stored.retention).some(value => value !== null)
+  return stored[field] !== '' && stored[field] !== null
+}
+
+/**
+ * Marks the override for removal on Save. The field takes the stored value again, so it is not
+ * touched and Save sends the flag alone: the server refuses a flag together with a value.
+ */
+export function clearOverride(fields: JobFields, stored: JobFields, field: Override): void {
+  if (field === 'retention') fields.retention = { ...stored.retention }
+  else if (field === 'image') fields.image = stored.image
+  else fields.deadlineSeconds = stored.deadlineSeconds
+  fields[overrideFlags[field]] = true
 }
 
 /** Only the values that are set: the create body omits what the server defaults. */

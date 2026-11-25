@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import type { BackupJobItem } from '@/api/types'
-import { createPayload, emptyDraft, jobFields } from './fields'
+import { clearOverride, createPayload, emptyDraft, hasOverride, jobFields } from './fields'
 
 describe('createPayload', () => {
   test('sends the chosen type block only and leaves empty values out', () => {
@@ -36,7 +36,34 @@ describe('jobFields', () => {
     expect(jobFields(job)).toEqual({
       schedule: '@daily', suspend: false, repositoryRef: 'ns/repo', image: '', deadlineSeconds: null,
       retention: { keepLast: null, keepDaily: null, keepWeekly: null, keepMonthly: null },
+      clearImage: false, clearRetention: false, clearDeadlineSeconds: false,
       s3: { endpoint: 'e', bucket: 'b', credentialsSecretRef: { name: 'c', accessKeyKey: 'a', secretKeyKey: 's' }, accessKey: '', secretKey: '', stagingVolume: 'pvc', stagingSize: '2Gi', stagingStorageClassName: '' },
     })
+  })
+})
+
+describe('overrides', () => {
+  const job: BackupJobItem = {
+    id: 'ns/db', name: 'db', namespace: 'ns', type: 'pvc', schedule: '@daily', suspend: false, repositoryRef: 'ns/repo', createdAt: '2026-11-25T00:00:00Z',
+    image: 'worker:1', deadlineSeconds: 600, retention: { keepDaily: 7 }, pvc: { claimName: 'data' },
+  }
+
+  test('a field the stored job sets is an override, an empty one is not', () => {
+    const stored = jobFields(job)
+    expect([hasOverride(stored, 'image'), hasOverride(stored, 'retention'), hasOverride(stored, 'deadlineSeconds')]).toEqual([true, true, true])
+    const { image, deadlineSeconds, retention, ...rest } = job
+    const bare = jobFields(rest)
+    expect([hasOverride(bare, 'image'), hasOverride(bare, 'retention'), hasOverride(bare, 'deadlineSeconds')]).toEqual([false, false, false])
+  })
+
+  test('clearing sets the flag and puts the stored value back, so the flag never goes out with a value', () => {
+    const stored = jobFields(job)
+    const fields = jobFields(job)
+    Object.assign(fields, { image: 'typed:2', deadlineSeconds: 30 })
+    fields.retention.keepLast = 3
+    for (const field of ['image', 'retention', 'deadlineSeconds'] as const) clearOverride(fields, stored, field)
+    expect(fields).toEqual({ ...stored, clearImage: true, clearRetention: true, clearDeadlineSeconds: true })
+    fields.retention.keepLast = 9
+    expect(stored.retention.keepLast).toBeNull()
   })
 })

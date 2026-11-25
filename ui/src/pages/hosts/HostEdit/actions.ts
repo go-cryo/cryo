@@ -4,12 +4,14 @@ import type { AgentAction } from '@/ui/agent/types'
 
 export const updateHost: AgentAction = {
   name: 'updateHost',
-  description: 'Changes the repository host on this page; send only the values that change. An empty value keeps the current one, nothing can be cleared.',
+  description: 'Changes the repository host on this page; send only the values that change. An empty value keeps the current one; clearAwsCredentials and clearAwsDefaultRegion remove the keys or the region.',
   params: {
     baseUrl: 'Base URL; its scheme (s3:, sftp:, rest:, or none for a local path) sets the type',
     awsAccessKeyId: 'S3 access key ID',
     awsSecretAccessKey: 'S3 secret access key',
     awsDefaultRegion: 'S3 region',
+    clearAwsCredentials: 'true removes both access keys (send no keys with it)',
+    clearAwsDefaultRegion: 'true removes the region (send no region with it)',
   },
   page: 'hosts.edit',
   mutating: true,
