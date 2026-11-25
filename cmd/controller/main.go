@@ -67,6 +67,8 @@ type Configuration struct {
 	AlertEmailTo        []string
 	AlertSubjectPrefix  string
 	AlertOverdueHours   int
+	// ResticEnvironment is NAME=value of every variable restic inherits that is set (restic.InheritedVariables).
+	ResticEnvironment []string
 }
 
 func main() {
@@ -112,7 +114,7 @@ func run() error {
 		registry:      registry,
 		clientSet:     kubernetesClient.ClientSet,
 		dynamicClient: dynamicClient,
-		restic:        restic.New(&restic.Options{Environment: resticEnvironment()}),
+		restic:        restic.New(&restic.Options{Environment: configuration.ResticEnvironment}),
 		ping:          kubernetesClient.Ping,
 	})
 	if err != nil {
@@ -153,6 +155,7 @@ func loadConfiguration() (*Configuration, error) {
 	if err := config.LoadConfigWithOptions(configurationValues(configuration), options); err != nil {
 		return nil, fmt.Errorf("load configuration: %w", err)
 	}
+	configuration.ResticEnvironment = resticEnvironment()
 	if err := configuration.validate(); err != nil {
 		return nil, fmt.Errorf("invalid configuration: %w", err)
 	}

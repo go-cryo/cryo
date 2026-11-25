@@ -88,7 +88,11 @@ func TestResticEnvironmentCarriesNoControllerCredentials(t *testing.T) {
 	t.Setenv("SMTP_PASSWORD", "controller-secret")
 	t.Setenv("HOME", "/home/cryo")
 
-	variables := resticEnvironment()
+	configuration, err := loadConfiguration()
+	if err != nil {
+		t.Fatal(err)
+	}
+	variables := configuration.ResticEnvironment
 
 	if !slices.Contains(variables, "HOME=/home/cryo") {
 		t.Errorf("environment lacks HOME: %v", variables)
