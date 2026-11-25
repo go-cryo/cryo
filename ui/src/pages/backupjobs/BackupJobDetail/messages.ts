@@ -33,7 +33,7 @@ export const messages = {
           ended: 'Ended',
           notEnded: 'Still running',
           duration: 'Duration',
-          name: 'Worker Job',
+          name: 'Run',
           message: 'Message',
           empty: 'No runs yet',
           emptyHint: 'Run now starts one. Finished runs stay until their Jobs expire.',

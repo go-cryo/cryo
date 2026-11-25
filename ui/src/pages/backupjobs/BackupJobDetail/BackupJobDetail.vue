@@ -3,7 +3,7 @@
 // cards show its configuration and the block of its type; the runs table follows the job's
 // worker Jobs live (a triggered run appears and moves to its outcome by push). A run opens in a
 // Sheet with its error. One failure, one retry: a refused job read replaces the body.
-import { computed, onScopeDispose, ref } from 'vue'
+import { computed, onScopeDispose, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter, type RouteLocationRaw } from 'vue-router'
 import { calls, live } from '@/api/api'
@@ -92,6 +92,9 @@ const source = computed((): [string, string][] => {
 // The runs: the job's worker Jobs that still exist, newest first.
 const runsRead = useLive(live.backupRuns, params)
 const runs = computed(() => newestFirst(runsRead.data.value?.items ?? []))
+// A run pushed between two ticks (a triggered one, the pvc run before its worker Job exists) starts
+// after the last tick: move the clock with it, or its age and duration wait for the next tick.
+watch(() => runsRead.data.value, () => (now.value = new Date()))
 const runsLoading = computed(() => !runsRead.error.value && runsRead.loading.value)
 const runColumns = computed((): TableColumn[] => [
   { key: 'status', label: t('backupjobs.detail.runs.status'), width: '9rem' },
