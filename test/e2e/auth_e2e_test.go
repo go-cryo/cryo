@@ -3,7 +3,6 @@
 package e2e
 
 import (
-	"bytes"
 	"encoding/json"
 	"net/http"
 	"net/http/cookiejar"
@@ -14,23 +13,15 @@ import (
 
 // TestE2E_Auth_Info verifies the public auth-info endpoint reports BasicAuth on.
 func TestE2E_Auth_Info(t *testing.T) {
-	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, serverURL+"/auth/info", nil)
-	if err != nil {
-		t.Fatalf("request: %v", err)
-	}
-	resp, err := http.DefaultClient.Do(request)
-	if err != nil {
-		t.Fatalf("GET /auth/info: %v", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("expected 200, got %d", resp.StatusCode)
-	}
 	var info struct {
 		PasswordEnabled bool `json:"passwordEnabled"`
 		OIDCEnabled     bool `json:"oidcEnabled"`
 	}
-	json.NewDecoder(resp.Body).Decode(&info)
+	status, answer := get(t, http.DefaultClient, serverURL+"/auth/info")
+	if status != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", status, answer)
+	}
+	decodeJSON(t, answer, &info)
 	if !info.PasswordEnabled {
 		t.Fatal("expected passwordEnabled=true")
 	}
@@ -40,14 +31,8 @@ func TestE2E_Auth_Info(t *testing.T) {
 // unauthenticated requests and accepts them once a session is established.
 func TestE2E_Auth_ProtectedRequiresSession(t *testing.T) {
 	// Unauthenticated client (no cookie jar) must be rejected.
-	bare := &http.Client{}
-	resp, err := bare.Get(serverURL + "/api/v1/hosts")
-	if err != nil {
-		t.Fatalf("GET /hosts (unauth): %v", err)
-	}
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("expected 401 without session, got %d", resp.StatusCode)
+	if status, _ := get(t, &http.Client{}, serverURL+"/api/v1/hosts"); status != http.StatusUnauthorized {
+		t.Fatalf("expected 401 without session, got %d", status)
 	}
 
 	// Fresh authenticated client (kept separate from the shared authClient so
@@ -56,51 +41,37 @@ func TestE2E_Auth_ProtectedRequiresSession(t *testing.T) {
 	if err != nil {
 		t.Fatalf("getting admin secret: %v", err)
 	}
-	jar, _ := cookiejar.New(nil)
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		t.Fatalf("creating cookie jar: %v", err)
+	}
 	client := &http.Client{Jar: jar}
-	body, _ := json.Marshal(map[string]string{
+	status, answer := post(t, client, serverURL+"/auth/password/login", map[string]string{
 		"identifier": string(secret.Data["USERNAME"]),
 		"password":   string(secret.Data["PASSWORD"]),
 	})
-	resp, err = postJSON(t.Context(), client, serverURL+"/auth/password/login", bytes.NewReader(body))
-	if err != nil {
-		t.Fatalf("login: %v", err)
-	}
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("expected 200 on login, got %d", resp.StatusCode)
+	if status != http.StatusOK {
+		t.Fatalf("expected 200 on login, got %d: %s", status, answer)
 	}
 
 	// Authenticated request succeeds.
-	resp, err = client.Get(serverURL + "/api/v1/hosts")
-	if err != nil {
-		t.Fatalf("GET /hosts (auth): %v", err)
-	}
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("expected 200 with session, got %d", resp.StatusCode)
+	if status, _ := get(t, client, serverURL+"/api/v1/hosts"); status != http.StatusOK {
+		t.Fatalf("expected 200 with session, got %d", status)
 	}
 	if provider := identityProvider(t, client, serverURL); provider != "password" {
 		t.Fatalf("expected /auth/me to answer the password identity, got provider %q", provider)
 	}
 
 	// After logout the same client is rejected again.
-	resp, err = postJSON(t.Context(), client, serverURL+"/auth/password/logout", nil)
+	logout, err := http.NewRequestWithContext(t.Context(), http.MethodPost, serverURL+"/auth/password/logout", nil)
 	if err != nil {
 		t.Fatalf("logout: %v", err)
 	}
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusNoContent {
-		t.Fatalf("expected 204 on logout, got %d", resp.StatusCode)
+	if status, answer := send(t, client, logout); status != http.StatusNoContent {
+		t.Fatalf("expected 204 on logout, got %d: %s", status, answer)
 	}
-
-	resp, err = client.Get(serverURL + "/api/v1/hosts")
-	if err != nil {
-		t.Fatalf("GET /hosts (post-logout): %v", err)
-	}
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("expected 401 after logout, got %d", resp.StatusCode)
+	if status, _ := get(t, client, serverURL+"/api/v1/hosts"); status != http.StatusUnauthorized {
+		t.Fatalf("expected 401 after logout, got %d", status)
 	}
 	if status, _ := get(t, client, serverURL+"/auth/me"); status != http.StatusUnauthorized {
 		t.Fatalf("expected /auth/me 401 after logout, got %d", status)

@@ -3,9 +3,6 @@
 package e2e
 
 import (
-	"bytes"
-	"encoding/json"
-	"io"
 	"net/http"
 	"testing"
 	"time"
@@ -119,47 +116,27 @@ func TestE2E_BackupExecution_PVC(t *testing.T) {
 }
 
 // createHost creates a repository host pointing to MinIO via the API.
-func createHost(t testing.TB, name string) {
-	t.Helper()
-	hostReq := controller.CreateHostPayload{
+func createHost(tb testing.TB, name string) {
+	tb.Helper()
+	call(tb, http.MethodPost, serverURL+"/api/v1/hosts", controller.CreateHostPayload{
 		Name:               name,
 		Namespace:          testNamespace,
 		BaseURL:            "s3:http://rustfs:9000/cryo-repo",
 		AWSAccessKeyID:     "rustfsadmin",
 		AWSSecretAccessKey: "rustfsadmin",
-	}
-	body, _ := json.Marshal(hostReq)
-	resp, err := authClient.Post(serverURL+"/api/v1/hosts", "application/json", bytes.NewReader(body))
-	if err != nil {
-		t.Fatalf("creating host %s: %v", name, err)
-	}
-	respBody, _ := io.ReadAll(resp.Body)
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusCreated {
-		t.Fatalf("expected 201 for host %s, got %d: %s", name, resp.StatusCode, string(respBody))
-	}
+	}, http.StatusCreated)
 }
 
 // createRepo creates a repository referencing a host via the API.
-func createRepo(t testing.TB, name, hostName, path string) {
-	t.Helper()
-	repoReq := controller.CreateResticRepositoryPayload{
+func createRepo(tb testing.TB, name, hostName, path string) {
+	tb.Helper()
+	call(tb, http.MethodPost, serverURL+"/api/v1/repositories", controller.CreateResticRepositoryPayload{
 		Name:           name,
 		Namespace:      testNamespace,
 		HostRef:        testNamespace + "/" + hostName,
 		Path:           path,
 		ResticPassword: "e2e-test-password",
-	}
-	body, _ := json.Marshal(repoReq)
-	resp, err := authClient.Post(serverURL+"/api/v1/repositories", "application/json", bytes.NewReader(body))
-	if err != nil {
-		t.Fatalf("creating repository %s: %v", name, err)
-	}
-	respBody, _ := io.ReadAll(resp.Body)
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusCreated {
-		t.Fatalf("expected 201 for repo %s, got %d: %s", name, resp.StatusCode, string(respBody))
-	}
+	}, http.StatusCreated)
 }
 
 // s3Job is an s3 backup job of the seeded test-source bucket into the repository repositoryName.

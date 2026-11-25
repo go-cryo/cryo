@@ -102,7 +102,7 @@ func deleteNamespace(ctx context.Context, name string) {
 // deployTestInfrastructure deploys RustFS, PostgreSQL, and a test PVC into the
 // test namespace, waits for them to be ready, and seeds them with test data.
 func deployTestInfrastructure(ctx context.Context) error {
-	mDir := filepath.Join("manifests")
+	mDir := "manifests"
 
 	// Apply manifests
 	if err := applyManifest(ctx, filepath.Join(mDir, "rustfs.yaml")); err != nil {

@@ -70,36 +70,46 @@ func waitForJobComplete(ctx context.Context, name string, timeout time.Duration)
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-deadline:
-			// Try to get pod logs for debugging
-			pods, _ := clientSet.CoreV1().Pods(testNamespace).List(ctx, metav1.ListOptions{
-				LabelSelector: "job-name=" + name,
-			})
-			if pods != nil && len(pods.Items) > 0 {
-				for _, pod := range pods.Items {
-					for _, cs := range pod.Status.ContainerStatuses {
-						if cs.State.Waiting != nil {
-							return fmt.Errorf("timeout waiting for job %s: pod %s container %s waiting: %s (%s)",
-								name, pod.Name, cs.Name, cs.State.Waiting.Reason, cs.State.Waiting.Message)
-						}
-					}
-				}
-			}
-			return fmt.Errorf("timeout waiting for job %s/%s to complete", testNamespace, name)
+			return jobTimeoutError(ctx, name)
 		case <-ticker.C:
 			job, err := clientSet.BatchV1().Jobs(testNamespace).Get(ctx, name, metav1.GetOptions{})
 			if err != nil {
 				continue
 			}
-			for _, condition := range job.Status.Conditions {
-				if condition.Type == batchv1.JobComplete && condition.Status == corev1.ConditionTrue {
-					return nil
-				}
-				if condition.Type == batchv1.JobFailed && condition.Status == corev1.ConditionTrue {
-					return fmt.Errorf("job %s failed: %s", name, condition.Message)
+			if done, err := jobDone(job); done {
+				return err
+			}
+		}
+	}
+}
+
+// jobDone reports whether the Job reached a final condition and, if it failed, why.
+func jobDone(job *batchv1.Job) (bool, error) {
+	for _, condition := range job.Status.Conditions {
+		if condition.Type == batchv1.JobComplete && condition.Status == corev1.ConditionTrue {
+			return true, nil
+		}
+		if condition.Type == batchv1.JobFailed && condition.Status == corev1.ConditionTrue {
+			return true, fmt.Errorf("job %s failed: %s", job.Name, condition.Message)
+		}
+	}
+	return false, nil
+}
+
+// jobTimeoutError names the waiting container of the Job's pods, if any, for debugging.
+func jobTimeoutError(ctx context.Context, name string) error {
+	pods, err := clientSet.CoreV1().Pods(testNamespace).List(ctx, metav1.ListOptions{LabelSelector: "job-name=" + name})
+	if err == nil {
+		for _, pod := range pods.Items {
+			for _, status := range pod.Status.ContainerStatuses {
+				if status.State.Waiting != nil {
+					return fmt.Errorf("timeout waiting for job %s: pod %s container %s waiting: %s (%s)",
+						name, pod.Name, status.Name, status.State.Waiting.Reason, status.State.Waiting.Message)
 				}
 			}
 		}
 	}
+	return fmt.Errorf("timeout waiting for job %s/%s to complete", testNamespace, name)
 }
 
 // seedRustFS creates the buckets needed for testing (restic repository backend
@@ -284,6 +294,40 @@ func post(tb testing.TB, client *http.Client, url string, payload any) (int, []b
 	return send(tb, client, request)
 }
 
+// call sends method to url with the admin session (authClient), payload as JSON (no body when nil) and
+// tb's context, fails tb unless the answer has status want, and answers the body.
+func call(tb testing.TB, method, url string, payload any, want int) []byte {
+	tb.Helper()
+	var body io.Reader
+	if payload != nil {
+		encoded, err := json.Marshal(payload)
+		if err != nil {
+			tb.Fatalf("encoding the body for %s %s: %v", method, url, err)
+		}
+		body = bytes.NewReader(encoded)
+	}
+	request, err := http.NewRequestWithContext(tb.Context(), method, url, body)
+	if err != nil {
+		tb.Fatalf("%s %s: %v", method, url, err)
+	}
+	if payload != nil {
+		request.Header.Set("Content-Type", "application/json")
+	}
+	status, answer := send(tb, authClient, request)
+	if status != want {
+		tb.Fatalf("%s %s: status %d, want %d: %s", method, url, status, want, answer)
+	}
+	return answer
+}
+
+// decodeJSON decodes answer into target and fails tb when it cannot.
+func decodeJSON(tb testing.TB, answer []byte, target any) {
+	tb.Helper()
+	if err := json.Unmarshal(answer, target); err != nil {
+		tb.Fatalf("decoding %s: %v", answer, err)
+	}
+}
+
 func send(tb testing.TB, client *http.Client, request *http.Request) (int, []byte) {
 	tb.Helper()
 	response, err := client.Do(request)
@@ -361,12 +405,15 @@ func listRuns(tb testing.TB, jobName string) []controller.BackupRunItem {
 	return runs.Items
 }
 
-// deleteResource issues a DELETE request for a named API resource.
-func deleteResource(t testing.TB, resource, namespace, name string) {
-	t.Helper()
+// deleteResource deletes a named API resource, whatever the answer: it cleans up after a test.
+func deleteResource(tb testing.TB, resource, namespace, name string) {
+	tb.Helper()
 	url := fmt.Sprintf("%s/api/v1/%s/%s/%s", serverURL, resource, namespace, name)
-	req, _ := http.NewRequest(http.MethodDelete, url, nil)
-	authClient.Do(req)
+	request, err := http.NewRequestWithContext(tb.Context(), http.MethodDelete, url, nil)
+	if err != nil {
+		tb.Fatalf("DELETE %s: %v", url, err)
+	}
+	send(tb, authClient, request)
 }
 
 // loginAdmin reads the bootstrapped admin credentials from the Kubernetes secret
