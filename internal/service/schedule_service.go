@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
 	"runtime/debug"
 	"sync"
@@ -36,11 +37,15 @@ type ScheduleServiceOptions struct {
 // ScheduleService runs every backup job that is not suspended on its cron schedule, in this single
 // controller replica.
 type ScheduleService struct {
-	cron       *cron.Cron
-	mutex      sync.RWMutex
-	entries    map[string]cronEntry   // namespace/name -> the job's cron entry
-	retries    map[string]*time.Timer // namespace/name -> the pending sync of a job whose read failed
-	retryDelay time.Duration          // before the first retry; it doubles up to reconcileInterval
+	cron    *cron.Cron
+	mutex   sync.RWMutex
+	entries map[string]cronEntry   // namespace/name -> the job's cron entry
+	retries map[string]*time.Timer // namespace/name -> the pending sync of a job whose read failed
+	// decisions counts, per namespace/name, the single-job decisions applied (SyncJob, a retry,
+	// RemoveJob). A reconcile or a retry that read the job before the count moved holds an older view
+	// than that decision and leaves the job alone.
+	decisions  map[string]uint64
+	retryDelay time.Duration // before the first retry; it doubles up to reconcileInterval
 	backupJobs backupJobReader
 	runner     backupRunner
 	emitter    wideevent.Emitter
@@ -60,6 +65,7 @@ func NewScheduleService(options *ScheduleServiceOptions) (*ScheduleService, erro
 	schedule := &ScheduleService{
 		entries:    make(map[string]cronEntry),
 		retries:    make(map[string]*time.Timer),
+		decisions:  make(map[string]uint64),
 		retryDelay: firstSyncRetryDelay,
 		backupJobs: options.BackupJobs,
 		runner:     options.Runner,
@@ -118,10 +124,14 @@ func (s *ScheduleService) Run(ctx context.Context) {
 // SyncAll brings the whole schedule in step with the backup jobs as they are now: a job without its
 // entry gets one, a changed job a new one, an unchanged job keeps its entry (so a reconcile never moves
 // a run that is about to fire), and the entry of a job that is gone, suspended or invalid is removed.
+// A job that a single-job sync or RemoveJob decided while the list was read keeps that newer decision.
 // It answers the first error, also recorded on its schedule.sync event.
 func (s *ScheduleService) SyncAll(ctx context.Context) error {
 	we := wideevent.Begin(s.emitter, "schedule.sync").String("schedule.scope", "all")
 	defer we.Emit()
+	s.mutex.RLock()
+	decided := maps.Clone(s.decisions)
+	s.mutex.RUnlock()
 	jobs, err := s.backupJobs.List(wideevent.NewContext(ctx, we))
 	if err != nil {
 		we.Failure(err)
@@ -132,11 +142,13 @@ func (s *ScheduleService) SyncAll(ctx context.Context) error {
 	s.mutex.Lock()
 	defer s.mutex.Unlock()
 	listed := make(map[string]bool, len(jobs))
-	scheduled, suspended, invalid, failed, firstError := 0, 0, 0, 0, error(nil)
+	scheduled, suspended, invalid, failed, newer, firstError := 0, 0, 0, 0, 0, error(nil)
 	for _, job := range jobs {
 		key := job.Namespace + "/" + job.Name
 		listed[key] = true
 		switch {
+		case s.decisions[key] != decided[key]:
+			newer++
 		case job.ConfigError != "":
 			s.removeLocked(job.Namespace, job.Name)
 			invalid++
@@ -159,11 +171,14 @@ func (s *ScheduleService) SyncAll(ctx context.Context) error {
 		}
 	}
 	for key, entry := range s.entries {
-		if !listed[key] {
+		if !listed[key] && s.decisions[key] == decided[key] {
 			s.removeLocked(entry.job.Namespace, entry.job.Name)
 		}
 	}
 	we.Int("schedule.scheduled", scheduled).Int("schedule.suspended", suspended).Int("schedule.invalid", invalid).Int("schedule.failed", failed)
+	if newer > 0 {
+		we.Int("schedule.decided_meanwhile", newer)
+	}
 	if firstError != nil {
 		we.Failure(firstError)
 		return firstError
@@ -185,14 +200,13 @@ func (s *ScheduleService) syncJob(ctx context.Context, namespace, name string, a
 	if attempt > 0 {
 		we.Int("schedule.attempt", attempt+1)
 	}
+	key := namespace + "/" + name
+	s.mutex.RLock()
+	decided := s.decisions[key]
+	s.mutex.RUnlock()
 
 	job, err := s.backupJobs.Get(wideevent.NewContext(ctx, we), namespace, name)
-	if errors.Is(err, model.ErrNotFound) {
-		s.remove(namespace, name)
-		we.String("schedule.action", "removed").Success()
-		return
-	}
-	if err != nil {
+	if err != nil && !errors.Is(err, model.ErrNotFound) {
 		we.String("schedule.action", "kept").Duration("schedule.retry_in", s.retry(ctx, namespace, name, attempt+1)).Failure(err)
 		return
 	}
@@ -201,7 +215,17 @@ func (s *ScheduleService) syncJob(ctx context.Context, namespace, name string, a
 	// two entries, and the job ran twice.
 	s.mutex.Lock()
 	defer s.mutex.Unlock()
+	if attempt > 0 && s.decisions[key] != decided {
+		// An informer event or the API decided the job while this retry read it: theirs is newer.
+		we.String("schedule.action", "superseded").Success()
+		return
+	}
+	s.decisions[key]++
 	s.removeLocked(namespace, name)
+	if err != nil {
+		we.String("schedule.action", "removed").Success()
+		return
+	}
 	if job.ConfigError != "" {
 		we.String("schedule.action", "invalid").Failure(errors.New(job.ConfigError))
 		return
@@ -242,18 +266,15 @@ func (s *ScheduleService) retry(ctx context.Context, namespace, name string, att
 
 // RemoveJob unschedules a job whose ConfigMap is gone.
 func (s *ScheduleService) RemoveJob(namespace, name string) {
-	s.remove(namespace, name)
+	s.mutex.Lock()
+	s.decisions[namespace+"/"+name]++
+	s.removeLocked(namespace, name)
+	s.mutex.Unlock()
 	wideevent.Begin(s.emitter, "schedule.sync").
 		String("schedule.job", namespace+"/"+name).
 		String("schedule.action", "removed").
 		Success().
 		Emit()
-}
-
-func (s *ScheduleService) remove(namespace, name string) {
-	s.mutex.Lock()
-	defer s.mutex.Unlock()
-	s.removeLocked(namespace, name)
 }
 
 // removeLocked drops the job's cron entry and its pending retry; the caller holds the lock.

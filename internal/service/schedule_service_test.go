@@ -350,3 +350,113 @@ func TestScheduleServiceSyncAllAnswersAFailedList(t *testing.T) {
 		t.Error("a failed list unscheduled the job")
 	}
 }
+
+// pausingReads holds every List and Get after it read until resume is closed, and says on read that it
+// read, so a test can change the schedule between a read and its use.
+type pausingReads struct {
+	*fakeBackupJobs
+	read   chan struct{}
+	resume chan struct{}
+}
+
+func newPausingReads(backupJobs *fakeBackupJobs) *pausingReads {
+	return &pausingReads{fakeBackupJobs: backupJobs, read: make(chan struct{}, 1), resume: make(chan struct{})}
+}
+
+func (p *pausingReads) List(ctx context.Context) ([]*model.BackupJob, error) {
+	jobs, err := p.fakeBackupJobs.List(ctx)
+	p.read <- struct{}{}
+	<-p.resume
+	return jobs, err
+}
+
+func (p *pausingReads) Get(ctx context.Context, namespace, name string) (*model.BackupJob, error) {
+	job, err := p.fakeBackupJobs.Get(ctx, namespace, name)
+	p.read <- struct{}{}
+	<-p.resume
+	return job, err
+}
+
+// newPausedScheduleService schedules from backupJobs directly, the paused reads only where a test asks.
+func newPausedScheduleService(t *testing.T, backupJobs *fakeBackupJobs) (*ScheduleService, *pausingReads) {
+	t.Helper()
+	schedule := newTestScheduleService(t, backupJobs, &eventRecorder{})
+	return schedule, newPausingReads(backupJobs)
+}
+
+// syncAllPaused starts a reconcile through paused and answers once its list read; done closes when it returns.
+func syncAllPaused(schedule *ScheduleService, paused *pausingReads) (done chan struct{}) {
+	done = make(chan struct{})
+	direct := schedule.backupJobs
+	schedule.backupJobs = paused
+	go func() {
+		defer close(done)
+		_ = schedule.SyncAll(context.Background())
+	}()
+	<-paused.read
+	schedule.backupJobs = direct // the single-job syncs read directly
+	return done
+}
+
+func TestScheduleServiceSyncAllKeepsAJobCreatedWhileItListed(t *testing.T) {
+	backupJobs := newFakeBackupJobs()
+	schedule, paused := newPausedScheduleService(t, backupJobs)
+	done := syncAllPaused(schedule, paused)
+
+	backupJobs.put(scheduledJob("new", "40 3 * * *", false))
+	schedule.SyncJob(context.Background(), "ops", "new") // the informer's add
+	close(paused.resume)
+	<-done
+	if !schedule.scheduled("ops", "new") {
+		t.Error("a reconcile that listed before the create unscheduled the new job")
+	}
+}
+
+func TestScheduleServiceSyncAllKeepsAJobRemovedWhileItListed(t *testing.T) {
+	backupJobs := newFakeBackupJobs(scheduledJob("gone", "40 3 * * *", false))
+	schedule, paused := newPausedScheduleService(t, backupJobs)
+	done := syncAllPaused(schedule, paused)
+
+	backupJobs.remove("ops", "gone")
+	schedule.RemoveJob("ops", "gone") // the informer's delete
+	close(paused.resume)
+	<-done
+	if schedule.scheduled("ops", "gone") {
+		t.Error("a reconcile that listed before the delete scheduled the deleted job again")
+	}
+}
+
+func TestScheduleServiceSyncAllKeepsAnEditMadeWhileItListed(t *testing.T) {
+	backupJobs := newFakeBackupJobs(scheduledJob("edited", "40 3 * * *", false))
+	schedule, paused := newPausedScheduleService(t, backupJobs)
+	schedule.SyncJob(context.Background(), "ops", "edited")
+	done := syncAllPaused(schedule, paused)
+
+	backupJobs.put(scheduledJob("edited", "50 4 * * *", false))
+	schedule.SyncJob(context.Background(), "ops", "edited") // the informer's update
+	close(paused.resume)
+	<-done
+	if got := schedule.entries["ops/edited"].job.Schedule; got != "50 4 * * *" {
+		t.Errorf("schedule %q after the reconcile, want the edit's 50 4 * * *", got)
+	}
+}
+
+func TestScheduleServiceRetryLeavesAJobRemovedWhileItRead(t *testing.T) {
+	backupJobs := newFakeBackupJobs(scheduledJob("gone", "40 3 * * *", false))
+	schedule, paused := newPausedScheduleService(t, backupJobs)
+	schedule.backupJobs = paused
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		schedule.syncJob(context.Background(), "ops", "gone", 1) // a retry whose read returns the job
+	}()
+	<-paused.read
+
+	backupJobs.remove("ops", "gone")
+	schedule.RemoveJob("ops", "gone")
+	close(paused.resume)
+	<-done
+	if schedule.scheduled("ops", "gone") {
+		t.Error("a retry that read before the delete scheduled the deleted job again")
+	}
+}
