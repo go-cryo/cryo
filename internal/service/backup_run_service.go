@@ -98,22 +98,25 @@ func (s *BackupRunService) Execute(ctx context.Context, job *model.BackupJob, ru
 		JobName: job.Name, Namespace: job.Namespace, Name: runName, Status: model.BackupRunStatusRunning, StartTime: &started,
 	})
 	err := s.execute(wideevent.NewContext(ctx, event), job, runName)
-	if err != nil {
-		// Before the run stops being active: the run history shows an active run's failed Job as running
-		// until its error is on the Job, so it never shows the Job controller's generic reason first.
-		s.workloads.RecordJobFailure(wideevent.NewContext(ctx, event), job.Namespace, runName, err.Error())
-	}
-	s.runs.ClearActive(job.Namespace, job.Name)
-
 	ended := time.Now()
 	run := &model.BackupRun{
 		JobName: job.Name, Namespace: job.Namespace, Name: runName, Status: model.BackupRunStatusSucceeded,
 		StartTime: &started, EndTime: &ended,
 	}
-	s.metrics.observe(job.Type, err, ended.Sub(started))
 	if err != nil {
 		run.Status = model.BackupRunStatusFailed
 		run.Message = err.Error()
+		// Before the run stops being active: the run history shows an active run's failed Job as running
+		// until its error is on the Job, so it never shows the Job controller's generic reason first. A run
+		// no Job carries is kept in memory, so it stays in the history as Failed.
+		if s.workloads.RecordJobFailure(wideevent.NewContext(ctx, event), job.Namespace, runName, run.Message) != nil {
+			s.runs.KeepFailed(run)
+		}
+	}
+	s.runs.ClearActive(job.Namespace, job.Name)
+
+	s.metrics.observe(job.Type, err, ended.Sub(started))
+	if err != nil {
 		event.Failure(err).Int("backup.message_bytes", len(run.Message))
 		if s.onRunFailed != nil {
 			s.onRunFailed(job, run)
@@ -427,9 +430,10 @@ func (m *backupRunMetrics) observe(backupType model.BackupJobType, err error, du
 	m.duration.WithLabelValues(string(backupType)).Observe(duration.Seconds())
 }
 
-// activeRuns tracks the run each backup job is executing.
+// activeRuns tracks the run each backup job is executing, and keeps the failed runs no Job carries.
 type activeRuns interface {
 	SetActive(run *model.BackupRun)
+	KeepFailed(run *model.BackupRun)
 	ClearActive(namespace, jobName string)
 }
 
@@ -443,5 +447,5 @@ type workloads interface {
 	WaitForVolumeSnapshot(ctx context.Context, namespace, name string) error
 	PruneVolumeSnapshots(ctx context.Context, namespace, backupJobName string, keep int)
 	RunWorkerJob(ctx context.Context, worker *workload.WorkerJob) error
-	RecordJobFailure(ctx context.Context, namespace, name, message string)
+	RecordJobFailure(ctx context.Context, namespace, name, message string) error
 }

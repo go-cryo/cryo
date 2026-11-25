@@ -9,6 +9,7 @@ import (
 
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
@@ -244,8 +245,12 @@ func TestRecordJobFailure(t *testing.T) {
 	clientSet := fake.NewClientset(jobWithCondition(batchv1.JobFailed, "DeadlineExceeded"))
 	client := newTestClient(t, clientSet)
 
-	client.RecordJobFailure(context.Background(), "ops", "run", "staging volume exceeded sizeLimit 1Gi")
-	client.RecordJobFailure(context.Background(), "ops", "never-created", "resolving repository: not found")
+	if err := client.RecordJobFailure(context.Background(), "ops", "run", "staging volume exceeded sizeLimit 1Gi"); err != nil {
+		t.Errorf("RecordJobFailure on the Job = %v", err)
+	}
+	if err := client.RecordJobFailure(context.Background(), "ops", "never-created", "resolving repository: not found"); !apierrors.IsNotFound(err) {
+		t.Errorf("RecordJobFailure without a Job = %v, want NotFound", err)
+	}
 
 	job, err := clientSet.BatchV1().Jobs("ops").Get(context.Background(), "run", metav1.GetOptions{})
 	if err != nil {

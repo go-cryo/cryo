@@ -23,13 +23,14 @@ type BackupRunRepositoryOptions struct {
 	OnActiveChange func(namespace, runName string)
 }
 
-// BackupRunRepository reads backup runs from the worker Jobs their executions created, and keeps the
-// run each backup job is executing right now in memory.
+// BackupRunRepository reads backup runs from the worker Jobs their executions created, and keeps in
+// memory the run each backup job is executing right now and the failed runs no worker Job carries.
 type BackupRunRepository struct {
 	clientSet      kubernetes.Interface
 	onActiveChange func(namespace, runName string)
 	mutex          sync.RWMutex
 	active         map[string]*model.BackupRun // namespace/job name -> the run in progress
+	failed         map[string]*model.BackupRun // namespace/job name -> its newest failed run no Job carries
 }
 
 // NewBackupRunRepository builds the repository from options.
@@ -41,7 +42,7 @@ func NewBackupRunRepository(options *BackupRunRepositoryOptions) (*BackupRunRepo
 	if onActiveChange == nil {
 		onActiveChange = func(string, string) {}
 	}
-	return &BackupRunRepository{clientSet: options.ClientSet, onActiveChange: onActiveChange, active: make(map[string]*model.BackupRun)}, nil
+	return &BackupRunRepository{clientSet: options.ClientSet, onActiveChange: onActiveChange, active: make(map[string]*model.BackupRun), failed: make(map[string]*model.BackupRun)}, nil
 }
 
 // SetActive records run as the run its job is executing.
@@ -63,6 +64,17 @@ func (r *BackupRunRepository) ClearActive(namespace, jobName string) {
 	}
 }
 
+// KeepFailed records a failed run whose worker Job does not carry the outcome: the Job never existed (a
+// pvc run that failed in its snapshot phase) or the controller could not write the error onto it. The run
+// history shows it from memory; call it before ClearActive, so the run never leaves the history.
+// shortcut: the newest such run per backup job, lost on a restart (its failure mail went out); give these
+// runs an object of their own when operators need their full history.
+func (r *BackupRunRepository) KeepFailed(run *model.BackupRun) {
+	r.mutex.Lock()
+	r.failed[run.Namespace+"/"+run.JobName] = run
+	r.mutex.Unlock()
+}
+
 // GetActive returns the run in progress of a job, or nil.
 func (r *BackupRunRepository) GetActive(namespace, jobName string) *model.BackupRun {
 	r.mutex.RLock()
@@ -77,7 +89,9 @@ func (r *BackupRunRepository) List(ctx context.Context, namespace, jobName strin
 	if err != nil {
 		return nil, fmt.Errorf("listing jobs for backup job %s/%s: %w", namespace, jobName, mapError(err))
 	}
-	return r.toBackupRuns(jobs.Items), nil
+	return r.toBackupRuns(jobs.Items, func(run *model.BackupRun) bool {
+		return run.Namespace == namespace && run.JobName == jobName
+	}), nil
 }
 
 // ListNamespace returns the runs of every backup job in namespace whose worker Jobs still exist, in one
@@ -88,24 +102,35 @@ func (r *BackupRunRepository) ListNamespace(ctx context.Context, namespace strin
 	if err != nil {
 		return nil, fmt.Errorf("listing the backup run jobs of namespace %s: %w", namespace, mapError(err))
 	}
-	return r.toBackupRuns(jobs.Items), nil
+	return r.toBackupRuns(jobs.Items, func(run *model.BackupRun) bool { return run.Namespace == namespace }), nil
 }
 
-// toBackupRuns reads the runs of worker Jobs. A Job that failed while its run is still active is still
-// running: the controller is collecting its error and writes it onto the Job before the run ends, so the
-// run never shows the Job controller's generic reason first.
-func (r *BackupRunRepository) toBackupRuns(jobs []batchv1.Job) []*model.BackupRun {
+// toBackupRuns reads the runs of worker Jobs, plus the kept failed runs that listed selects. A Job that
+// failed while its run is still active is still running: the controller is collecting its error and
+// writes it onto the Job before the run ends, so the run never shows the Job controller's generic reason
+// first. A kept failed run replaces its Job's view.
+func (r *BackupRunRepository) toBackupRuns(jobs []batchv1.Job, listed func(run *model.BackupRun) bool) []*model.BackupRun {
 	r.mutex.RLock()
 	defer r.mutex.RUnlock()
 	runs := make([]*model.BackupRun, 0, len(jobs))
+	seen := make(map[string]bool, len(jobs))
 	for index := range jobs {
 		run := toBackupRun(&jobs[index])
-		active := r.active[run.Namespace+"/"+run.JobName]
-		if run.Status == model.BackupRunStatusFailed && active != nil && active.Name == run.Name &&
+		key := run.Namespace + "/" + run.JobName
+		seen[run.Namespace+"/"+run.Name] = true
+		active := r.active[key]
+		if kept := r.failed[key]; kept != nil && kept.Name == run.Name {
+			run = new(*kept)
+		} else if run.Status == model.BackupRunStatusFailed && active != nil && active.Name == run.Name &&
 			jobs[index].Annotations[cryokubernetes.AnnotationRunError] == "" {
 			run.Status, run.EndTime, run.Message = model.BackupRunStatusRunning, nil, ""
 		}
 		runs = append(runs, run)
+	}
+	for _, kept := range r.failed {
+		if listed(kept) && !seen[kept.Namespace+"/"+kept.Name] {
+			runs = append(runs, new(*kept))
+		}
 	}
 	return runs
 }

@@ -309,3 +309,40 @@ func TestBackupRunRepositoryHoldsAFailedRunUntilItsErrorIsRecorded(t *testing.T)
 		t.Errorf("a run no longer active without a recorded error = %s %q, want Failed with the Job's reason", got, message)
 	}
 }
+
+func TestBackupRunRepositoryShowsKeptFailedRunsNoJobCarries(t *testing.T) {
+	ctx := t.Context()
+	clientSet := fake.NewClientset()
+	runs, err := NewBackupRunRepository(&BackupRunRepositoryOptions{ClientSet: clientSet})
+	if err != nil {
+		t.Fatal(err)
+	}
+	labels := map[string]string{cryokubernetes.LabelBackupJob: "nightly", cryokubernetes.LabelBackupJobNamespace: "ops"}
+	running := &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: "cryo-s3-nightly-2", Namespace: "ops", Labels: labels}}
+	if _, err := clientSet.BatchV1().Jobs("ops").Create(ctx, running, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+
+	// A pvc run that failed in its snapshot phase has no Job at all
+	runs.KeepFailed(&model.BackupRun{JobName: "volume", Namespace: "ops", Name: "cryo-pvc-volume-1", Status: model.BackupRunStatusFailed, Message: "snapshot not ready"})
+	listed, err := runs.List(ctx, "ops", "volume")
+	if err != nil || len(listed) != 1 || listed[0].Status != model.BackupRunStatusFailed || listed[0].Message != "snapshot not ready" {
+		t.Errorf("List of the jobless run = %+v, %v", listed, err)
+	}
+	if listed, _ := runs.List(ctx, "ops", "nightly"); len(listed) != 1 || listed[0].Name != "cryo-s3-nightly-2" {
+		t.Errorf("List of another job = %+v, want only its own Job", listed)
+	}
+	if listed, _ := runs.ListNamespace(ctx, "ops"); len(listed) != 2 {
+		t.Errorf("ListNamespace = %+v, want the Job and the kept run", listed)
+	}
+	if listed, _ := runs.ListNamespace(ctx, "other"); len(listed) != 0 {
+		t.Errorf("ListNamespace of another namespace = %+v, want none", listed)
+	}
+
+	// A Job the controller could not annotate keeps running in Kubernetes; the kept run wins
+	runs.KeepFailed(&model.BackupRun{JobName: "nightly", Namespace: "ops", Name: "cryo-s3-nightly-2", Status: model.BackupRunStatusFailed, Message: "staging volume exceeded sizeLimit 1Gi"})
+	listed, _ = runs.List(ctx, "ops", "nightly")
+	if len(listed) != 1 || listed[0].Status != model.BackupRunStatusFailed || listed[0].Message != "staging volume exceeded sizeLimit 1Gi" {
+		t.Errorf("List with a kept run over its Job = %+v, want the kept run once", listed)
+	}
+}

@@ -15,9 +15,11 @@ import (
 	"github.com/prometheus/client_golang/prometheus/testutil"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
@@ -416,5 +418,36 @@ func TestBackupRunServiceExecuteUnknownRepository(t *testing.T) {
 	}
 	if jobs, _ := fixture.clientSet.BatchV1().Jobs("ops").List(context.Background(), metav1.ListOptions{}); len(jobs.Items) != 0 {
 		t.Errorf("a worker Job was created without a repository")
+	}
+	// No Job carries the run, so the run history keeps it from memory and the failure mail goes out.
+	runs, err := fixture.runs.List(context.Background(), "ops", "bucket")
+	if err != nil || len(runs) != 1 || runs[0].Name != "run" || runs[0].Status != model.BackupRunStatusFailed || !strings.Contains(runs[0].Message, "ops/gone") {
+		t.Errorf("runs list %+v, %v; want the failed run without a Job", runs, err)
+	}
+	if len(fixture.failedRuns) != 1 {
+		t.Errorf("OnRunFailed got %v, want the run", fixture.failedRuns)
+	}
+}
+
+func TestBackupRunServiceExecuteFailsVisiblyWhenTheJobPatchIsForbidden(t *testing.T) {
+	fixture := newRunFixture(t, batchv1.JobFailed)
+	fixture.clientSet.PrependReactor("patch", "jobs", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, apierrors.NewForbidden(schema.GroupResource{Group: "batch", Resource: "jobs"}, "cryo-s3-bucket-1", errors.New("RBAC"))
+	})
+
+	run, err := fixture.service.Execute(context.Background(), testS3Job, "cryo-s3-bucket-1")
+	if err == nil || run.Status != model.BackupRunStatusFailed {
+		t.Fatalf("Execute = %+v, %v; want a failed run", run, err)
+	}
+	runs, err := fixture.runs.List(context.Background(), "ops", "bucket")
+	if err != nil || len(runs) != 1 || runs[0].Status != model.BackupRunStatusFailed || runs[0].Message != run.Message {
+		t.Errorf("runs list %+v, %v; want the failed run with the controller's error, not the Job's reason", runs, err)
+	}
+	if len(fixture.failedRuns) != 1 {
+		t.Errorf("OnRunFailed got %v, want the run", fixture.failedRuns)
+	}
+	workloadFields, _ := fixture.events.only(t)["workload"].(map[string]any)
+	if hint, _ := workloadFields["hint"].(string); !strings.Contains(hint, "patch on batch/jobs") {
+		t.Errorf("event workload fields %v, want a hint naming the missing permission", workloadFields)
 	}
 }

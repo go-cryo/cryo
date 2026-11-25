@@ -255,9 +255,9 @@ func tailBytes(text string, limit int) string {
 }
 
 // RecordJobFailure writes a failed run's error onto its worker Job, where the run history reads it. It
-// is best effort: a run that failed before its Job existed has nowhere to record it, any other failure
-// is recorded on the wide event.
-func (c *Client) RecordJobFailure(ctx context.Context, namespace, name, message string) {
+// returns why the Job does not carry the error: it never existed (a run that failed before its Job), or
+// the patch failed, recorded on the wide event.
+func (c *Client) RecordJobFailure(ctx context.Context, namespace, name, message string) error {
 	patch, err := json.Marshal(map[string]any{
 		"metadata": map[string]any{"annotations": map[string]string{cryokubernetes.AnnotationRunError: message}},
 	})
@@ -265,8 +265,9 @@ func (c *Client) RecordJobFailure(ctx context.Context, namespace, name, message 
 		_, err = c.clientSet.BatchV1().Jobs(namespace).Patch(ctx, name, types.MergePatchType, patch, metav1.PatchOptions{})
 	}
 	if err != nil && !apierrors.IsNotFound(err) {
-		wideevent.FromContext(ctx).Err("workload.run_error_record_error", err)
+		recordPatchError(ctx, "workload.run_error_record_error", namespace, err)
 	}
+	return err
 }
 
 // failJob ends a running Job as Failed by cutting its deadline to one second: the Job controller stops
@@ -275,7 +276,16 @@ func (c *Client) RecordJobFailure(ctx context.Context, namespace, name, message 
 func (c *Client) failJob(ctx context.Context, namespace, name string) {
 	patch := []byte(`{"spec":{"activeDeadlineSeconds":1}}`)
 	if _, err := c.clientSet.BatchV1().Jobs(namespace).Patch(ctx, name, types.MergePatchType, patch, metav1.PatchOptions{}); err != nil {
-		wideevent.FromContext(ctx).Err("workload.job_stop_error", err)
+		recordPatchError(ctx, "workload.job_stop_error", namespace, err)
+	}
+}
+
+// recordPatchError records a failed worker Job patch on the wide event; a refusal by RBAC also names
+// the missing permission, which a chart upgrade grants.
+func recordPatchError(ctx context.Context, key, namespace string, err error) {
+	event := wideevent.FromContext(ctx).Err(key, err)
+	if apierrors.IsForbidden(err) {
+		event.String("workload.hint", "the controller's role lacks patch on batch/jobs in namespace "+namespace)
 	}
 }
 
