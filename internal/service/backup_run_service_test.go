@@ -386,6 +386,27 @@ func TestBackupRunServiceExecuteWithPVCStagingCreatesAndDeletesTheClaim(t *testi
 	}
 }
 
+func TestBackupRunServiceExecuteDeletesTheStagingClaimWhenTheWorkerFails(t *testing.T) {
+	fixture := newRunFixture(t, batchv1.JobFailed)
+
+	if _, err := fixture.service.Execute(context.Background(), testS3Job, "cryo-s3-bucket-1"); err == nil {
+		t.Fatal("Execute = nil, want the worker's failure")
+	}
+	var verbs []string
+	for _, action := range fixture.clientSet.Actions() {
+		if action.GetResource().Resource == "persistentvolumeclaims" {
+			verbs = append(verbs, action.GetVerb())
+		}
+	}
+	if strings.Join(verbs, ",") != "create,delete" {
+		t.Errorf("PVC actions %v, want create then delete", verbs)
+	}
+	claims, err := fixture.clientSet.CoreV1().PersistentVolumeClaims("ops").List(context.Background(), metav1.ListOptions{})
+	if err != nil || len(claims.Items) != 0 {
+		t.Errorf("staging PVCs after a failed run: %v, %v; want none", claims, err)
+	}
+}
+
 func TestBackupRunServiceExecuteFails(t *testing.T) {
 	fixture := newRunFixture(t, batchv1.JobFailed)
 
