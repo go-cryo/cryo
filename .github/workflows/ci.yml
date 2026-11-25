@@ -56,8 +56,9 @@ jobs:
         with:
           go-version-file: go.mod
       - uses: extractions/setup-just@v3
+      # The Go test cache (kept by setup-go) replays unchanged packages (TST-014); just test-all runs them uncached
       - name: Unit tests with the coverage gate
-        run: just test -count=1 -shuffle=on
+        run: just test
 
   ui-check:
     runs-on: ubuntu-latest
@@ -128,12 +129,10 @@ jobs:
       - name: Apply storage classes
         run: kubectl apply -f hack/storage-class.yml
 
-      # The suite runs this binary as the controller process (just e2e-build without coverage)
-      - name: Build controller binary
-        run: go build -o sandbox/e2e-build/controller ./cmd/controller
-
+      - uses: extractions/setup-just@v3
+      # The same recipe as locally (TCH-005): builds the controller with coverage, runs the suite against it
       - name: Run E2E tests
-        run: go test -v -tags=e2e -count=1 -timeout=20m ./test/e2e/...
+        run: just test-e2e
         env:
           CRYO_PSQL_IMAGE: localhost:5001/cryo-psql:test
           CRYO_S3_IMAGE: localhost:5001/cryo-s3:test
@@ -175,14 +174,10 @@ jobs:
           bun install --frozen-lockfile
           ./node_modules/.bin/playwright install --with-deps chromium
 
-      - name: Bring up controller + RustFS
-        run: ./hack/playwright-up.sh
-
+      - uses: extractions/setup-just@v3
+      # The same recipe as locally (TCH-005): brings up the controller and RustFS, runs Playwright
       - name: Run Playwright tests
-        working-directory: ui
-        run: |
-          set -a; source .e2e-env; set +a
-          bun run test:e2e
+        run: just test-ui
 
       - name: Tear down stack
         if: always()
