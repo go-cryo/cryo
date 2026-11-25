@@ -212,7 +212,7 @@ const numberOrNull = (value: string | number | null): number | null => (typeof v
     <legend class="section__title">{{ label('retention') }}</legend>
     <p class="note">
       <template v-if="cleared('retention')">{{ k('retentionCleared') }}</template>
-      <template v-else>{{ k('retentionHint') }}<template v-if="!editing"> {{ k('retentionDefault') }}</template></template>
+      <template v-else>{{ editing ? k('retentionHint') : `${k('retentionHint')} ${k('retentionDefault')}` }}</template>
       <Button v-if="cleared('retention')" variant="ghost" size="sm" data-clear="retention" :disabled="disabled" @click="keep('retention')">{{ k('keepOverride') }}</Button>
       <Button v-else-if="removable('retention')" variant="ghost" size="sm" data-clear="retention" :disabled="disabled" @click="remove('retention')">{{ k('removeOverride') }}</Button>
     </p>
