@@ -132,6 +132,18 @@ export function jobFields(job: BackupJobItem): JobFields {
   return fields
 }
 
+/**
+ * Switches how the s3 block gets its credentials. Naming a Secret drops the typed keys: the server
+ * stores given keys in <job>-s3-credentials and points the job there instead of the named Secret. The
+ * reference starts empty so its three fields can bind.
+ */
+export function chooseS3Credentials(bucket: S3Fields, choice: S3Credentials): void {
+  if (choice !== 'secret') return
+  bucket.accessKey = ''
+  bucket.secretKey = ''
+  bucket.credentialsSecretRef ??= { name: '', accessKeyKey: '', secretKeyKey: '' }
+}
+
 /** Whether the stored job sets the field, so there is an override to remove. */
 export function hasOverride(stored: JobFields, field: Override): boolean {
   if (field === 'retention') return Object.values(stored.retention).some(value => value !== null)

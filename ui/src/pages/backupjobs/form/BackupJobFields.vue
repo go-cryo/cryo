@@ -19,7 +19,7 @@ import Field from '@/ui/Field/Field.vue'
 import Input from '@/ui/Input/Input.vue'
 import RadioGroup from '@/ui/RadioGroup/RadioGroup.vue'
 import Select from '@/ui/Select/Select.vue'
-import { clearOverride, hasOverride, overrideFlags, type JobFields, type Override, type PostgresFields, type S3Credentials, type S3Fields } from './fields'
+import { chooseS3Credentials, clearOverride, hasOverride, overrideFlags, type JobFields, type Override, type PostgresFields, type S3Credentials, type S3Fields } from './fields'
 import { messages } from './messages'
 
 const props = defineProps<{
@@ -67,11 +67,9 @@ function setStaging(volume: StagingVolume): void {
   if (volume === 'emptyDir') block.stagingStorageClassName = ''
 }
 
-// Naming a Secret needs the whole reference; it starts empty so the three fields can bind.
 function setCredentials(choice: S3Credentials): void {
   credentials.value = choice
-  const bucket = props.fields.s3
-  if (choice === 'secret' && bucket && !bucket.credentialsSecretRef) bucket.credentialsSecretRef = { name: '', accessKeyKey: '', secretKeyKey: '' }
+  if (props.fields.s3) chooseS3Credentials(props.fields.s3, choice)
 }
 
 const removable = (field: Override): boolean => props.stored !== undefined && hasOverride(props.stored, field)

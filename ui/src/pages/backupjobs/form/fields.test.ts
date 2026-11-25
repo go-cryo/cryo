@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import type { BackupJobItem } from '@/api/types'
-import { clearOverride, createPayload, emptyDraft, hasOverride, jobFields } from './fields'
+import { chooseS3Credentials, clearOverride, createPayload, emptyDraft, hasOverride, jobFields } from './fields'
 
 describe('createPayload', () => {
   test('sends the chosen type block only and leaves empty values out', () => {
@@ -24,6 +24,17 @@ describe('createPayload', () => {
     expect(createPayload(draft).deadlineSeconds).toBe(600)
     draft.s3Credentials = 'secret'
     expect(createPayload(draft).s3).toEqual({ endpoint: 'https://s3.example.com', bucket: 'data', credentialsSecretRef: { name: 'creds', accessKeyKey: 'id', secretKeyKey: 'key' }, stagingVolume: 'emptyDir', stagingSize: '5Gi' })
+  })
+})
+
+describe('chooseS3Credentials', () => {
+  test('naming a Secret drops the typed keys, so the edit body keeps the chosen reference', () => {
+    const fields = jobFields({ id: 'ns/b', name: 'b', namespace: 'ns', type: 's3', schedule: '@daily', repositoryRef: 'ns/repo', suspend: false, s3: { endpoint: 'https://s3.example.com', bucket: 'data' } } as BackupJobItem)
+    const bucket = fields.s3!
+    Object.assign(bucket, { accessKey: 'typed', secretKey: 'then abandoned' })
+    chooseS3Credentials(bucket, 'secret')
+    bucket.credentialsSecretRef = { name: 'selected-secret', accessKeyKey: 'id', secretKeyKey: 'key' }
+    expect(bucket).toMatchObject({ accessKey: '', secretKey: '', credentialsSecretRef: { name: 'selected-secret', accessKeyKey: 'id', secretKeyKey: 'key' } })
   })
 })
 
