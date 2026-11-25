@@ -24,6 +24,7 @@ export const messages = {
         blockedDescription: 'No repository uses this host | One repository uses this host. Delete it or move it to another host first. | {n} repositories use this host. Delete them or move them to another host first.',
         blockedUnlisted: 'A repository still references this host. It may not show here yet; reload to see it.',
         deleted: 'Host {name} deleted',
+        deleteFailed: 'Could not delete {name}.',
         notFound: 'This host does not exist',
         notFoundHint: 'It may have been deleted, or the link is wrong.',
       },

@@ -75,7 +75,7 @@ async function remove(): Promise<void> {
     await router.push(listRoute)
   } catch (failure) {
     if (failure instanceof ApiError && failure.code === 'conflict') conflict.value = true
-    else toast({ message: (failure as Error).message, variant: 'danger' })
+    else toast({ message: `${t('hosts.detail.deleteFailed', { name: props.name })} ${reason(failure as Error)}`, variant: 'danger' })
   } finally {
     deleting.value = false
   }

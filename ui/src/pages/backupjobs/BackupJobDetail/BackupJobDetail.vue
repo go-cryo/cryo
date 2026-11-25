@@ -119,7 +119,11 @@ async function trigger(): Promise<void> {
     const run = await connection.value.call(calls.triggerBackupJob, params(), undefined)
     toast({ message: t('backupjobs.detail.started', { run: run.name }), variant: 'success' })
   } catch (failure) {
-    toast({ message: (failure as Error).message, variant: 'danger' })
+    // 409 in_progress: one run per backup job at a time, and one is going on
+    const message = failure instanceof ApiError && failure.code === 'in_progress'
+      ? t('backupjobs.detail.alreadyRunning')
+      : `${t('backupjobs.detail.triggerFailed')} ${reason(failure as Error)}`
+    toast({ message, variant: 'danger' })
   } finally {
     triggering.value = false
   }
@@ -135,7 +139,7 @@ async function remove(): Promise<void> {
     confirming.value = false
     await router.push(listRoute)
   } catch (failure) {
-    toast({ message: (failure as Error).message, variant: 'danger' })
+    toast({ message: `${t('backupjobs.detail.deleteFailed', { name: props.name })} ${reason(failure as Error)}`, variant: 'danger' })
   } finally {
     deleting.value = false
   }

@@ -97,7 +97,7 @@ async function remove(): Promise<void> {
     confirming.value = false
     await router.push(listRoute)
   } catch (failure) {
-    toast({ message: (failure as Error).message, variant: 'danger' })
+    toast({ message: `${t('repositories.detail.deleteFailed', { name })} ${reason(failure as Error)}`, variant: 'danger' })
   } finally {
     deleting.value = false
   }

@@ -68,6 +68,7 @@ export const messages = {
         deleteDescription: 'This removes the repository Secret from Kubernetes. The restic data and every snapshot stay on the host.',
         deleteUsedBy: 'No backup job writes to it. | One backup job writes to it and fails until it gets another repository: {names}. | {n} backup jobs write to it and fail until they get another repository: {names}.',
         deleted: 'Repository {name} deleted',
+        deleteFailed: 'Could not delete {name}.',
       },
     },
   },
