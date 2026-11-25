@@ -98,6 +98,11 @@ func (s *BackupRunService) Execute(ctx context.Context, job *model.BackupJob, ru
 		JobName: job.Name, Namespace: job.Namespace, Name: runName, Status: model.BackupRunStatusRunning, StartTime: &started,
 	})
 	err := s.execute(wideevent.NewContext(ctx, event), job, runName)
+	if err != nil {
+		// Before the run stops being active: the run history shows an active run's failed Job as running
+		// until its error is on the Job, so it never shows the Job controller's generic reason first.
+		s.workloads.RecordJobFailure(wideevent.NewContext(ctx, event), job.Namespace, runName, err.Error())
+	}
 	s.runs.ClearActive(job.Namespace, job.Name)
 
 	ended := time.Now()
@@ -110,7 +115,6 @@ func (s *BackupRunService) Execute(ctx context.Context, job *model.BackupJob, ru
 		run.Status = model.BackupRunStatusFailed
 		run.Message = err.Error()
 		event.Failure(err).Int("backup.message_bytes", len(run.Message))
-		s.workloads.RecordJobFailure(wideevent.NewContext(ctx, event), job.Namespace, runName, run.Message)
 		if s.onRunFailed != nil {
 			s.onRunFailed(job, run)
 		}

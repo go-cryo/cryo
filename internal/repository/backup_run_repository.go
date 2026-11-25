@@ -77,11 +77,7 @@ func (r *BackupRunRepository) List(ctx context.Context, namespace, jobName strin
 	if err != nil {
 		return nil, fmt.Errorf("listing jobs for backup job %s/%s: %w", namespace, jobName, mapError(err))
 	}
-	runs := make([]*model.BackupRun, 0, len(jobs.Items))
-	for index := range jobs.Items {
-		runs = append(runs, toBackupRun(&jobs.Items[index]))
-	}
-	return runs, nil
+	return r.toBackupRuns(jobs.Items), nil
 }
 
 // ListNamespace returns the runs of every backup job in namespace whose worker Jobs still exist, in one
@@ -92,11 +88,26 @@ func (r *BackupRunRepository) ListNamespace(ctx context.Context, namespace strin
 	if err != nil {
 		return nil, fmt.Errorf("listing the backup run jobs of namespace %s: %w", namespace, mapError(err))
 	}
-	runs := make([]*model.BackupRun, 0, len(jobs.Items))
-	for index := range jobs.Items {
-		runs = append(runs, toBackupRun(&jobs.Items[index]))
+	return r.toBackupRuns(jobs.Items), nil
+}
+
+// toBackupRuns reads the runs of worker Jobs. A Job that failed while its run is still active is still
+// running: the controller is collecting its error and writes it onto the Job before the run ends, so the
+// run never shows the Job controller's generic reason first.
+func (r *BackupRunRepository) toBackupRuns(jobs []batchv1.Job) []*model.BackupRun {
+	r.mutex.RLock()
+	defer r.mutex.RUnlock()
+	runs := make([]*model.BackupRun, 0, len(jobs))
+	for index := range jobs {
+		run := toBackupRun(&jobs[index])
+		active := r.active[run.Namespace+"/"+run.JobName]
+		if run.Status == model.BackupRunStatusFailed && active != nil && active.Name == run.Name &&
+			jobs[index].Annotations[cryokubernetes.AnnotationRunError] == "" {
+			run.Status, run.EndTime, run.Message = model.BackupRunStatusRunning, nil, ""
+		}
+		runs = append(runs, run)
 	}
-	return runs, nil
+	return runs
 }
 
 // toBackupRun reads the run's state from the Job's conditions; a Job without a final condition is

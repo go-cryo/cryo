@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	cryokubernetes "github.com/go-cryo/cryo/internal/kubernetes"
 	"github.com/go-cryo/cryo/internal/model"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -260,5 +261,51 @@ func TestBackupRunRepositoryReportsActiveRunChanges(t *testing.T) {
 	runs.ClearActive("ops", "nightly") // nothing active: nothing to report
 	if want := []string{"ops/cryo-pvc-nightly-1", "ops/cryo-pvc-nightly-1"}; !slices.Equal(reported, want) {
 		t.Errorf("reported %v, want %v", reported, want)
+	}
+}
+
+func TestBackupRunRepositoryHoldsAFailedRunUntilItsErrorIsRecorded(t *testing.T) {
+	ctx := t.Context()
+	clientSet := fake.NewClientset()
+	runs, err := NewBackupRunRepository(&BackupRunRepositoryOptions{ClientSet: clientSet})
+	if err != nil {
+		t.Fatal(err)
+	}
+	failed := &batchv1.Job{
+		ObjectMeta: metav1.ObjectMeta{Name: "cryo-s3-nightly-1", Namespace: "ops", Labels: map[string]string{
+			cryokubernetes.LabelBackupJob: "nightly", cryokubernetes.LabelBackupJobNamespace: "ops",
+		}},
+		Status: batchv1.JobStatus{Conditions: []batchv1.JobCondition{{Type: batchv1.JobFailed, Status: corev1.ConditionTrue, Message: "Job has reached the specified backoff limit"}}},
+	}
+	if _, err := clientSet.BatchV1().Jobs("ops").Create(ctx, failed, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	status := func() (model.BackupRunStatus, string) {
+		t.Helper()
+		listed, err := runs.List(ctx, "ops", "nightly")
+		if err != nil || len(listed) != 1 {
+			t.Fatalf("List = %v, %v", listed, err)
+		}
+		return listed[0].Status, listed[0].Message
+	}
+
+	runs.SetActive(&model.BackupRun{JobName: "nightly", Namespace: "ops", Name: "cryo-s3-nightly-1"})
+	if got, message := status(); got != model.BackupRunStatusRunning || message != "" {
+		t.Errorf("an active run whose Job failed = %s %q, want Running until its error is recorded", got, message)
+	}
+	failed.Annotations = map[string]string{cryokubernetes.AnnotationRunError: "pg_dump: connection refused"}
+	if _, err := clientSet.BatchV1().Jobs("ops").Update(ctx, failed, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if got, message := status(); got != model.BackupRunStatusFailed || message != "pg_dump: connection refused" {
+		t.Errorf("with its error recorded = %s %q, want Failed with the error", got, message)
+	}
+	runs.ClearActive("ops", "nightly")
+	failed.Annotations = nil
+	if _, err := clientSet.BatchV1().Jobs("ops").Update(ctx, failed, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if got, message := status(); got != model.BackupRunStatusFailed || message != "Job has reached the specified backoff limit" {
+		t.Errorf("a run no longer active without a recorded error = %s %q, want Failed with the Job's reason", got, message)
 	}
 }
