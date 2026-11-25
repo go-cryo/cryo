@@ -75,7 +75,8 @@ useAgentAction(updateRepository, patch => connection.value.call(calls.updateRepo
     </EmptyState>
     <template v-else>
       <Banner v-if="stale" icon="clock">{{ t('ui.stale') }}</Banner>
-      <Banner v-if="hosts.error.value" variant="danger">
+      <!-- One failure per screen: while the repository read fails, DetailForm says so with its Retry. -->
+      <Banner v-if="hosts.error.value && !form.error.value" variant="danger">
         {{ t('repositories.edit.hostsFailed') }} {{ reason(hosts.error.value) }}
         <template #action><Button size="sm" @click="hosts.retry()">{{ t('ui.retry') }}</Button></template>
       </Banner>
