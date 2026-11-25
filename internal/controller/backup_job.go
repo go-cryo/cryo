@@ -208,7 +208,7 @@ func (c *backupJobController) declarations() []livewire.Declaration {
 			Handle:      c.delete,
 		}),
 		livewire.NewMutation("triggerBackupJob", http.MethodPost, "/backupjobs/{namespace}/{name}/trigger", &livewire.MutationOptions[ObjectParameters, livewire.NoBody, BackupRunItem]{
-			Description: "Starts a run of the backup job now and answers it as it starts, under the name its worker Job carries.",
+			Description: "Starts a run of the backup job now and answers it as it starts, under the name its worker Job carries; in_progress while a run of the job goes on.",
 			Check:       authorization.IsUser(), Status: http.StatusAccepted,
 			Handle: c.trigger,
 		}),

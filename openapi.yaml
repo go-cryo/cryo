@@ -1526,7 +1526,7 @@
     },
     "/api/v1/backupjobs/{namespace}/{name}/trigger": {
       "post": {
-        "description": "Starts a run of the backup job now and answers it as it starts, under the name its worker Job carries.",
+        "description": "Starts a run of the backup job now and answers it as it starts, under the name its worker Job carries; in_progress while a run of the job goes on.",
         "operationId": "triggerBackupJob",
         "parameters": [
           {
