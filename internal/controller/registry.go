@@ -74,6 +74,11 @@ type ObjectParameters struct {
 	Name      string `path:"name"`
 }
 
+// ObjectRef is the object's namespace/name, as the unit events of the socket record it (LOG-003).
+func (p *ObjectParameters) ObjectRef() string {
+	return objectID(p.Namespace, p.Name)
+}
+
 // objectID is the id of a namespaced object in live lists and change feed reports.
 func objectID(namespace, name string) string {
 	return namespace + "/" + name

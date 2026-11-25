@@ -94,6 +94,9 @@ func recovery() gin.HandlerFunc {
 	}
 }
 
+// objectParameters are the parameters of an operation on one object (controller.ObjectParameters).
+type objectParameters interface{ ObjectRef() string }
+
 // unitEventKey carries the unitEvent NewUnitStarter began for a unit of work.
 type unitEventKey struct{}
 
@@ -148,6 +151,10 @@ func NewObserver(metrics *prometheusadapter.Metrics) livewire.Observer {
 			Duration("livewire.query_wait", outcome.QueryWait)
 		if outcome.Identity != nil {
 			we.String("user.subject", outcome.Identity.Provider+":"+outcome.Identity.Subject)
+		}
+		// A REST request names the object in its path; a socket frame only in its parameters
+		if object, ok := outcome.Parameters.(objectParameters); ok {
+			we.String("livewire.object", object.ObjectRef())
 		}
 		if outcome.Err != nil {
 			we.Failure(outcome.Err)
