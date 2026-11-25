@@ -17,15 +17,18 @@ rules:
     resources: ["configmaps"]
     verbs: ["get", "list", "watch", "create", "update", "delete"]
 
-  # Backup execution jobs
+  # Backup runs (worker Jobs); patch writes the run error and stops a Job whose staging overflowed
   - apiGroups: ["batch"]
     resources: ["jobs"]
-    verbs: ["get", "create", "list", "watch"]
+    verbs: ["get", "list", "watch", "create", "patch"]
 
-  # Cleanup of completed job pods
+  # Log tail of failed worker pods and cleanup of finished ones
   - apiGroups: [""]
     resources: ["pods"]
-    verbs: ["delete", "deletecollection"]
+    verbs: ["list", "deletecollection"]
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get"]
 
   # Staging PVCs and PVC backup orchestration
   - apiGroups: [""]

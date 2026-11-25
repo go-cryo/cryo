@@ -51,8 +51,9 @@ The Role grants the following permissions:
 |----------|-----------|-------|---------|
 | `secrets` | `""` | get, list, watch, create, update, delete | Repository hosts, repositories, backup credentials |
 | `configmaps` | `""` | get, list, watch, create, update, delete | Backup job configs, controller settings |
-| `jobs` | `batch` | create, list, watch | Backup execution |
-| `pods` | `""` | delete, deletecollection | Cleanup of completed job pods |
+| `jobs` | `batch` | get, list, watch, create, patch | Backup runs; patch writes a failed run's error onto its Job |
+| `pods` | `""` | list, deletecollection | Log tail of failed worker pods, cleanup of finished ones |
+| `pods/log` | `""` | get | Log tail of failed worker pods |
 | `persistentvolumeclaims` | `""` | get, create, delete | Staging PVCs for backup orchestration |
 | `volumesnapshots` | `snapshot.storage.k8s.io` | get, list, create, delete | PVC backup snapshots |
 
@@ -68,7 +69,7 @@ The `BASE_URL` field determines the host type:
 
 | Prefix | Type | Example |
 |--------|------|---------|
-| `s3:` | S3 | `s3:https://my-bucket.s3.eu-central-1.amazonaws.com` |
+| `s3:` | S3 | `s3:https://s3.example.com/my-bucket` |
 | `sftp:` | SFTP | `sftp:user@host:` |
 | `rest:` | REST | `rest:https://backup.example.com` |
 | *(none)* | Local | `/backups` |
@@ -166,8 +167,8 @@ Creates a VolumeSnapshot of a PersistentVolumeClaim, mounts the snapshot as a te
 | `pvc.claimName` | yes | Name of the PVC to back up |
 | `pvc.volumeSnapshotClassName` | no | VolumeSnapshotClass to use |
 | `pvc.snapshotRetention` | no | Number of VolumeSnapshots to retain |
-| `pvc.stagingStorageClassName` | no | StorageClass for the temporary staging PVC (defaults to the source PVC's class — override when the source class has a `Retain` reclaim policy, which would leak a Released PV per run) |
-| `pvc.stagingAccessMode` | no | Access mode of the staging PVC (default `ReadWriteOnce`). `ReadOnlyMany` lets drivers that support it mount the snapshot without cloning it — e.g. ceph-csi CephFS with a StorageClass that sets `backingSnapshot: "true"` (shallow read-only volume). A `ReadWriteOnce` restore from a CephFS snapshot is a full data copy |
+| `pvc.stagingStorageClassName` | no | StorageClass for the temporary staging PVC (defaults to the source PVC's class; override when the source class has a `Retain` reclaim policy, which would leak a Released PV per run) |
+| `pvc.stagingAccessMode` | no | Access mode of the staging PVC (default `ReadWriteOnce`). `ReadOnlyMany` lets drivers that support it mount the snapshot without cloning it; e.g. ceph-csi CephFS with a StorageClass that sets `backingSnapshot: "true"` (shallow read-only volume). A `ReadWriteOnce` restore from a CephFS snapshot is a full data copy |
 
 **Prerequisites:**
 - A CSI driver with snapshot support installed in the cluster
