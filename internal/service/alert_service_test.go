@@ -397,3 +397,35 @@ func TestAlertServiceKeepsItsOwnRecipients(t *testing.T) {
 		t.Errorf("recipients %v, want the caller's change kept out", alerts.to)
 	}
 }
+
+// The overdue check lists the worker Jobs once per namespace, not once per backup job (DAT-013).
+func TestAlertServiceCheckOverdueListsTheRunsOncePerNamespace(t *testing.T) {
+	repositories := overdueFixture(t)
+	addPSQLConfig(t, repositories, "second", "e")
+	alerts := newTestAlertService(t, repositories, newSMTPServer(t).mailer(t), &eventRecorder{})
+	repositories.clientSet.ClearActions()
+
+	alerts.sendOverdueDigest(context.Background(), at("2026-09-21 12:00"))
+
+	lists := 0
+	for _, action := range repositories.clientSet.Actions() {
+		if action.GetVerb() == "list" && action.GetResource().Resource == "jobs" {
+			lists++
+		}
+	}
+	if lists != 1 {
+		t.Errorf("%d worker Job lists for two jobs of one namespace, want 1", lists)
+	}
+}
+
+// The digest names its lines sorted and leaves the collected ones as they were (FUN-002).
+func TestDigestMailSortsWithoutChangingTheDigest(t *testing.T) {
+	digest := &overdueDigest{overdueLines: []string{"- b", "- a"}, invalidLines: []string{"- d", "- c"}}
+	_, body := (&AlertService{prefix: "[cryo]"}).digestMail(digest)
+	if !strings.Contains(body, "- a\n\n- b") || !strings.Contains(body, "- c\n\n- d") {
+		t.Errorf("digest body %q, want the lines sorted", body)
+	}
+	if digest.overdueLines[0] != "- b" || digest.invalidLines[0] != "- d" {
+		t.Errorf("digestMail sorted the digest's own lines: %v, %v", digest.overdueLines, digest.invalidLines)
+	}
+}

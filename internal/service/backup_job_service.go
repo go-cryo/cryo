@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"time"
 
@@ -52,26 +53,46 @@ func (s *BackupJobService) List(ctx context.Context) ([]*model.BackupJob, error)
 		return nil, err
 	}
 	sharedSnapshotGroups(jobs)
-	runsByJob := map[string][]*model.BackupRun{}
+	runs, unlisted := runsByJob(ctx, s.runs, jobs)
+	if err := firstListError(unlisted); err != nil {
+		return nil, err
+	}
+	for _, job := range jobs {
+		s.withRuns(job, runs[job.Namespace+"/"+job.Name])
+	}
+	return jobs, nil
+}
+
+// runsByJob lists the runs of the jobs' namespaces, one list per namespace, by namespace/job name. A
+// namespace whose list failed is in unlisted with its error; its jobs have no runs in byJob.
+func runsByJob(ctx context.Context, runs namespaceRunLister, jobs []*model.BackupJob) (byJob map[string][]*model.BackupRun, unlisted map[string]error) {
+	byJob, unlisted = map[string][]*model.BackupRun{}, map[string]error{}
 	listed := map[string]bool{}
 	for _, job := range jobs {
 		if listed[job.Namespace] {
 			continue
 		}
 		listed[job.Namespace] = true
-		runs, err := s.runs.ListNamespace(ctx, job.Namespace)
+		namespaceRuns, err := runs.ListNamespace(ctx, job.Namespace)
 		if err != nil {
-			return nil, fmt.Errorf("list the runs in %s: %w", job.Namespace, err)
+			unlisted[job.Namespace] = fmt.Errorf("list the runs in %s: %w", job.Namespace, err)
+			continue
 		}
-		for _, run := range runs {
+		for _, run := range namespaceRuns {
 			key := run.Namespace + "/" + run.JobName
-			runsByJob[key] = append(runsByJob[key], run)
+			byJob[key] = append(byJob[key], run)
 		}
 	}
-	for _, job := range jobs {
-		s.withRuns(job, runsByJob[job.Namespace+"/"+job.Name])
+	return byJob, unlisted
+}
+
+// firstListError is the error of the first namespace in unlisted by name, nil when every list succeeded.
+func firstListError(unlisted map[string]error) error {
+	namespaces := slices.Sorted(maps.Keys(unlisted))
+	if len(namespaces) == 0 {
+		return nil
 	}
-	return jobs, nil
+	return unlisted[namespaces[0]]
 }
 
 // Get returns one backup job with its last run, its next scheduled run and its warnings.
@@ -261,10 +282,15 @@ type backupRunLister interface {
 	List(ctx context.Context, namespace, jobName string) ([]*model.BackupRun, error)
 }
 
+// namespaceRunLister lists the runs of every backup job of a namespace.
+type namespaceRunLister interface {
+	ListNamespace(ctx context.Context, namespace string) ([]*model.BackupRun, error)
+}
+
 // backupRunStore reads the runs of the backup jobs.
 type backupRunStore interface {
 	backupRunLister
-	ListNamespace(ctx context.Context, namespace string) ([]*model.BackupRun, error)
+	namespaceRunLister
 	GetActive(namespace, jobName string) *model.BackupRun
 	Claim(run *model.BackupRun) bool
 }

@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 
@@ -188,14 +187,12 @@ func (s *AlertService) sendOverdueDigest(ctx context.Context, now time.Time) {
 // digestMail is the subject and text of the digest.
 func (s *AlertService) digestMail(digest *overdueDigest) (subject, body string) {
 	var sections, subjects []string
-	if lines := digest.overdueLines; len(lines) > 0 {
-		sort.Strings(lines)
+	if lines := slices.Sorted(slices.Values(digest.overdueLines)); len(lines) > 0 {
 		sections = append(sections, fmt.Sprintf("%d backup job(s) have not completed a successful run for more than %s after their scheduled time:\n\n%s",
 			len(lines), s.overdueAfter, strings.Join(lines, "\n\n")))
 		subjects = append(subjects, fmt.Sprintf("%d backup(s) overdue", len(lines)))
 	}
-	if lines := digest.invalidLines; len(lines) > 0 {
-		sort.Strings(lines)
+	if lines := slices.Sorted(slices.Values(digest.invalidLines)); len(lines) > 0 {
 		sections = append(sections, fmt.Sprintf("%d backup job(s) have an invalid config and do not run until it is fixed:\n\n%s",
 			len(lines), strings.Join(lines, "\n\n")))
 		subjects = append(subjects, fmt.Sprintf("%d backup config(s) invalid", len(lines)))
@@ -210,56 +207,70 @@ func (s *AlertService) digestMail(digest *overdueDigest) (subject, body string) 
 }
 
 // collectOverdue decides the digest for jobs: the jobs whose config is invalid and not alerted in this
-// version yet, and the jobs that are overdue and not alerted for this due time yet. A job with a live run
-// in progress is not overdue. Run lists that fail are counted on the wide event; their jobs are skipped.
+// version yet, and the jobs that are overdue and not alerted for this due time yet. The runs come from one
+// list per namespace; a namespace whose list fails is recorded on the wide event, its jobs are not judged
+// overdue.
 func (s *AlertService) collectOverdue(ctx context.Context, jobs []*model.BackupJob, now time.Time) *overdueDigest {
 	digest := &overdueDigest{due: make(map[string]time.Time), versions: make(map[string]string)}
-	settings := s.currentSettings(ctx)
-	running, listFailures, firstListError := 0, 0, error(nil)
+	check := &overdueCheck{settings: s.currentSettings(ctx), now: now}
+	check.runs, check.unlisted = runsByJob(ctx, s.runs, jobs)
+	running := 0
 	for _, job := range jobs {
-		key := job.Namespace + "/" + job.Name
-		if job.ConfigError == "" {
-			digest.valid = append(digest.valid, key)
-		} else {
-			s.collectInvalid(digest, job)
-		}
-		if job.Suspend {
-			digest.onTime = append(digest.onTime, key)
-			continue
-		}
-		schedule, err := cron.ParseStandard(job.Schedule)
-		if err != nil {
-			continue
-		}
-		runs, err := s.runs.List(ctx, job.Namespace, job.Name)
-		if err != nil {
-			listFailures++
-			firstListError = cmp.Or(firstListError, err)
-			continue
-		}
-		live := s.hasLiveRun(job, runs, settings, now)
-		if live {
+		if s.judgeJob(digest, job, check) {
 			running++
 		}
-		lastSuccess := lastSuccessfulRun(runs)
-		due, verdict := judgeOverdue(&overdueFacts{
-			schedule: schedule, created: job.CreatedAt, lastSuccess: lastSuccess, live: live,
-			alerted: s.notified[key], now: now, after: s.overdueAfter,
-		})
-		switch verdict {
-		case overdueNot:
-			digest.onTime = append(digest.onTime, key)
-		case overdueAlert:
-			digest.due[key] = due
-			digest.overdueLines = append(digest.overdueLines, overdueLine(job, due, lastSuccess))
-		case overdueRunning, overdueAlerted:
-		}
 	}
-	wideevent.FromContext(ctx).Int("alert.running", running)
-	if listFailures > 0 {
-		wideevent.FromContext(ctx).Int("alert.run_list_failures", listFailures).Err("alert.run_list_error", firstListError)
+	we := wideevent.FromContext(ctx).Int("alert.running", running)
+	if len(check.unlisted) > 0 {
+		we.Int("alert.run_list_failures", len(check.unlisted)).Err("alert.run_list_error", firstListError(check.unlisted))
 	}
 	return digest
+}
+
+// overdueCheck is what one overdue check judges every job against: the settings, the time and the runs
+// it listed, by namespace/job name, with the namespaces whose list failed.
+type overdueCheck struct {
+	settings *model.Settings
+	now      time.Time
+	runs     map[string][]*model.BackupRun
+	unlisted map[string]error
+}
+
+// judgeJob puts one job into the digest where it belongs: its invalid config, its overdue state from its
+// runs (unless they could not be listed). It reports whether the job has a live run in progress, which
+// is never overdue.
+func (s *AlertService) judgeJob(digest *overdueDigest, job *model.BackupJob, check *overdueCheck) bool {
+	key := job.Namespace + "/" + job.Name
+	runs := check.runs[key]
+	_, unlisted := check.unlisted[job.Namespace]
+	if job.ConfigError == "" {
+		digest.valid = append(digest.valid, key)
+	} else {
+		s.collectInvalid(digest, job)
+	}
+	if job.Suspend {
+		digest.onTime = append(digest.onTime, key)
+		return false
+	}
+	schedule, err := cron.ParseStandard(job.Schedule)
+	if err != nil || unlisted { // an unparsable schedule is an invalid config, collected above
+		return false
+	}
+	live := s.hasLiveRun(job, runs, check.settings, check.now)
+	lastSuccess := lastSuccessfulRun(runs)
+	due, verdict := judgeOverdue(&overdueFacts{
+		schedule: schedule, created: job.CreatedAt, lastSuccess: lastSuccess, live: live,
+		alerted: s.notified[key], now: check.now, after: s.overdueAfter,
+	})
+	switch verdict {
+	case overdueNot:
+		digest.onTime = append(digest.onTime, key)
+	case overdueAlert:
+		digest.due[key] = due
+		digest.overdueLines = append(digest.overdueLines, overdueLine(job, due, lastSuccess))
+	case overdueRunning, overdueAlerted:
+	}
+	return live
 }
 
 // collectShared adds every shared snapshot group that was not alerted yet to the digest, and forgets the
@@ -422,9 +433,9 @@ type mailSender interface {
 	Send(ctx context.Context, message *mail.Message) error
 }
 
-// overdueRuns reads the runs of a backup job: its worker Jobs and the run this controller executes.
+// overdueRuns reads the runs of the backup jobs: their worker Jobs and the run this controller executes.
 type overdueRuns interface {
-	backupRunLister
+	namespaceRunLister
 	GetActive(namespace, jobName string) *model.BackupRun
 }
 
