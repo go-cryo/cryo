@@ -2,12 +2,13 @@
 // repositories.snapshot: a DESIGN.md exception (no recipe browses a tree). One folder of a restic
 // snapshot per screen, the folder in the URL (?path=), the breadcrumb in the header. The listing
 // is a REST read that runs restic ls; a snapshot never changes, so it is not live and never stale.
+// The repository record is live, for its initialization state only.
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, type RouteLocationRaw } from 'vue-router'
-import { reads } from '@/api/api'
+import { live, reads } from '@/api/api'
 import type { SnapshotEntryItem } from '@/api/types'
-import { useLivePair } from '@/api/vue'
+import { useLive, useLivePair } from '@/api/vue'
 import Banner from '@/ui/Banner/Banner.vue'
 import Button from '@/ui/Button/Button.vue'
 import EmptyState from '@/ui/EmptyState/EmptyState.vue'
@@ -16,7 +17,7 @@ import Input from '@/ui/Input/Input.vue'
 import Page from '@/ui/Page/Page.vue'
 import PageHeader from '@/ui/PageHeader/PageHeader.vue'
 import Table, { type TableColumn, type TableSort } from '@/ui/Table/Table.vue'
-import { formatBytes, formatDateTime } from '@/ui/format'
+import { formatAge, formatBytes, formatDateTime } from '@/ui/format'
 import { compareBy, matchesSearch, pathSegments, reason, resticFailure, useOnDemand } from '../repository'
 import { messages } from './messages'
 
@@ -39,7 +40,10 @@ watch([path, () => props.snapshotId], () => {
 }, { immediate: true })
 
 const loading = computed(() => listing.running.value)
-const failure = computed(() => resticFailure(listing.error.value))
+// Only for the initialization state: a failed read means a failed initialization while the repository says so
+const repository = useLive(live.repository, () => ({ namespace: props.namespace, name: props.name }))
+const initialization = computed(() => repository.data.value?.initialization)
+const failure = computed(() => resticFailure(listing.error.value, initialization.value))
 const entries = computed(() => (loading.value ? [] : listing.data.value?.items ?? []))
 const sort = ref<TableSort>({ key: 'name', direction: 'asc' })
 const isFolder = (entry: SnapshotEntryItem): boolean => entry.type === 'dir'
@@ -77,6 +81,11 @@ const columns = computed((): TableColumn[] => [
     </EmptyState>
     <Banner v-else-if="failure === 'initializing'" icon="clock">
       {{ t('repositories.restic.initializing') }}
+      <template #action><Button size="sm" @click="listing.run()">{{ t('ui.retry') }}</Button></template>
+    </Banner>
+    <Banner v-else-if="failure === 'initializationFailed'" variant="danger">
+      {{ t('repositories.snapshot.loadFailed') }} {{ t('repositories.restic.initializationFailed') }} {{ initialization?.lastError }}
+      <template v-if="initialization?.nextAttempt">{{ t('repositories.restic.nextAttempt', { age: formatAge(initialization.nextAttempt, locale) }) }}</template>
       <template #action><Button size="sm" @click="listing.run()">{{ t('ui.retry') }}</Button></template>
     </Banner>
     <Banner v-else-if="listing.error.value" variant="danger">

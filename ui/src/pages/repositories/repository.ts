@@ -2,7 +2,7 @@
 // the restic reads carry no server filter, sort or paging (DESIGN.md exceptions).
 import { onScopeDispose, ref, shallowRef } from 'vue'
 import { ApiError, type NetworkError } from '@/api/runtime'
-import type { HostItem } from '@/api/types'
+import type { HostItem, InitializationItem } from '@/api/types'
 import type { TableSort } from '@/ui/Table/Table.vue'
 
 /** True when every word of search is in one of the row's text values, ignoring case. */
@@ -41,17 +41,18 @@ export function reason(error: Error): string {
 }
 
 /** What a failed restic read (snapshots, browse) means, by its code; undefined for any other failure. */
-export type ResticFailure = 'initializing' | 'unreachable' | 'notFound'
+export type ResticFailure = 'initializing' | 'initializationFailed' | 'unreachable' | 'notFound'
 
 /**
  * The server answers 409 in_progress while it still initializes the repository, 409 conflict when
- * the repository is missing on its host or the password is wrong, 404 not_found for an unknown
- * snapshot (or repository). Those bodies carry a fixed text only, so the page words them per code.
+ * its initialization failed (the repository read's initialization says so) or the repository is
+ * missing on its host or the password is wrong, 404 not_found for an unknown snapshot (or
+ * repository). Those bodies carry a fixed text only, so the page words them per code.
  */
-export function resticFailure(error: Error | undefined): ResticFailure | undefined {
+export function resticFailure(error: Error | undefined, initialization?: InitializationItem): ResticFailure | undefined {
   if (!(error instanceof ApiError)) return undefined
   if (error.code === 'in_progress') return 'initializing'
-  if (error.code === 'conflict') return 'unreachable'
+  if (error.code === 'conflict') return initialization?.state === 'failed' ? 'initializationFailed' : 'unreachable'
   if (error.code === 'not_found') return 'notFound'
   return undefined
 }
@@ -59,6 +60,8 @@ export function resticFailure(error: Error | undefined): ResticFailure | undefin
 /** The restic read failures' words, merged into the repository pages' messages under `repositories.restic`. */
 export const resticMessages = {
   initializing: 'Repository is still being initialized. Cryo creates it on its host right after it is added or its path changes; try again in a moment.',
+  initializationFailed: 'Cryo could not create the repository on its host:',
+  nextAttempt: 'It tries again {age}.',
   unreachable: 'The repository is missing on its host, or its password is wrong.',
 }
 

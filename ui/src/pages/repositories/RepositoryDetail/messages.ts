@@ -19,7 +19,9 @@ export const messages = {
           host: 'Host',
           path: 'Path',
           url: 'URL',
+          initialization: 'Initialization',
         },
+        initialization: { pending: 'Initializing', ready: 'Ready', failed: 'Failed' },
         legacy: 'Legacy format: the repository Secret holds its own URL and credentials.',
         health: {
           title: 'Health',

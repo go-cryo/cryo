@@ -14,6 +14,7 @@ export const messages = {
         emptyDescription: 'A repository is a restic repository at a path on a host. Backup jobs write their snapshots into one.',
         noMatch: 'No repository matches "{search}"',
         legacy: 'own URL',
+        initializationFailed: 'Initialization failed',
         types: { s3: 'S3', sftp: 'SFTP', rest: 'REST', local: 'Local' },
         columns: {
           name: 'Name',

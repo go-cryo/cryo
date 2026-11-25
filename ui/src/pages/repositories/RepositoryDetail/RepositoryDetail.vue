@@ -37,6 +37,7 @@ const pair = useLivePair()
 const connection = useLiveConnection()
 const params = () => ({ namespace: props.namespace, name: props.name })
 const listRoute: RouteLocationRaw = { name: 'repositories' }
+const initializationVariant = { pending: 'neutral', ready: 'success', failed: 'danger' } as const
 const editRoute = computed((): RouteLocationRaw => ({ name: 'repository-edit', params: params() }))
 
 const repository = useLive(live.repository, params)
@@ -69,7 +70,8 @@ const jobRoute = (job: BackupJobItem): RouteLocationRaw => ({ name: 'backupjob-d
 // restic on request only: never on mount (the 26.10. OOM came from a check per repository at start).
 const check = useOnDemand(signal => pair.value.client.read(reads.repositoryCheck, params(), { signal }))
 const snapshots = useOnDemand(signal => pair.value.client.read(reads.snapshots, params(), { signal }))
-const snapshotFailure = computed(() => resticFailure(snapshots.error.value))
+const snapshotFailure = computed(() => resticFailure(snapshots.error.value, item.value?.initialization))
+const initialization = computed(() => item.value?.initialization)
 const snapshotSort = ref<TableSort>({ key: 'time', direction: 'desc' })
 const snapshotRows = computed(() => [...(snapshots.data.value?.items ?? [])]
   .map(snapshot => ({ ...snapshot, size: snapshot.summary?.total_bytes_processed }))
@@ -143,7 +145,15 @@ useAgentAction(deleteRepository, () => remove())
             </template>
             <dt>{{ t('repositories.detail.fields.url') }}</dt>
             <dd><code>{{ item.url }}</code></dd>
+            <dt>{{ t('repositories.detail.fields.initialization') }}</dt>
+            <dd :data-initialization="item.initialization.state">
+              <Badge :variant="initializationVariant[item.initialization.state]" dot>{{ t(`repositories.detail.initialization.${item.initialization.state}`) }}</Badge>
+            </dd>
           </Facts>
+          <template v-if="initialization?.state === 'failed'">
+            <pre class="message">{{ initialization.lastError }}</pre>
+            <p v-if="initialization.nextAttempt" class="note">{{ t('repositories.restic.nextAttempt', { age: formatAge(initialization.nextAttempt, locale) }) }}</p>
+          </template>
           <p v-if="item && !item.hostRef" class="note">{{ t('repositories.detail.legacy') }}</p>
           <Skeleton v-if="loading" :lines="4" />
         </Card>
@@ -185,6 +195,11 @@ useAgentAction(deleteRepository, () => remove())
         </template>
         <Banner v-if="snapshotFailure === 'initializing'" icon="clock">
           {{ t('repositories.restic.initializing') }}
+          <template #action><Button size="sm" @click="snapshots.run()">{{ t('ui.retry') }}</Button></template>
+        </Banner>
+        <Banner v-else-if="snapshotFailure === 'initializationFailed'" variant="danger">
+          {{ t('repositories.detail.snapshots.error') }} {{ t('repositories.restic.initializationFailed') }} {{ initialization?.lastError }}
+          <template v-if="initialization?.nextAttempt">{{ t('repositories.restic.nextAttempt', { age: formatAge(initialization.nextAttempt, locale) }) }}</template>
           <template #action><Button size="sm" @click="snapshots.run()">{{ t('ui.retry') }}</Button></template>
         </Banner>
         <Banner v-else-if="snapshots.error.value" variant="danger">

@@ -71,7 +71,10 @@ const hostDetail = (hostRef: string) => ({ name: 'host-detail', params: refParam
         </Input>
         <Table v-model:sort="sort" :columns="columns" :rows="rows" row-key="id" :loading="loading" :loading-rows="3"
           :caption="t('repositories.list.caption')" @row-click="row => router.push(detail(row))">
-          <template #cell-name="{ row }"><RouterLink :to="detail(row)" class="name">{{ row.name }}</RouterLink></template>
+          <template #cell-name="{ row }">
+            <RouterLink :to="detail(row)" class="name">{{ row.name }}</RouterLink>
+            <Badge v-if="row.initialization.state === 'failed'" variant="danger" size="sm" class="state">{{ t('repositories.list.initializationFailed') }}</Badge>
+          </template>
           <template #cell-type="{ row }"><Badge>{{ t(`repositories.list.types.${row.type}`) }}</Badge></template>
           <template #cell-hostRef="{ row }">
             <RouterLink v-if="row.hostRef" :to="hostDetail(row.hostRef)">{{ row.hostRef }}</RouterLink>
@@ -92,6 +95,7 @@ const hostDetail = (hostRef: string) => ({ name: 'host-detail', params: refParam
 <style scoped>
 .search { max-width: 24rem; }
 .name { font-weight: var(--ui-weight-medium); }
+.state { margin-inline-start: var(--ui-space-2); }
 .muted { color: var(--ui-muted); }
 .url { font-size: var(--ui-text-xs); overflow-wrap: anywhere; }
 </style>
