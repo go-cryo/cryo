@@ -20,9 +20,10 @@ func TestE2E_RepositoryWhoseInitializationFailsSaysSo(t *testing.T) {
 		Name: "e2e-nonwritable", Namespace: testNamespace, BaseURL: "/nonwritable",
 	}, http.StatusCreated)
 	defer deleteResource(t, "hosts", testNamespace, "e2e-nonwritable")
-	createRepo(t, "e2e-nonwritable", "e2e-nonwritable", "repository")
-	defer deleteResource(t, "repositories", testNamespace, "e2e-nonwritable")
-	repositoryURL := fmt.Sprintf("%s/api/v1/repositories/%s/e2e-nonwritable", serverURL, testNamespace)
+	// Hosts and repositories are Secrets of one namespace: the repository needs a name of its own
+	createRepo(t, "e2e-nonwritable-repo", "e2e-nonwritable", "repository")
+	defer deleteResource(t, "repositories", testNamespace, "e2e-nonwritable-repo")
+	repositoryURL := fmt.Sprintf("%s/api/v1/repositories/%s/e2e-nonwritable-repo", serverURL, testNamespace)
 
 	var repository controller.ResticRepositoryItem
 	deadline := time.Now().Add(90 * time.Second)
@@ -39,6 +40,8 @@ func TestE2E_RepositoryWhoseInitializationFailsSaysSo(t *testing.T) {
 	if state := repository.Initialization; state.LastError == "" || state.LastAttempt == nil || state.NextAttempt == nil {
 		t.Errorf("failed initialization %+v, want its error, last and next attempt", state)
 	}
+
+	t.Logf("lastError: %s", repository.Initialization.LastError)
 
 	var refusal livewire.ErrorBody
 	decodeJSON(t, call(t, http.MethodGet, repositoryURL+"/snapshots", nil, http.StatusConflict), &refusal)
