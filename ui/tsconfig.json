@@ -19,6 +19,6 @@
       "@/*": ["src/*"]
     }
   },
-  "include": ["src/**/*", "scripts/**/*", "env.d.ts", "vite.config.ts"],
+  "include": ["src/**/*", "scripts/**/*", "tests/**/*", "env.d.ts", "vite.config.ts", "playwright.config.ts"],
   "exclude": ["node_modules", "dist"]
 }
