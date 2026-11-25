@@ -310,7 +310,7 @@ func liveRun(run *model.BackupRun, job *model.BackupJob, settings *model.Setting
 // stagedRun is a worker that writes its dump to a staging volume before restic reads it.
 type stagedRun struct {
 	image            string
-	env              []corev1.EnvVar
+	environment      []corev1.EnvVar
 	volume           model.StagingVolume // never empty
 	size             resource.Quantity   // the PVC's size or the emptyDir's sizeLimit
 	storageClassName string              // of the PVC; empty means the settings' default storage class
@@ -339,12 +339,12 @@ func postgresWorker(job *model.BackupJob, resticRepository *model.ResticReposito
 	if err != nil {
 		return nil, err
 	}
-	env := repositoryEnv(resticRepository)
-	env = append(env, postgresEnv(postgres.CredentialSecretRef)...)
-	env = append(env, retentionEnv(job.Retention)...)
+	environment := repositoryEnvironment(resticRepository)
+	environment = append(environment, postgresEnvironment(postgres.CredentialSecretRef)...)
+	environment = append(environment, retentionEnvironment(job.Retention)...)
 	return &stagedRun{
 		image:            image,
-		env:              env,
+		environment:      environment,
 		volume:           postgres.StagingVolume.OrDefault(),
 		size:             size,
 		storageClassName: postgres.StagingStorageClassName,
@@ -362,21 +362,21 @@ func s3Worker(job *model.BackupJob, resticRepository *model.ResticRepository, im
 	if err != nil {
 		return nil, err
 	}
-	env := repositoryEnv(resticRepository)
-	env = append(env,
+	environment := repositoryEnvironment(resticRepository)
+	environment = append(environment,
 		corev1.EnvVar{Name: "S3_ENDPOINT", Value: bucket.Endpoint},
 		corev1.EnvVar{Name: "S3_BUCKET", Value: bucket.Bucket},
 	)
 	if credentials := bucket.CredentialsSecretRef; credentials != nil {
-		env = append(env,
-			secretEnv("S3_ACCESS_KEY", credentials.Name, credentials.AccessKeyKey, false),
-			secretEnv("S3_SECRET_KEY", credentials.Name, credentials.SecretKeyKey, false),
+		environment = append(environment,
+			secretVariable("S3_ACCESS_KEY", credentials.Name, credentials.AccessKeyKey, false),
+			secretVariable("S3_SECRET_KEY", credentials.Name, credentials.SecretKeyKey, false),
 		)
 	}
-	env = append(env, retentionEnv(job.Retention)...)
+	environment = append(environment, retentionEnvironment(job.Retention)...)
 	return &stagedRun{
 		image:            image,
-		env:              env,
+		environment:      environment,
 		volume:           bucket.StagingVolume.OrDefault(),
 		size:             size,
 		storageClassName: bucket.StagingStorageClassName,
@@ -415,7 +415,7 @@ func stagedWorkerJob(job *model.BackupJob, runName string, staged *stagedRun, cl
 		Image:           staged.image,
 		TTLSeconds:      settings.JobTTLSeconds,
 		DeadlineSeconds: workerDeadlineSeconds(job, settings),
-		Env:             append(staged.env, corev1.EnvVar{Name: "TEMP_DIR", Value: staged.tempDirectory}),
+		Env:             append(staged.environment, corev1.EnvVar{Name: "TEMP_DIR", Value: staged.tempDirectory}),
 		Volumes:         []corev1.Volume{{Name: stagingVolumeName, VolumeSource: source}},
 		VolumeMounts:    []corev1.VolumeMount{{Name: stagingVolumeName, MountPath: "/staging"}},
 		Resources:       resources,
@@ -424,7 +424,7 @@ func stagedWorkerJob(job *model.BackupJob, runName string, staged *stagedRun, cl
 	}
 }
 
-func secretEnv(name, secretName, key string, optional bool) corev1.EnvVar {
+func secretVariable(name, secretName, key string, optional bool) corev1.EnvVar {
 	selector := &corev1.SecretKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: secretName}, Key: key}
 	if optional {
 		selector.Optional = &optional
@@ -432,34 +432,34 @@ func secretEnv(name, secretName, key string, optional bool) corev1.EnvVar {
 	return corev1.EnvVar{Name: name, ValueFrom: &corev1.EnvVarSource{SecretKeyRef: selector}}
 }
 
-func postgresEnv(secretName string) []corev1.EnvVar {
+func postgresEnvironment(secretName string) []corev1.EnvVar {
 	return []corev1.EnvVar{
-		secretEnv("POSTGRES_HOSTNAME", secretName, "hostname", false),
-		secretEnv("POSTGRES_USERNAME", secretName, "username", false),
-		secretEnv("POSTGRES_DATABASE", secretName, "database", false),
-		secretEnv("POSTGRES_PASSWORD", secretName, "password", false),
-		secretEnv("POSTGRES_PORT", secretName, "port", true),
+		secretVariable("POSTGRES_HOSTNAME", secretName, "hostname", false),
+		secretVariable("POSTGRES_USERNAME", secretName, "username", false),
+		secretVariable("POSTGRES_DATABASE", secretName, "database", false),
+		secretVariable("POSTGRES_PASSWORD", secretName, "password", false),
+		secretVariable("POSTGRES_PORT", secretName, "port", true),
 	}
 }
 
-// repositoryEnv points the worker at the restic repository. The AWS credentials come from the host
+// repositoryEnvironment points the worker at the restic repository. The AWS credentials come from the host
 // Secret, or from the repository Secret in the legacy format.
-func repositoryEnv(resticRepository *model.ResticRepository) []corev1.EnvVar {
+func repositoryEnvironment(resticRepository *model.ResticRepository) []corev1.EnvVar {
 	credentialSecret := cmp.Or(resticRepository.HostSecretName, resticRepository.Name)
 	return []corev1.EnvVar{
 		{Name: "RESTIC_REPOSITORY", Value: resticRepository.URL},
-		secretEnv("RESTIC_PASSWORD", resticRepository.Name, "RESTIC_PASSWORD", false),
-		secretEnv("AWS_ACCESS_KEY_ID", credentialSecret, "AWS_ACCESS_KEY_ID", true),
-		secretEnv("AWS_SECRET_ACCESS_KEY", credentialSecret, "AWS_SECRET_ACCESS_KEY", true),
-		secretEnv("AWS_DEFAULT_REGION", credentialSecret, "AWS_DEFAULT_REGION", true),
+		secretVariable("RESTIC_PASSWORD", resticRepository.Name, "RESTIC_PASSWORD", false),
+		secretVariable("AWS_ACCESS_KEY_ID", credentialSecret, "AWS_ACCESS_KEY_ID", true),
+		secretVariable("AWS_SECRET_ACCESS_KEY", credentialSecret, "AWS_SECRET_ACCESS_KEY", true),
+		secretVariable("AWS_DEFAULT_REGION", credentialSecret, "AWS_DEFAULT_REGION", true),
 	}
 }
 
-func retentionEnv(retention *model.RetentionPolicy) []corev1.EnvVar {
+func retentionEnvironment(retention *model.RetentionPolicy) []corev1.EnvVar {
 	if retention == nil {
 		return nil
 	}
-	var env []corev1.EnvVar
+	var environment []corev1.EnvVar
 	for _, keep := range []struct {
 		name  string
 		value int
@@ -470,10 +470,10 @@ func retentionEnv(retention *model.RetentionPolicy) []corev1.EnvVar {
 		{"KEEP_MONTHLY", retention.KeepMonthly},
 	} {
 		if keep.value > 0 {
-			env = append(env, corev1.EnvVar{Name: keep.name, Value: strconv.Itoa(keep.value)})
+			environment = append(environment, corev1.EnvVar{Name: keep.name, Value: strconv.Itoa(keep.value)})
 		}
 	}
-	return env
+	return environment
 }
 
 // backupRunMetrics count the runs per type and outcome and time them (MET-006).

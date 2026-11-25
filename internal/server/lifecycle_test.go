@@ -8,10 +8,10 @@ import (
 )
 
 func TestRunShutsDownWhenTheContextEnds(t *testing.T) {
-	srv := newTestServer(t, false)
+	fixture := newTestServer(t, false)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- srv.Run(ctx) }()
+	go func() { done <- fixture.Run(ctx) }()
 
 	cancel()
 	select {
@@ -30,10 +30,10 @@ func TestRunReturnsTheListenError(t *testing.T) {
 		t.Fatalf("listen: %v", err)
 	}
 	defer listener.Close()
-	srv := newTestServer(t, false)
-	srv.httpServer.Addr = listener.Addr().String()
+	fixture := newTestServer(t, false)
+	fixture.httpServer.Addr = listener.Addr().String()
 
-	if err := srv.Run(context.Background()); err == nil {
+	if err := fixture.Run(context.Background()); err == nil {
 		t.Fatal("Run on a busy port returned no error")
 	}
 }

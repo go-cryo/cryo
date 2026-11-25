@@ -56,7 +56,7 @@ type item struct {
 	ID string `json:"id"`
 }
 
-// testServer is the production router through NewServer on a one-list API, behind the password login
+// fixture is the production router through NewServer on a one-list API, behind the password login
 // without any user: every guarded request is refused.
 type testServer struct {
 	*Server
@@ -90,7 +90,7 @@ func newTestServer(t *testing.T, logUIRequests bool) *testServer {
 	require.NoError(t, err)
 	recorder := &eventRecorder{}
 	registry := prometheus.NewRegistry()
-	srv, err := NewServer(&Options{
+	built, err := NewServer(&Options{
 		ServiceVersion:    "test",
 		HealthEndpoint:    "/health",
 		Emitter:           recorder,
@@ -101,7 +101,7 @@ func newTestServer(t *testing.T, logUIRequests bool) *testServer {
 		Authentication:    authenticator,
 	})
 	require.NoError(t, err)
-	return &testServer{Server: srv, events: recorder, registry: registry}
+	return &testServer{Server: built, events: recorder, registry: registry}
 }
 
 func (s *testServer) serve(target string) *httptest.ResponseRecorder {
@@ -117,33 +117,33 @@ func requestField(we *wideevent.Event, key string) any {
 
 func TestGuardedAPIAnswers401AndProbesAnswerWithoutSession(t *testing.T) {
 	t.Parallel()
-	srv := newTestServer(t, false)
+	fixture := newTestServer(t, false)
 
-	response := srv.serve("/api/v1/items")
+	response := fixture.serve("/api/v1/items")
 	require.Equal(t, http.StatusUnauthorized, response.Code)
 	var body livewire.ErrorBody
 	require.NoError(t, json.Unmarshal(response.Body.Bytes(), &body))
 	require.Equal(t, livewire.CodeUnauthenticated, body.Code)
 
 	for _, route := range []string{"/api/health", "/api/ready", "/api/v1/health"} {
-		require.Equal(t, http.StatusOK, srv.serve(route).Code, route)
+		require.Equal(t, http.StatusOK, fixture.serve(route).Code, route)
 	}
-	require.Contains(t, srv.serve("/api/v1/health").Body.String(), `"status":"ok"`)
-	require.Len(t, srv.events.recorded(), 1, "only the refused request is an event, the probes are none")
-	require.Equal(t, 1, testutil.CollectAndCount(srv.registry, "cryo_http_requests_total"), "the probes are not measured")
+	require.Contains(t, fixture.serve("/api/v1/health").Body.String(), `"status":"ok"`)
+	require.Len(t, fixture.events.recorded(), 1, "only the refused request is an event, the probes are none")
+	require.Equal(t, 1, testutil.CollectAndCount(fixture.registry, "cryo_http_requests_total"), "the probes are not measured")
 
-	require.Equal(t, http.StatusOK, srv.serve("/auth/info").Code)
-	version := srv.serve("/api/v1/version")
+	require.Equal(t, http.StatusOK, fixture.serve("/auth/info").Code)
+	version := fixture.serve("/api/v1/version")
 	require.Equal(t, http.StatusOK, version.Code)
 	require.JSONEq(t, `{"version":"test"}`, version.Body.String())
 }
 
 func TestEveryAnswerCarriesTheSecurityHeaders(t *testing.T) {
 	t.Parallel()
-	srv := newTestServer(t, false)
+	fixture := newTestServer(t, false)
 
 	for _, route := range []string{"/", "/backupjobs", "/api/v1/items", "/auth/info", "/api/health", "/missing.js"} {
-		header := srv.serve(route).Header()
+		header := fixture.serve(route).Header()
 		require.Equal(t, contentSecurityPolicy, header.Get("Content-Security-Policy"), route)
 		require.Equal(t, "DENY", header.Get("X-Frame-Options"), route)
 		require.Equal(t, "nosniff", header.Get("X-Content-Type-Options"), route)
@@ -153,8 +153,8 @@ func TestEveryAnswerCarriesTheSecurityHeaders(t *testing.T) {
 
 func TestSocketWithoutSessionCloses4401(t *testing.T) {
 	t.Parallel()
-	srv := newTestServer(t, false)
-	httpServer := httptest.NewServer(srv.Engine)
+	fixture := newTestServer(t, false)
+	httpServer := httptest.NewServer(fixture.Engine)
 	t.Cleanup(httpServer.Close)
 
 	url := "ws" + strings.TrimPrefix(httpServer.URL, "http") + "/api/v1/socket"
@@ -171,11 +171,11 @@ func TestSocketWithoutSessionCloses4401(t *testing.T) {
 
 func TestRequestEventRedactsQueryValuesButPath(t *testing.T) {
 	t.Parallel()
-	srv := newTestServer(t, false)
+	fixture := newTestServer(t, false)
 
-	srv.serve("/api/v1/items?path=/data&code=oauth-code")
+	fixture.serve("/api/v1/items?path=/data&code=oauth-code")
 
-	events := srv.events.recorded()
+	events := fixture.events.recorded()
 	require.Len(t, events, 1)
 	require.Equal(t, "code=redacted&path=%2Fdata", requestField(events[0], "query"))
 }
@@ -183,42 +183,42 @@ func TestRequestEventRedactsQueryValuesButPath(t *testing.T) {
 func TestUIRequestEventsNeedLogUIRequests(t *testing.T) {
 	t.Parallel()
 	for _, logUIRequests := range []bool{false, true} {
-		srv := newTestServer(t, logUIRequests)
+		fixture := newTestServer(t, logUIRequests)
 
-		srv.serve("/assets/app.js")
-		srv.serve("/api/v1/items")
+		fixture.serve("/assets/app.js")
+		fixture.serve("/api/v1/items")
 
 		want := 1
 		if logUIRequests {
 			want = 2
 		}
-		require.Len(t, srv.events.recorded(), want, "LogUIRequests=%v", logUIRequests)
+		require.Len(t, fixture.events.recorded(), want, "LogUIRequests=%v", logUIRequests)
 	}
 }
 
 func TestPanicAnswers500WithTheErrorBodyAndIsRecorded(t *testing.T) {
 	t.Parallel()
-	srv := newTestServer(t, false)
-	srv.Engine.GET("/api/v1/panic", func(*gin.Context) { panic("boom") })
+	fixture := newTestServer(t, false)
+	fixture.Engine.GET("/api/v1/panic", func(*gin.Context) { panic("boom") })
 
-	response := srv.serve("/api/v1/panic")
+	response := fixture.serve("/api/v1/panic")
 	require.Equal(t, http.StatusInternalServerError, response.Code)
 	require.NotContains(t, response.Body.String(), "boom")
 	require.Contains(t, response.Body.String(), `"code":"internal"`)
-	events := srv.events.recorded()
+	events := fixture.events.recorded()
 	require.Len(t, events, 1)
 	require.True(t, events[0].HasError())
 }
 
 func TestRunFailsReadinessWhileDraining(t *testing.T) {
 	t.Parallel()
-	srv := newTestServer(t, false)
-	srv.httpServer.Addr = "127.0.0.1:0"
+	fixture := newTestServer(t, false)
+	fixture.httpServer.Addr = "127.0.0.1:0"
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	require.NoError(t, srv.Run(ctx))
-	require.Equal(t, http.StatusServiceUnavailable, srv.serve("/api/ready").Code)
+	require.NoError(t, fixture.Run(ctx))
+	require.Equal(t, http.StatusServiceUnavailable, fixture.serve("/api/ready").Code)
 }
 
 func TestLongReadsOutliveTheWriteTimeout(t *testing.T) {
@@ -231,15 +231,15 @@ func TestLongReadsOutliveTheWriteTimeout(t *testing.T) {
 	engine.Use(liftWriteDeadline("/api/v1"))
 	engine.GET("/api/v1"+longReads[0], slow)
 	engine.GET("/api/v1/repositories/:namespace/:name", slow)
-	testServer := httptest.NewUnstartedServer(engine)
-	testServer.Config.WriteTimeout = 50 * time.Millisecond
-	testServer.Start()
-	defer testServer.Close()
+	fixture := httptest.NewUnstartedServer(engine)
+	fixture.Config.WriteTimeout = 50 * time.Millisecond
+	fixture.Start()
+	defer fixture.Close()
 
 	get := func(path string) (string, error) {
-		request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, testServer.URL+path, nil)
+		request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, fixture.URL+path, nil)
 		require.NoError(t, err)
-		response, err := testServer.Client().Do(request)
+		response, err := fixture.Client().Do(request)
 		if err != nil {
 			return "", err
 		}

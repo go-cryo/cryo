@@ -14,7 +14,6 @@ func TestHostRepositoryCRUD(t *testing.T) {
 	hosts := newTestHosts(t, clientset, "test-ns")
 	ctx := context.Background()
 
-	// Create
 	host, err := hosts.Create(ctx, &model.CreateHostInput{
 		Name:               "my-s3",
 		Namespace:          "test-ns",
@@ -39,7 +38,6 @@ func TestHostRepositoryCRUD(t *testing.T) {
 		t.Errorf("expected baseURL s3:https://bucket.s3.amazonaws.com, got %s", host.BaseURL)
 	}
 
-	// List
 	found, err := hosts.List(ctx)
 	if err != nil {
 		t.Fatalf("List error: %v", err)
@@ -48,7 +46,6 @@ func TestHostRepositoryCRUD(t *testing.T) {
 		t.Fatalf("expected 1 host, got %d", len(found))
 	}
 
-	// Get
 	host, err = hosts.Get(ctx, "test-ns", "my-s3")
 	if err != nil {
 		t.Fatalf("Get error: %v", err)
@@ -66,7 +63,6 @@ func TestHostRepositoryCRUD(t *testing.T) {
 		t.Errorf("expected AWS_DEFAULT_REGION=us-east-1, got %s", host.Credentials["AWS_DEFAULT_REGION"])
 	}
 
-	// Update
 	host, err = hosts.Update(ctx, "test-ns", "my-s3", &model.UpdateHostInput{
 		BaseURL: "s3:https://new-bucket.s3.amazonaws.com",
 	})
@@ -81,7 +77,6 @@ func TestHostRepositoryCRUD(t *testing.T) {
 		t.Errorf("expected AWS_ACCESS_KEY_ID preserved, got %s", host.Credentials["AWS_ACCESS_KEY_ID"])
 	}
 
-	// Delete
 	err = hosts.Delete(ctx, "test-ns", "my-s3")
 	if err != nil {
 		t.Fatalf("Delete error: %v", err)

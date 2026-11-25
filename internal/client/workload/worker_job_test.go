@@ -19,11 +19,11 @@ import (
 	k8stesting "k8s.io/client-go/testing"
 )
 
-func jobWithCondition(condType batchv1.JobConditionType, msg string) *batchv1.Job {
+func jobWithCondition(conditionType batchv1.JobConditionType, message string) *batchv1.Job {
 	return &batchv1.Job{
 		ObjectMeta: metav1.ObjectMeta{Name: "run", Namespace: "ops"},
 		Status: batchv1.JobStatus{Conditions: []batchv1.JobCondition{
-			{Type: condType, Status: corev1.ConditionTrue, Message: msg},
+			{Type: conditionType, Status: corev1.ConditionTrue, Message: message},
 		}},
 	}
 }

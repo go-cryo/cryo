@@ -59,7 +59,6 @@ func TestBackupJobRepositoryCreatePSQL(t *testing.T) {
 		t.Errorf("expected credentialSecretRef %s, got %s", expectedSecretRef, job.Postgres.CredentialSecretRef)
 	}
 
-	// Verify credential secret was created
 	secret, err := clientset.CoreV1().Secrets("test-ns").Get(ctx, expectedSecretRef, metav1.GetOptions{})
 	if err != nil {
 		t.Fatalf("credential secret not found: %v", err)
@@ -74,7 +73,6 @@ func TestBackupJobRepositoryCreatePSQL(t *testing.T) {
 		t.Errorf("expected username admin, got %s", string(secret.Data["username"]))
 	}
 
-	// Verify ConfigMap was created
 	configMap, err := clientset.CoreV1().ConfigMaps("test-ns").Get(ctx, "psql-backup", metav1.GetOptions{})
 	if err != nil {
 		t.Fatalf("ConfigMap not found: %v", err)
@@ -123,7 +121,6 @@ func TestBackupJobRepositoryCreateS3(t *testing.T) {
 		t.Fatal("expected CredentialsSecretRef to be set")
 	}
 
-	// Verify credential secret
 	secretName := "s3-backup-s3-credentials"
 	secret, err := clientset.CoreV1().Secrets("test-ns").Get(ctx, secretName, metav1.GetOptions{})
 	if err != nil {
@@ -180,7 +177,6 @@ func TestBackupJobRepositoryUpdate_PreservesPassword(t *testing.T) {
 	backupJobs := newTestBackupJobs(t, clientset)
 	ctx := context.Background()
 
-	// Create with password
 	_, err := backupJobs.Create(ctx, &model.CreateBackupJobInput{
 		Name:          "preserve-pw",
 		Namespace:     "test-ns",
@@ -199,7 +195,6 @@ func TestBackupJobRepositoryUpdate_PreservesPassword(t *testing.T) {
 		t.Fatalf("Create error: %v", err)
 	}
 
-	// Verify password is in secret
 	secretName := "preserve-pw-psql-credentials"
 	secret, err := clientset.CoreV1().Secrets("test-ns").Get(ctx, secretName, metav1.GetOptions{})
 	if err != nil {
@@ -221,7 +216,6 @@ func TestBackupJobRepositoryUpdate_PreservesPassword(t *testing.T) {
 		t.Fatalf("Update error: %v", err)
 	}
 
-	// Verify password is still in secret
 	secret, err = clientset.CoreV1().Secrets("test-ns").Get(ctx, secretName, metav1.GetOptions{})
 	if err != nil {
 		t.Fatalf("get secret after update: %v", err)
@@ -254,7 +248,6 @@ func TestBackupJobRepositoryDelete(t *testing.T) {
 		t.Fatalf("Create error: %v", err)
 	}
 
-	// Verify ConfigMap exists
 	_, err = clientset.CoreV1().ConfigMaps("test-ns").Get(ctx, "delete-me", metav1.GetOptions{})
 	if err != nil {
 		t.Fatalf("expected ConfigMap to exist: %v", err)
@@ -265,7 +258,6 @@ func TestBackupJobRepositoryDelete(t *testing.T) {
 		t.Fatalf("Delete error: %v", err)
 	}
 
-	// Verify ConfigMap is gone
 	_, err = clientset.CoreV1().ConfigMaps("test-ns").Get(ctx, "delete-me", metav1.GetOptions{})
 	if err == nil {
 		t.Error("expected ConfigMap to be deleted")

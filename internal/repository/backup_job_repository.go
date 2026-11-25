@@ -143,7 +143,7 @@ func (r *BackupJobRepository) Update(ctx context.Context, namespace, name string
 	return toBackupJob(updated), nil
 }
 
-// Delete removes the job's ConfigMap. Its credential Secrets stay, as before.
+// Delete removes the job's ConfigMap. Its credential Secrets stay.
 func (r *BackupJobRepository) Delete(ctx context.Context, namespace, name string) error {
 	namespace = targetNamespace(namespace, r.namespace)
 	if err := r.clientSet.CoreV1().ConfigMaps(namespace).Delete(ctx, name, metav1.DeleteOptions{}); err != nil {

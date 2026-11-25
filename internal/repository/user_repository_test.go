@@ -255,19 +255,19 @@ func testConsumeBackupCodeOnceUnderRace(t *testing.T, storage password.Storage) 
 	setTOTP(t, storage, user.ID, "secret", []string{"only"})
 
 	var consumedCount atomic.Int32
-	errs := make([]error, 20)
+	results := make([]error, 20)
 	var waitGroup sync.WaitGroup
-	for index := range errs {
+	for index := range results {
 		waitGroup.Go(func() {
 			consumed, err := storage.ConsumeBackupCode(t.Context(), user.ID, "only")
-			errs[index] = err
+			results[index] = err
 			if consumed {
 				consumedCount.Add(1)
 			}
 		})
 	}
 	waitGroup.Wait()
-	if err := errors.Join(errs...); err != nil {
+	if err := errors.Join(results...); err != nil {
 		t.Fatalf("ConsumeBackupCode: %v", err)
 	}
 	if consumedCount.Load() != 1 {
@@ -279,19 +279,19 @@ func testTOTPAttemptsUnderRace(t *testing.T, storage password.Storage) {
 	user := createPasswordUser(t, storage, "ada", "")
 
 	var reserved atomic.Int32
-	errs := make([]error, 20)
+	results := make([]error, 20)
 	var waitGroup sync.WaitGroup
-	for index := range errs {
+	for index := range results {
 		waitGroup.Go(func() {
 			_, err := storage.ConsumeTOTPAttempt(t.Context(), user.ID, 5)
-			errs[index] = err
+			results[index] = err
 			if err == nil {
 				reserved.Add(1)
 			}
 		})
 	}
 	waitGroup.Wait()
-	for _, err := range errs {
+	for _, err := range results {
 		if err != nil && !errors.Is(err, password.ErrTOTPAttemptsExhausted) {
 			t.Fatalf("ConsumeTOTPAttempt: %v", err)
 		}

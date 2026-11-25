@@ -49,7 +49,6 @@ func TestSettingsRepositoryUpdate(t *testing.T) {
 		t.Fatalf("Get error: %v", err)
 	}
 
-	// Update with new values
 	newStorageClass := "fast-ssd"
 	var newTTL int32 = 86400
 	settings, err := settingsRepository.Update(ctx, &model.UpdateSettingsInput{
@@ -80,7 +79,6 @@ func TestSettingsRepositoryUpdate(t *testing.T) {
 		t.Errorf("expected KeepDaily 7, got %d", settings.DefaultRetention.KeepDaily)
 	}
 
-	// Verify persisted by reading again
 	reread, err := settingsRepository.Get(ctx)
 	if err != nil {
 		t.Fatalf("Get after update error: %v", err)
@@ -104,7 +102,6 @@ func TestSettingsRepositoryJobTTLMinimum(t *testing.T) {
 		t.Fatalf("Get error: %v", err)
 	}
 
-	// Update with JobTTLSeconds = 0
 	var zeroTTL int32 = 0
 	_, err = settingsRepository.Update(ctx, &model.UpdateSettingsInput{
 		JobTTLSeconds: &zeroTTL,
@@ -149,7 +146,6 @@ func TestSettingsRepositoryPartialUpdate(t *testing.T) {
 		t.Fatalf("Get error: %v", err)
 	}
 
-	// Update only storage class
 	storageClass := "premium"
 	_, err = settingsRepository.Update(ctx, &model.UpdateSettingsInput{
 		DefaultStorageClassName: &storageClass,

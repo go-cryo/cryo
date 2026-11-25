@@ -50,7 +50,7 @@ func TestPostgresWorker(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	env := envByName(staged.env)
+	env := envByName(staged.environment)
 	if env["RESTIC_REPOSITORY"].Value != testResticRepository.URL {
 		t.Errorf("RESTIC_REPOSITORY = %q", env["RESTIC_REPOSITORY"].Value)
 	}
@@ -85,7 +85,7 @@ func TestS3Worker(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	env := envByName(staged.env)
+	env := envByName(staged.environment)
 	if env["S3_BUCKET"].Value != "data" || env["S3_ENDPOINT"].Value != "http://s3:9000" {
 		t.Errorf("bucket env %v", env)
 	}

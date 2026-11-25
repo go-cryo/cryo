@@ -89,9 +89,9 @@ func snapshotClaim(job *model.BackupJob, runName, snapshotName string, source *c
 
 // pvcWorkerJob is the worker Job of a pvc run with the restored PVC mounted read-only at /data.
 func (s *BackupRunService) pvcWorkerJob(job *model.BackupJob, runName string, resticRepository *model.ResticRepository, claimName string, settings *model.Settings) *workload.WorkerJob {
-	env := repositoryEnv(resticRepository)
-	env = append(env, retentionEnv(job.Retention)...)
-	env = append(env, corev1.EnvVar{Name: "BACKUP_HOST", Value: job.PVC.ClaimName + "-backup"})
+	environment := repositoryEnvironment(resticRepository)
+	environment = append(environment, retentionEnvironment(job.Retention)...)
+	environment = append(environment, corev1.EnvVar{Name: "BACKUP_HOST", Value: job.PVC.ClaimName + "-backup"})
 	return &workload.WorkerJob{
 		Namespace:       job.Namespace,
 		Name:            runName,
@@ -99,7 +99,7 @@ func (s *BackupRunService) pvcWorkerJob(job *model.BackupJob, runName string, re
 		Image:           cmp.Or(job.Image, s.pvcBackupImage),
 		TTLSeconds:      settings.JobTTLSeconds,
 		DeadlineSeconds: workerDeadlineSeconds(job, settings),
-		Env:             env,
+		Env:             environment,
 		Volumes: []corev1.Volume{{
 			Name: "data",
 			VolumeSource: corev1.VolumeSource{

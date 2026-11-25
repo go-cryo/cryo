@@ -24,15 +24,15 @@ func TestFailureMessagesAreReadable(t *testing.T) {
 	}
 }
 
-// usedRules collects the rule names of every check tag reachable from typ.
-func usedRules(typ reflect.Type, rules map[string]bool) {
-	for typ.Kind() == reflect.Pointer {
-		typ = typ.Elem()
+// usedRules collects the rule names of every check tag reachable from valueType.
+func usedRules(valueType reflect.Type, rules map[string]bool) {
+	for valueType.Kind() == reflect.Pointer {
+		valueType = valueType.Elem()
 	}
-	if typ.Kind() != reflect.Struct {
+	if valueType.Kind() != reflect.Struct {
 		return
 	}
-	for field := range typ.Fields() {
+	for field := range valueType.Fields() {
 		for rule := range strings.SplitSeq(field.Tag.Get("check"), ",") {
 			name, _, _ := strings.Cut(rule, "=")
 			if name != "" {

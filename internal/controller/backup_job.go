@@ -411,17 +411,17 @@ func toS3Config(payload *S3ConfigPayload) *model.S3Config {
 		StagingSize:             payload.StagingSize,
 		StagingStorageClassName: payload.StagingStorageClassName,
 	}
-	if ref := payload.CredentialsSecretRef; ref != nil {
-		config.CredentialsSecretRef = &model.S3CredentialRef{Name: ref.Name, AccessKeyKey: ref.AccessKeyKey, SecretKeyKey: ref.SecretKeyKey}
+	if reference := payload.CredentialsSecretRef; reference != nil {
+		config.CredentialsSecretRef = &model.S3CredentialRef{Name: reference.Name, AccessKeyKey: reference.AccessKeyKey, SecretKeyKey: reference.SecretKeyKey}
 	}
 	return config
 }
 
-func toS3CredentialsSecretRef(ref *model.S3CredentialRef) *S3CredentialsSecretRef {
-	if ref == nil {
+func toS3CredentialsSecretRef(reference *model.S3CredentialRef) *S3CredentialsSecretRef {
+	if reference == nil {
 		return nil
 	}
-	return &S3CredentialsSecretRef{Name: ref.Name, AccessKeyKey: ref.AccessKeyKey, SecretKeyKey: ref.SecretKeyKey}
+	return &S3CredentialsSecretRef{Name: reference.Name, AccessKeyKey: reference.AccessKeyKey, SecretKeyKey: reference.SecretKeyKey}
 }
 
 func toPVCConfig(payload *PVCConfig) *model.PVCConfig {

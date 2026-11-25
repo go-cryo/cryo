@@ -43,7 +43,6 @@ func TestResticRepositoryRepositoryCRUD(t *testing.T) {
 	clientset := fake.NewClientset()
 	ctx := context.Background()
 
-	// Create host secret first
 	createHostSecret(t, clientset, "my-host", "s3:https://bucket.s3.amazonaws.com", map[string][]byte{
 		"AWS_ACCESS_KEY_ID":     []byte("AKID"),
 		"AWS_SECRET_ACCESS_KEY": []byte("secret-key"),
@@ -52,7 +51,6 @@ func TestResticRepositoryRepositoryCRUD(t *testing.T) {
 	hostProvider := newTestHosts(t, clientset, "test-ns")
 	resticRepositories := newTestResticRepositories(t, clientset, hostProvider)
 
-	// Create
 	resticRepository, err := resticRepositories.Create(ctx, &model.CreateResticRepositoryInput{
 		Name:           "my-repo",
 		Namespace:      "test-ns",
@@ -82,7 +80,6 @@ func TestResticRepositoryRepositoryCRUD(t *testing.T) {
 		t.Errorf("expected path backups/db, got %s", resticRepository.Path)
 	}
 
-	// List
 	repositories, err := resticRepositories.List(ctx)
 	if err != nil {
 		t.Fatalf("List error: %v", err)
@@ -91,7 +88,6 @@ func TestResticRepositoryRepositoryCRUD(t *testing.T) {
 		t.Fatalf("expected 1 repository, got %d", len(repositories))
 	}
 
-	// Get
 	resticRepository, err = resticRepositories.Get(ctx, "test-ns", "my-repo")
 	if err != nil {
 		t.Fatalf("Get error: %v", err)
@@ -103,7 +99,6 @@ func TestResticRepositoryRepositoryCRUD(t *testing.T) {
 		t.Errorf("expected merged AWS_ACCESS_KEY_ID=AKID, got %s", resticRepository.Credentials["AWS_ACCESS_KEY_ID"])
 	}
 
-	// Update path
 	resticRepository, err = resticRepositories.Update(ctx, "test-ns", "my-repo", &model.UpdateResticRepositoryInput{
 		Path: "backups/new-db",
 	})
@@ -114,7 +109,6 @@ func TestResticRepositoryRepositoryCRUD(t *testing.T) {
 		t.Errorf("expected updated URL, got %s", resticRepository.URL)
 	}
 
-	// Delete
 	err = resticRepositories.Delete(ctx, "test-ns", "my-repo")
 	if err != nil {
 		t.Fatalf("Delete error: %v", err)
@@ -226,7 +220,7 @@ func TestResticRepositoryRepositoryLegacyFormat(t *testing.T) {
 	}
 }
 
-func TestResticRepositoryRepositorySFTPUrl(t *testing.T) {
+func TestResticRepositoryRepositorySFTPURL(t *testing.T) {
 	clientset := fake.NewClientset()
 	ctx := context.Background()
 
