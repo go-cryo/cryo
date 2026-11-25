@@ -61,12 +61,14 @@ The [`examples/`](examples/) directory has manifests for the RBAC, repository ho
 
 ### Deployment rules
 
-- **Run exactly one replica.** The schedule runs in the controller process; a second replica runs every backup twice. Sessions are in memory, so a restart logs users out.
+- **Run exactly one replica, with `strategy: Recreate`.** The schedule runs in the controller process; a second replica, or a rolling update's overlap, runs every backup twice. Sessions are in memory, so a restart logs users out.
 - **RBAC**: `get, list, watch, create, update, delete` on secrets and configmaps; `get, list, watch, create, patch` on batch jobs; `list, deletecollection` on pods; `get` on pods/log; `get, create, delete` on persistentvolumeclaims; `get, list, create, delete` on volumesnapshots. A Role in the watched namespace, or a ClusterRole when `TARGET_NAMESPACE` is empty. See [`examples/rbac/role.yaml`](examples/rbac/role.yaml).
 - **Probes**: liveness `GET /api/health`, readiness `GET /api/ready` (503 until the informers synced and while draining). `GET /api/v1/health` stays as a liveness alias.
 - **Metrics**: `GET /metrics` on `METRICS_PORT` (default 9090), an internal listener; scrape it inside the cluster, never expose it through the Ingress.
 - **Ingress**: route `/`, `/api` and `/auth` to the controller, pass the WebSocket upgrade on `/api/v1/socket`, keep the `Host` header, serve https (the session cookie is Secure).
-- **readOnlyRootFilesystem**: mount an emptyDir at `/tmp` (restic's cache is `/tmp/restic`).
+- **readOnlyRootFilesystem**: an emptyDir at `/tmp` is recommended, so restic keeps its cache (`/tmp/restic`, faster on large repositories); without it restic runs uncached.
+- **Worker pods** run with the runtime's default seccomp profile, no privilege escalation, every capability dropped and no service account token. The psql and s3 workers run as uid and gid 65532 with fsGroup 65532, so their staging volume needs a storage class whose CSI driver applies fsGroup (or emptyDir staging); they meet Pod Security `restricted`. The pvc worker runs as root with `CAP_DAC_OVERRIDE` only, to read the PVC's files of every owner on a read-only mount; it meets Pod Security `baseline`. A custom worker `image` must run as uid 65532 with a writable `HOME` (pvc: as root).
+- **Security headers**: every answer carries a Content-Security-Policy (`default-src 'self'`, `frame-ancestors 'none'`), `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff` and `Referrer-Policy: same-origin`, so the UI cannot be embedded in a frame.
 
 ## Configuration
 

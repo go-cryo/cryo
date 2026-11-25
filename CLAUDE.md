@@ -11,7 +11,7 @@ Built on the govengers stack (`.govengers.yml`: profile `service`, every excepti
 - Bun only for the UI (never npm or yarn).
 - Never edit `ui/src/api/` or `openapi.yaml`: they are generated from the livewire registry. After an API change run `just generate` and commit the result; `just generate-check` and `cmd/generate/main_test.go` fail while they are stale.
 - Every layer is built with `NewX(&Options{...})` in `cmd/controller/application.go`; packages never read configuration or log with zerolog. Units of work record on their wide event (`wideevent.FromContext(ctx)`); only `cmd/controller/main.go` writes zerolog lifecycle lines.
-- The controller must run as exactly one replica (cron in process, in-memory sessions and idempotency).
+- The controller must run as exactly one replica with `strategy: Recreate` (cron in process, in-memory sessions and idempotency; a rolling update's overlap fires schedules twice).
 - Docs, comments and commit messages name no specific cluster, cloud provider, customer or registry other than `ghcr.io/go-cryo`.
 
 ## Build and Development Commands
@@ -37,7 +37,7 @@ just cluster-down                                 # Delete cluster and registry
 ### Docker
 ```bash
 docker build -f docker/controller.Dockerfile .    # bun UI stage, restic 0.18.1 (checksum verified), Go 1.26 build, distroless static nonroot (uid 65532)
-docker build -f docker/pvc.Dockerfile hack/backup # PVC worker (Alpine with restic); psql and s3 workers alike
+docker build -f docker/pvc.Dockerfile hack/backup # PVC worker (Alpine with restic, root: the Job keeps only CAP_DAC_OVERRIDE); psql (Ubuntu, PGDG pg_dump) and s3 (Alpine) run as uid 65532
 ```
 
 ### Development Workflow
@@ -74,12 +74,12 @@ Layers (ARC-001): `controller` (transport) -> `service` (business logic) -> `rep
 | `internal/kubernetes/` | Clientset with retry transport (`retry_transport.go`), kubeconfig detection, label-selected informers (`Informers.Watch`, `Synced`), the label and annotation keys (`labels.go`) |
 | `internal/repository/` | Persistence on Secrets, ConfigMaps and Jobs: `HostRepository`, `ResticRepositoryRepository`, `BackupJobRepository` (ConfigMap + YAML, credential Secrets), `BackupRunRepository` (worker Jobs + the active runs), `SettingsRepository`, `UserRepository` (`password.Storage`), `SessionKeyRepository` |
 | `internal/client/restic/` | restic CLI: `Probe` (`restic cat config`, exit codes 10/12), `Init`, `Check`, `Snapshots`, `Browse`; environment allowlist `inheritedEnvironment` |
-| `internal/client/workload/` | Worker Job run, wait, retry once, log tail, run-error annotation; staging PVCs and the VolumeSnapshot lifecycle |
+| `internal/client/workload/` | Worker Job run, wait, retry once, log tail, run-error annotation, pod security (seccomp, no escalation, ALL dropped, no SA token; uid 65532 + fsGroup, or root with CAP_DAC_OVERRIDE for pvc); staging PVCs and the VolumeSnapshot lifecycle |
 | `internal/service/` | `HostService`, `ResticRepositoryService` (+ `Initialize`), `BackupJobService` (trigger, `nextRun`, `lastRun`), `BackupRunService` (per-type worker decisions, `Execute`, run metrics), `ScheduleService` (robfig/cron), `AlertService`, `SettingsService` |
 | `internal/controller/` | livewire declarations and payload types; `Declare(options)` and `Contract()`; domain errors to refusals (`errors.go`); `check:"..."` validation with readable messages (`validation.go`) |
 | `internal/authentication/` | govengers/auth: memory sessions, password provider, lazy OIDC with role check and discovery retry, anonymous operator with both logins off, `GET /auth/info` |
 | `internal/livewireadapter/` | `ChangeFeed` (informers to livewire tables), `Transactor` (rollback hooks only), in-memory `IdempotencyStore` |
-| `internal/server/` | gin router (recovery, wide event, request metrics, probes, version, `/auth/*`, API behind the guard, socket, UI last), `http.Server` timeouts, `Run` with drain |
+| `internal/server/` | gin router (recovery, security headers incl. CSP, wide event, request metrics, probes, version, `/auth/*`, API behind the guard, socket, UI last), `http.Server` timeouts, `Run` with drain |
 | `internal/web/` | Embedded UI (`internal/web/html`, filled by the image build) with SPA fallback |
 
 Units of work (one wide event each): `http.request`, socket units, `backup.run`, `schedule.sync`, `repository.initialize`, `alert.run_failed`, `alert.overdue_check`, `oidc.discovery`, `readiness.check`.

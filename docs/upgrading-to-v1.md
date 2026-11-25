@@ -31,7 +31,7 @@ invalid, so every user logs in once after the upgrade. Every controller restart 
 
 | v0 | v1.0.0 |
 |----|--------|
-| `/api/v1/auth/info` (`basicEnabled`, ...) | `GET /auth/info` (public: `passwordEnabled`, `oidcEnabled`, `oidcAvailable`, `oidcLoginUrl`) |
+| `/api/v1/auth/info` (`basicEnabled`, ...) | `GET /auth/info` (public: `passwordEnabled`, `oidcEnabled`, `oidcAvailable`; with OIDC on also `oidcLoginUrl`, and `oidcDisabledReason` while its configuration is invalid) |
 | login and logout below `/api/v1/auth/` | `POST /auth/password/login` (body `{"identifier", "password"}`), `POST /auth/password/logout` (204) |
 | `/api/v1/auth/me`, `/api/v1/auth/session` | `GET /auth/me` (the identity, 401 `{"code": "unauthenticated"}` without a session) |
 | `/auth/oidc/login`, `/auth/oidc/callback`, `/auth/oidc/logout` | unchanged; `/auth/oidc/frontchannel-logout` is served too |
@@ -127,6 +127,8 @@ keep the `Host` header.
 | `DEV` | readable wide events, console lifecycle lines, gin debug mode, no `Cache-Control` on assets and the session cookie without Secure. The dev CORS for `:9000` is gone. |
 | `OIDC_CLIENT_SECRET` | now masked in the configuration print at start. |
 | `ALERT_OVERDUE_HOURS` | with `SMTP_HOST` set, a value of 0 or less refuses the start. |
+| `PSQL_BACKUP_IMAGE`, `S3_BACKUP_IMAGE`, `PVC_BACKUP_IMAGE` | the default tag is still the controller version, as in v0.5.3 (`ghcr.io/go-cryo/cryo-psql:<version>`; a private mirror needs the new version's tags). A value pinned to a v0 worker image must move to the v1 image: the worker pods now run as uid 65532 (breaking change 16), and the v0 s3 image cannot write mc's configuration then. |
+| `OIDC_ALLOWED_EMAIL_DOMAINS` | new: admit only verified emails of these domains; the Google issuer needs it (breaking change 3). |
 
 **Change:** drop `STATIC_HOSTING`, `UI_PROXY_URL` and a non-default `API_BASE_URL` from the values.
 
@@ -195,7 +197,7 @@ The controller now merge-patches its worker Jobs: it writes a failed run's error
 into the annotation `go-cryo.github.com/run-error`, and it stops a Job whose emptyDir staging overflowed
 by cutting its `activeDeadlineSeconds`. v0 Roles grant no `patch` on jobs.
 
-**Change:** add `patch` to the controller Role's jobs rule:
+**Change:** the v0 Role keeps working once `patch` is added to its jobs rule:
 
 ```yaml
   - apiGroups: ["batch"]
@@ -212,7 +214,8 @@ on the run's wide event as `workload.run_error_record_error` or `workload.job_st
 - a run whose emptyDir staging overflowed is not stopped: its retry pod stages the same data and fails
   the same way.
 
-The full set of rules the controller needs:
+The set below is the minimum: it drops v0 verbs v1 no longer calls (`delete` on jobs, `get`, `watch`
+and `delete` on pods, `list` on PVCs). Use it for a new Role; an existing v0 Role needs only the patch:
 
 ```yaml
 rules:
@@ -246,7 +249,8 @@ The controller image is distroless (static, Debian 12, nonroot): no shell, no pa
 65532. restic 0.18.1 sits at `/usr/local/bin/restic` and caches in `RESTIC_CACHE_DIR=/tmp/restic`. A
 chart that pins `runAsUser: 1000` keeps working; the binary needs no owned files.
 
-**Change:** with `readOnlyRootFilesystem: true`, mount an emptyDir at `/tmp`:
+**Change:** none required. With `readOnlyRootFilesystem: true` an emptyDir at `/tmp` is recommended, so
+restic keeps its cache (faster on large repositories); without it restic runs uncached:
 
 ```yaml
 volumeMounts:
@@ -277,17 +281,92 @@ are never logged.
 
 **Change:** log queries and alerts on the old zerolog fields move to the event names and fields.
 
-### 14. Single replica stays mandatory
+### 14. Single replica, and `strategy: Recreate` for the upgrade
 
 The schedule runs in the controller process, and sessions and idempotency keys are in memory. A second
-replica fires every backup twice. Keep `replicas: 1` (with `strategy: Recreate` if rollouts must never
-overlap).
+replica fires every backup twice. Keep `replicas: 1`.
+
+v0 manifests use the default RollingUpdate: the new pod starts and schedules while the old one still
+runs, so a schedule inside the overlap fires in both, and a run the old controller started is
+orphaned (neither controller sees the other's runs).
+
+**Change:** set `strategy: Recreate` on the Deployment before this upgrade, and keep it:
+
+```yaml
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+```
+
+Roll out while no backup runs. A run in flight survives the restart as a Kubernetes Job; see
+"Controller restarts" below for what the new controller does with it.
 
 ### 15. UI
 
 The Quasar UI is replaced. Routes are unchanged, so bookmarks keep working. The sidebar shows labels only
 (the captions under the entries are gone); the version, Settings and the user with sign-out are at its
 bottom. With both logins off there is no sign-out.
+
+### 16. Worker pods run without privileges
+
+v0 workers ran as root with the runtime's default capabilities and the namespace's default service
+account token. Every worker pod now runs with the runtime's default seccomp profile, no privilege
+escalation, every capability dropped and no service account token.
+
+- psql and s3: uid and gid 65532, `runAsNonRoot`, fsGroup 65532 (applied on root mismatch), so they meet
+  Pod Security `restricted`. The staging PVC becomes writable through fsGroup, which the CSI driver
+  must apply (its CSIDriver `fsGroupPolicy`, e.g. `File`).
+- pvc: root with `CAP_DAC_OVERRIDE` as the only capability, so restic reads the PVC's files of every owner
+  and mode on its read-only mount. It meets Pod Security `baseline`, not `restricted`.
+
+**Change:**
+
+- a staging storage class whose driver ignores fsGroup leaves the PVC root-owned and fails the run
+  (`Permission denied` under `/staging`): use a class whose driver applies fsGroup, or
+  `stagingVolume: emptyDir`;
+- a custom worker `image` must run as uid 65532 with a writable `HOME`, the pvc image as root;
+- a namespace with Pod Security `restricted` enforced refuses the pvc worker: label it `baseline`.
+
+### 17. Security headers
+
+Every answer carries `Content-Security-Policy: default-src 'self'; base-uri 'self'; object-src 'none';
+form-action 'self'; frame-ancestors 'none'`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`
+and `Referrer-Policy: same-origin`.
+
+**Change:** the UI can no longer be embedded in a frame of another page (a portal or dashboard); link to
+it instead. An Ingress that sets its own CSP must not loosen these.
+
+## Controller restarts
+
+Backups run as Kubernetes Jobs, so a run outlives a controller restart (an upgrade, an eviction, a
+crash). On start the controller takes the runs up again from their Jobs:
+
+- an unfinished worker Job is the job's active run: a schedule or trigger meanwhile skips or answers
+  409, so no second worker starts beside it;
+- a run that failed while the controller was down gets its `go-cryo.github.com/run-error` annotation and
+  its failure mail;
+- the staging PVCs and the pvc job's `-tmp` PVCs of finished runs are deleted, and a snapshot prune the
+  restart skipped runs.
+
+A pvc run that was still taking its VolumeSnapshot (before its worker Job existed) is lost with the old
+process; the next schedule runs the job again.
+
+v0 left the claims of runs it lost behind. After the upgrade, once their Jobs finished, delete them:
+`kubectl delete pvc -l go-cryo.github.com/staging=true` and the unlabeled `cryo-pvc-*-tmp` claims.
+
+## Rollback to v0.5.3
+
+v0.5.3 can be redeployed: the storage is shared, and the v0 manifest and Role work again (`strategy:
+Recreate` applies to the rollback too).
+
+- v0 ignores the v1-only fields `deadlineSeconds`, `<type>.stagingVolume` and settings
+  `jobDeadlineSeconds`, and the first save of such a job or of the settings in v0 deletes them. A later
+  re-upgrade does not bring them back.
+- An emptyDir job stages on a PVC under v0: `stagingSize` becomes the PVC request, which a quota can
+  refuse.
+- v0 runs its own version's worker images, as root, unless `*_BACKUP_IMAGE` is set.
+- Everyone logs in again (v0 sessions are its own).
 
 ## New features
 
@@ -341,7 +420,8 @@ bottom. With both logins off there is no sign-out.
 - **Browse lists only the requested folder**, not the whole snapshot tree.
 - **restic read errors answer their own codes** (404, 409) instead of 500, an unknown full 64-character
   snapshot ID included.
-- **One run per backup job at a time**, like the CronJob's `concurrencyPolicy: Forbid`: a second trigger
+- **One run per backup job at a time**, like the CronJob's `concurrencyPolicy: Forbid`, also across a
+  controller restart (see "Controller restarts"): a second trigger
   is a 409, a schedule that fires while the previous run goes on skips (`backup.skipped` on the
   `backup.run` event, outcome success, no alert mail; a stuck run fails at its worker deadline and alerts then). Before, two triggers in the same second shared a run name and the second failed.
 - **A run that failed before its worker Job existed** (a pvc run in its snapshot phase) stays in the run
