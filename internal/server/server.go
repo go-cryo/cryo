@@ -60,9 +60,10 @@ type Options struct {
 
 // Server is the router and the HTTP server that serves it.
 type Server struct {
-	Options    *Options
 	Engine     *gin.Engine
-	HTTPServer *http.Server
+	httpServer *http.Server
+	health     *health.Health // set draining when Run's context ends
+	drainDelay time.Duration
 }
 
 // NewServer builds the router with every route, in this order: the probes (no authentication, no
@@ -109,7 +110,7 @@ func NewServer(options *Options) (*Server, error) {
 	})
 
 	web.RegisterUI(router, options.DevMode)
-	return &Server{Options: options, Engine: router, HTTPServer: newHTTPServer(options.Port, router)}, nil
+	return &Server{Engine: router, httpServer: newHTTPServer(options.Port, router), health: options.Health, drainDelay: options.DrainDelay}, nil
 }
 
 // contentSecurityPolicy admits only the UI's own files: the built UI has no inline script or style

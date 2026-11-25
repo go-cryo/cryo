@@ -31,7 +31,7 @@ func TestRunReturnsTheListenError(t *testing.T) {
 	}
 	defer listener.Close()
 	srv := newTestServer(t, false)
-	srv.HTTPServer.Addr = listener.Addr().String()
+	srv.httpServer.Addr = listener.Addr().String()
 
 	if err := srv.Run(context.Background()); err == nil {
 		t.Fatal("Run on a busy port returned no error")

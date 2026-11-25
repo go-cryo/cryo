@@ -520,3 +520,18 @@ func TestOIDCDiscoveryRetriesAConfigurationErrorAndRecovers(t *testing.T) {
 		})
 	}
 }
+
+func TestLazyOIDCKeepsItsOwnScopesAndDomains(t *testing.T) {
+	options := &OIDCOptions{
+		Issuer: "https://issuer.example.com", ClientID: testClientID, ClientSecret: testClientSecret,
+		RedirectURI: "https://cryo.example.com/auth/oidc/callback",
+		Scopes:      []string{"openid", "email"}, AllowedEmailDomains: []string{"example.com"},
+	}
+	lazy := newLazyOIDC(&lazyOIDCOptions{OIDC: options, Emitter: wideevent.EmitterFunc(func(*wideevent.Event) {})})
+
+	options.Scopes[1], options.AllowedEmailDomains[0] = "groups", "other.example"
+
+	if !slices.Equal(lazy.options.Scopes, []string{"openid", "email"}) || !slices.Equal(lazy.options.AllowedEmailDomains, []string{"example.com"}) {
+		t.Errorf("the caller's change reached the provider: scopes %v, domains %v", lazy.options.Scopes, lazy.options.AllowedEmailDomains)
+	}
+}

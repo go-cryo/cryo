@@ -54,7 +54,7 @@ func NewAlertService(options *AlertServiceOptions) (*AlertService, error) {
 	}
 	return &AlertService{
 		mailer:       options.Mailer,
-		to:           options.To,
+		to:           slices.Clone(options.To),
 		prefix:       options.SubjectPrefix,
 		backupJobs:   options.BackupJobs,
 		runs:         options.Runs,

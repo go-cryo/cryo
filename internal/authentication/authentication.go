@@ -76,7 +76,7 @@ func New(options *Options) (*Authentication, error) {
 		refreshers = append(refreshers, authentication.password) // a deleted user or changed password ends the session
 	}
 	if options.OIDC != nil {
-		authentication.oidc = newLazyOIDC(options.OIDC, store, options.Emitter, options.Observer)
+		authentication.oidc = newLazyOIDC(&lazyOIDCOptions{OIDC: options.OIDC, Sessions: store, Emitter: options.Emitter, Observer: options.Observer})
 	}
 	authentication.guard, err = session.NewGuard(&session.GuardOptions{Store: store, Refreshers: refreshers, Observer: options.Observer})
 	if err != nil {

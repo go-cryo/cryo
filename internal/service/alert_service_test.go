@@ -325,3 +325,18 @@ func TestAlertServiceCheckOverdueCountsARunPastItsDeadlineAsDead(t *testing.T) {
 		t.Fatalf("got %d mails, want the overdue digest despite the Job stuck for three days", len(messages))
 	}
 }
+
+func TestAlertServiceKeepsItsOwnRecipients(t *testing.T) {
+	options := &AlertServiceOptions{
+		Mailer: newSMTPServer(t).mailer(t), To: []string{"ops@example.org"}, BackupJobs: newTestRepositories(t).backupJobs,
+		Runs: newTestRepositories(t).backupRuns, OverdueAfter: time.Hour, Emitter: &eventRecorder{},
+	}
+	alerts, err := NewAlertService(options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	options.To[0] = "someone@else.example"
+	if alerts.to[0] != "ops@example.org" {
+		t.Errorf("recipients %v, want the caller's change kept out", alerts.to)
+	}
+}

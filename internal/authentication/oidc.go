@@ -73,9 +73,18 @@ const (
 // discovery is attempted.
 const classificationDisabled = "disabled"
 
+// lazyOIDCOptions configures a lazyOIDC.
+type lazyOIDCOptions struct {
+	OIDC     *OIDCOptions      // required
+	Sessions *session.Store    // required, holds the OIDC sessions
+	Emitter  wideevent.Emitter // required, receives the oidc.discovery events
+	Observer auth.Observer     // optional, sees every login
+}
+
 // newLazyOIDC builds the provider's options and validates them; invalid ones disable the OIDC login
 // instead of failing, so a configuration error never stops the backups.
-func newLazyOIDC(options *OIDCOptions, store *session.Store, emitter wideevent.Emitter, observer auth.Observer) *lazyOIDC {
+func newLazyOIDC(lazyOptions *lazyOIDCOptions) *lazyOIDC {
+	options := lazyOptions.OIDC
 	externalURL, found := strings.CutSuffix(options.RedirectURI, oidcCallbackPath)
 	if !found {
 		externalURL = ""
@@ -96,16 +105,16 @@ func newLazyOIDC(options *OIDCOptions, store *session.Store, emitter wideevent.E
 			Issuer:              options.Issuer,
 			ClientID:            options.ClientID,
 			ClientSecret:        options.ClientSecret,
-			Scopes:              options.Scopes,
+			Scopes:              slices.Clone(options.Scopes),
 			ExternalURL:         externalURL,
 			PathPrefix:          oidcPathPrefix,
-			Sessions:            store,
+			Sessions:            lazyOptions.Sessions,
 			HTTPClient:          client,
-			AllowedEmailDomains: options.AllowedEmailDomains,
+			AllowedEmailDomains: slices.Clone(options.AllowedEmailDomains),
 			OnLogin:             requireRole(options.Role, options.RolePath, options.ClientID),
-			Observer:            observer,
+			Observer:            lazyOptions.Observer,
 		},
-		emitter:           emitter,
+		emitter:           lazyOptions.Emitter,
 		transport:         transport,
 		retryDelay:        discoveryRetryDelay,
 		maximumRetryDelay: discoveryMaximumRetryDelay,

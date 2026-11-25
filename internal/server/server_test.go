@@ -213,7 +213,7 @@ func TestPanicAnswers500WithTheErrorBodyAndIsRecorded(t *testing.T) {
 func TestRunFailsReadinessWhileDraining(t *testing.T) {
 	t.Parallel()
 	srv := newTestServer(t, false)
-	srv.HTTPServer.Addr = "127.0.0.1:0"
+	srv.httpServer.Addr = "127.0.0.1:0"
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
