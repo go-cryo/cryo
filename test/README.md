@@ -77,11 +77,23 @@ the repositories) and snapshot reads are left to Playwright.
 `hack/playwright-up.sh` builds the controller image (UI embedded + restic), deploys it
 **in-cluster** in the `cryo-ui` namespace with the password login enabled, deploys and seeds
 RustFS, port-forwards the controller to `localhost:8080` (`PORT=<free port> just test-ui` when
-8080 is taken), and writes the admin credentials to `ui/.e2e-env`. Running the controller
-in-cluster lets snapshot browsing (`restic`, executed by the controller process) reach RustFS
-natively. The session cookie is Secure (`__Host-cryo_session`); Chromium stores it on
-`http://localhost`, so the stack runs without `DEV`.
+8080 is taken), and writes the admin credentials to `ui/.e2e-env`. A second controller with every
+login off runs in `cryo-ui-anon` (one seeded host) on a port kubectl picks, written to the same
+file as `CRYO_ANONYMOUS_BASE_URL`. Running the controller in-cluster lets snapshot browsing
+(`restic`, executed by the controller process) reach RustFS natively. The session cookie is Secure
+(`__Host-cryo_session`); Chromium stores it on `http://localhost`, so the stack runs without `DEV`.
 
-`backup-flow.spec.ts` drives the browser: log in, create a RustFS host, a repository and an S3
-backup job, run it, wait for the run to succeed, browse the resulting snapshot, log out.
-`just test-ui-down` (`hack/playwright-down.sh`) removes the port-forward and the namespace.
+One spec per journey, selectors by role, label, `data-action` and `data-clear` only, names unique
+per run, every object the API seeds deleted after its test (`helpers.ts`):
+
+| Spec | Journey |
+|------|---------|
+| `lifecycle.spec.ts` | Sign in, host, repository from the host's Add repository, S3 job with the retention prefilled from Settings, Run now (toast names the run), Succeeded by push on the job and in the jobs list, snapshot listed and browsed, sign out |
+| `host-delete.spec.ts` | Host delete blocked while a repository references it, allowed after the repository is deleted |
+| `edit-clear.spec.ts` | Remove override (image) on the job edit form, gone after reload |
+| `validation.spec.ts` | An invalid cron shows the server's reason at the schedule field |
+| `repository-initializing.spec.ts` | A repository that cannot be initialized shows "still being initialized", Retry included |
+| `anonymous.spec.ts` | Logins off: no login page, no sign-out, data visible |
+| `session-ended.spec.ts` | A logout from another context lands the app on the login page once; waits for the server's 60 s identity re-validation, so it takes up to a minute |
+
+`just test-ui-down` (`hack/playwright-down.sh`) removes the port-forwards and both namespaces.

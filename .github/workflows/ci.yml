@@ -101,8 +101,9 @@ jobs:
           path: sandbox/e2e-build/*.log
           if-no-files-found: ignore
 
-  # Playwright UI e2e: deploys the controller in-cluster with BasicAuth and
-  # drives the full backup lifecycle through the browser against RustFS.
+  # Playwright UI e2e: deploys the controller in-cluster with the password login
+  # (and a second one with every login off) and drives the UI journeys through
+  # the browser against RustFS (test/README.md).
   ui-e2e:
     runs-on: ubuntu-latest
     steps:
