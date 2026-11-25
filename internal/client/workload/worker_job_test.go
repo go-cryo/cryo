@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	wideevent "github.com/govengers/wide-event-logger"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -46,6 +47,19 @@ func TestWaitForJob(t *testing.T) {
 		clientSet := fake.NewClientset(jobWithCondition(batchv1.JobComplete, ""))
 		if err := newTestClient(t, clientSet).waitForJob(context.Background(), "ops", "run", ""); err != nil {
 			t.Fatalf("want nil, got %v", err)
+		}
+	})
+
+	t.Run("counts the attempts", func(t *testing.T) {
+		job := jobWithCondition(batchv1.JobComplete, "")
+		job.Status.Failed, job.Status.Succeeded = 1, 1
+		event := wideevent.Begin(nil, "backup.run")
+		ctx := wideevent.NewContext(context.Background(), event)
+		if err := newTestClient(t, fake.NewClientset(job)).waitForJob(ctx, "ops", "run", ""); err != nil {
+			t.Fatal(err)
+		}
+		if got := event.FieldsMap()["workload"].(map[string]any)["attempts"]; got != 2 {
+			t.Errorf("workload.attempts = %v, want 2", got)
 		}
 	})
 

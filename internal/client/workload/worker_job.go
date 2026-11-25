@@ -138,14 +138,7 @@ func (c *Client) waitForJob(ctx context.Context, namespace, name, sizeLimitedVol
 				firstPollError = err
 			}
 		default:
-			done, err := jobFinished(job)
-			if done && err == nil {
-				return nil
-			}
-			if evicted := c.sizeLimitEviction(ctx, namespace, name, sizeLimitedVolume); evicted != nil {
-				return evicted
-			}
-			if done {
+			if done, err := c.jobEnded(ctx, job, sizeLimitedVolume); done {
 				return err
 			}
 		}
@@ -156,6 +149,24 @@ func (c *Client) waitForJob(ctx context.Context, namespace, name, sizeLimitedVol
 		case <-ticker.C:
 		}
 	}
+}
+
+// jobEnded reports whether the run of the polled Job ended and with which error: the Job finished, or a
+// pod of it was evicted for exceeding the sizeLimit of sizeLimitedVolume. A finished Job's attempts go on
+// the wide event.
+func (c *Client) jobEnded(ctx context.Context, job *batchv1.Job, sizeLimitedVolume string) (bool, error) {
+	done, err := jobFinished(job)
+	if done {
+		// 2 is a run whose first pod failed and whose retry ran (workerBackoffLimit)
+		wideevent.FromContext(ctx).Int("workload.attempts", int(job.Status.Failed+job.Status.Succeeded))
+	}
+	if done && err == nil {
+		return true, nil
+	}
+	if evicted := c.sizeLimitEviction(ctx, job.Namespace, job.Name, sizeLimitedVolume); evicted != nil {
+		return true, evicted
+	}
+	return done, err
 }
 
 // jobFinished reports whether the Job reached a final condition and, if it failed, why.
