@@ -112,6 +112,7 @@ func TestParseBackupJobConfigNamesTheInvalidField(t *testing.T) {
 	}{
 		{"missing type", "schedule: \"0 2 * * *\"\nrepositoryRef: default/my-repo\npsql:\n  hostname: db.example.com\n", "type"},
 		{"missing schedule", "type: psql\nrepositoryRef: default/my-repo\npsql:\n  hostname: db.example.com\n", "schedule"},
+		{"schedule cron cannot parse", "type: psql\nschedule: nightly\nrepositoryRef: default/my-repo\npsql:\n  hostname: db.example.com\n", "schedule"},
 		{"missing repositoryRef", "type: psql\nschedule: \"0 2 * * *\"\npsql:\n  hostname: db.example.com\n", "repositoryRef"},
 		{"psql without its block", "type: psql\nschedule: \"0 2 * * *\"\nrepositoryRef: default/my-repo\n", "psql"},
 		{"s3 without its block", "type: s3\nschedule: \"0 2 * * *\"\nrepositoryRef: default/my-repo\n", "s3"},

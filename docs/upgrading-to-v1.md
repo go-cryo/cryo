@@ -84,7 +84,9 @@ repository root.
   `fields` keyed by the JSON path, e.g. `{"s3.stagingStorageClassName": "applies to pvc staging only"}`.
 - Request bodies are decoded strictly: an unknown member is a 400.
 - `POST /backupjobs` and `PUT /backupjobs/{namespace}/{name}` validate `schedule`: a cron expression
-  that cannot be parsed is a 400 (before, it was stored and never scheduled).
+  that cannot be parsed is a 400 (before, it was stored and never scheduled). A GitOps ConfigMap with
+  such a schedule (v0.5.3 listed it and only logged a scheduler error) is now an invalid config, see
+  "An invalid backup job config stays visible and alerts".
 - Updates: an absent or empty value keeps the stored one. Removing an optional value needs its clear
   flag: `clearImage`, `clearRetention`, `clearDeadlineSeconds` (backup jobs), `clearAwsDefaultRegion`,
   `clearAwsCredentials` (hosts), `clearDefaultRetention` (settings). A clear flag together with a value
@@ -398,7 +400,8 @@ Recreate` applies to the rollback too).
   first reported it got no cron entry until the next edit or restart. The schedule is now reconciled
   every 5 minutes, and a failed read is retried (5 seconds doubling to 5 minutes).
 - **An invalid backup job config stays visible and alerts.** A GitOps ConfigMap that does not parse or
-  validate (e.g. `stagingVolume: emptyDir` with `stagingStorageClassName`) is listed with `configError`,
+  validate (e.g. `stagingVolume: emptyDir` with `stagingStorageClassName`, or a `schedule` such as
+  `nightly` that is no cron expression) is listed with `configError`,
   no `nextRun`, and a trigger answers 409 `conflict`; before, it vanished from the list, the schedule and
   the overdue check. It is mailed once per config version in the alert digest and reported overdue once
   it misses its due time.

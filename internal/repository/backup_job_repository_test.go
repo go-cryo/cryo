@@ -372,3 +372,16 @@ func TestBackupJobRepositoryKeepsAnInvalidJobVisible(t *testing.T) {
 		}
 	}
 }
+
+// v0.5.3 stored and listed a GitOps schedule the scheduler cannot parse; now such a job is invalid, so it
+// is alerted and shown instead of silently never running.
+func TestBackupJobRepositoryMarksAnUnparsableScheduleInvalid(t *testing.T) {
+	configMap := &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{Name: "badcron", Namespace: "test-ns", Labels: map[string]string{"go-cryo.github.com/config": "true"}},
+		Data:       map[string]string{"config": "type: s3\nschedule: nightly\nrepositoryRef: test-ns/my-repo\ns3:\n  endpoint: s3\n  bucket: data\n"},
+	}
+	job, err := newTestBackupJobs(t, fake.NewClientset(configMap)).Get(context.Background(), "test-ns", "badcron")
+	if err != nil || !strings.HasPrefix(job.ConfigError, "backup job config invalid: schedule:") || job.Schedule != "nightly" {
+		t.Fatalf("Get = %+v, %v; want the schedule's error and the schedule as stored", job, err)
+	}
+}

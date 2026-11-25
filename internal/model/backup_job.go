@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/robfig/cron/v3"
 	"k8s.io/apimachinery/pkg/api/resource"
 )
 
@@ -215,6 +216,17 @@ func (j *BackupJob) Validate() error {
 		problems = append(problems, validateStaging("s3", j.S3.StagingVolume, j.S3.StagingSize, j.S3.StagingStorageClassName)...)
 	}
 	return errors.Join(problems...)
+}
+
+// ValidateSchedule is a *FieldError on schedule unless the scheduler can parse the cron expression.
+func ValidateSchedule(schedule string) error {
+	if schedule == "" {
+		return &FieldError{Field: "schedule", Reason: "is required"}
+	}
+	if _, err := cron.ParseStandard(schedule); err != nil {
+		return &FieldError{Field: "schedule", Reason: "must be a valid cron expression such as 0 3 * * *"}
+	}
+	return nil
 }
 
 // validateStaging checks one block's staging settings; block is its JSON and YAML key.

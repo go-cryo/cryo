@@ -327,6 +327,27 @@ func TestAlertServiceCheckOverdueMailsAnInvalidConfigOncePerVersion(t *testing.T
 	}
 }
 
+func TestAlertServiceCheckOverdueMailsAnUnparsableSchedule(t *testing.T) {
+	repositories := overdueFixture(t)
+	configMaps := repositories.clientSet.CoreV1().ConfigMaps("ops")
+	configMap, err := configMaps.Get(context.Background(), "cnpg-intranet", metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	configMap.Data["config"] = strings.Replace(configMap.Data["config"], `schedule: "40 3 * * *"`, "schedule: nightly", 1)
+	if _, err := configMaps.Update(context.Background(), configMap, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	server := newSMTPServer(t)
+	alerts := newTestAlertService(t, repositories, server.mailer(t), &eventRecorder{})
+
+	alerts.sendOverdueDigest(context.Background(), at("2026-09-21 12:00"))
+	if messages := server.Messages(); len(messages) != 1 || !strings.Contains(messages[0].Message.Text, "ops/cnpg-intranet") ||
+		!strings.Contains(messages[0].Message.Text, "schedule") {
+		t.Fatalf("got %d mails, want one naming the job and its schedule", len(messages))
+	}
+}
+
 func TestAlertServiceCheckOverdueSkipsAnActiveRunWithoutWorkerJob(t *testing.T) {
 	repositories := overdueFixture(t)
 	started := at("2026-09-23 11:55")

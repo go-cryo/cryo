@@ -85,7 +85,7 @@ func (s *BackupJobService) Get(ctx context.Context, namespace, name string) (*mo
 // *model.FieldError.
 func (s *BackupJobService) Create(ctx context.Context, input *model.CreateBackupJobInput) (*model.BackupJob, error) {
 	jobErrors := (&model.BackupJob{DeadlineSeconds: input.DeadlineSeconds, Postgres: input.Postgres, S3: input.S3}).Validate()
-	if err := errors.Join(scheduleError(input.Schedule), jobErrors); err != nil {
+	if err := errors.Join(model.ValidateSchedule(input.Schedule), jobErrors); err != nil {
 		return nil, err
 	}
 	job, err := s.backupJobs.Create(ctx, input)
@@ -101,7 +101,7 @@ func (s *BackupJobService) Create(ctx context.Context, input *model.CreateBackup
 func (s *BackupJobService) Update(ctx context.Context, namespace, name string, input *model.UpdateBackupJobInput) (*model.BackupJob, error) {
 	var invalidSchedule error
 	if input.Schedule != "" { // empty keeps the stored schedule
-		invalidSchedule = scheduleError(input.Schedule)
+		invalidSchedule = model.ValidateSchedule(input.Schedule)
 	}
 	jobErrors := (&model.BackupJob{DeadlineSeconds: input.DeadlineSeconds, Postgres: input.Postgres, S3: input.S3}).Validate()
 	if err := errors.Join(invalidSchedule, jobErrors, input.ValidateClears()); err != nil {
@@ -180,14 +180,6 @@ func nextRun(job *model.BackupJob, now time.Time) *time.Time {
 		return nil
 	}
 	return new(schedule.Next(now))
-}
-
-// scheduleError is a *model.FieldError when the cron scheduler cannot parse schedule, nil otherwise.
-func scheduleError(schedule string) error {
-	if _, err := cron.ParseStandard(schedule); err != nil {
-		return &model.FieldError{Field: "schedule", Reason: "must be a valid cron expression such as 0 3 * * *"}
-	}
-	return nil
 }
 
 // withListedRuns fills the job's last run from its worker Jobs and its next scheduled run.

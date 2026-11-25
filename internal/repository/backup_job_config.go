@@ -41,8 +41,8 @@ func (c *backupJobConfig) validate() error {
 	switch {
 	case c.Type == "":
 		return &model.FieldError{Field: "type", Reason: "is required"}
-	case c.Schedule == "":
-		return &model.FieldError{Field: "schedule", Reason: "is required"}
+	case model.ValidateSchedule(c.Schedule) != nil:
+		return model.ValidateSchedule(c.Schedule) // the scheduler refuses it, so the job is invalid, not silently unscheduled
 	case c.RepositoryRef == "":
 		return &model.FieldError{Field: "repositoryRef", Reason: "is required"}
 	}
