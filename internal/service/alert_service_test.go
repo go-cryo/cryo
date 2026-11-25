@@ -115,7 +115,7 @@ func TestAlertServiceRunFailedMailCarriesTheLogTail(t *testing.T) {
 		Message: "job ops/cryo-psql-db-1 failed: BackoffLimitExceeded\n\nlast log lines of pod cryo-psql-db-1-x:\npg_dump: error: relation dropped",
 	}
 
-	alerts.RunFailed(job, run)
+	alerts.RunFailed(context.Background(), job, run)
 
 	messages := server.Messages()
 	if len(messages) != 1 {
@@ -139,6 +139,20 @@ func TestAlertServiceRunFailedMailCarriesTheLogTail(t *testing.T) {
 	}
 	if _, timed := email["duration"].(time.Duration); !timed {
 		t.Errorf("email.duration = %v, want a duration", email["duration"])
+	}
+}
+
+func TestAlertServiceRunFailedSendsUnderTheRunsContext(t *testing.T) {
+	server := newSMTPServer(t)
+	events := &eventRecorder{}
+	alerts := newTestAlertService(t, newTestRepositories(t), server.mailer(t), events)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	alerts.RunFailed(ctx, &model.BackupJob{Name: "db", Namespace: "ops"}, &model.BackupRun{Name: "run", Message: "failed"})
+
+	if len(server.Messages()) != 0 || events.only(t)[wideevent.KeyOutcome] != wideevent.OutcomeFailure {
+		t.Errorf("a mail went out under an ended context, or its failure was not recorded")
 	}
 }
 

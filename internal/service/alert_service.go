@@ -66,9 +66,9 @@ func NewAlertService(options *AlertServiceOptions) (*AlertService, error) {
 	}, nil
 }
 
-// RunFailed is the run service's failure hook, for scheduled and triggered runs alike. It is the unit of
-// work alert.run_failed.
-func (s *AlertService) RunFailed(job *model.BackupJob, run *model.BackupRun) {
+// RunFailed is the run service's failure hook, for scheduled and triggered runs alike, with the run's
+// context. It is the unit of work alert.run_failed; the SMTP transport bounds the send (30 s by default).
+func (s *AlertService) RunFailed(ctx context.Context, job *model.BackupJob, run *model.BackupRun) {
 	key := job.Namespace + "/" + job.Name
 	event := wideevent.Begin(s.emitter, "alert.run_failed").String("alert.job", key).String("alert.run", run.Name)
 	defer event.Emit()
@@ -88,7 +88,7 @@ func (s *AlertService) RunFailed(job *model.BackupJob, run *model.BackupRun) {
 	}
 	fmt.Fprintf(&body, "\nError:\n%s\n", run.Message)
 
-	if err := s.send(wideevent.NewContext(context.Background(), event), fmt.Sprintf("%s backup failed: %s", s.prefix, key), body.String()); err != nil {
+	if err := s.send(wideevent.NewContext(ctx, event), fmt.Sprintf("%s backup failed: %s", s.prefix, key), body.String()); err != nil {
 		event.Failure(err)
 		return
 	}

@@ -36,7 +36,7 @@ type BackupRunServiceOptions struct {
 	S3BackupImage       string
 	PVCBackupImage      string
 	// OnRunFailed, if set, is called after every failed run, scheduled or triggered.
-	OnRunFailed func(job *model.BackupJob, run *model.BackupRun)
+	OnRunFailed func(ctx context.Context, job *model.BackupJob, run *model.BackupRun)
 }
 
 // BackupRunService executes one backup of a job: it decides what the worker needs per backup type and
@@ -52,7 +52,7 @@ type BackupRunService struct {
 	postgresBackupImage string
 	s3BackupImage       string
 	pvcBackupImage      string
-	onRunFailed         func(job *model.BackupJob, run *model.BackupRun)
+	onRunFailed         func(ctx context.Context, job *model.BackupJob, run *model.BackupRun)
 }
 
 // NewBackupRunService builds the service from options and registers its metrics.
@@ -182,7 +182,7 @@ func (s *BackupRunService) finish(ctx context.Context, job *model.BackupJob, act
 	if err != nil {
 		event.Failure(errors.New(run.Message)).Int("backup.message_bytes", len(run.Message))
 		if s.onRunFailed != nil {
-			s.onRunFailed(job, run)
+			s.onRunFailed(ctx, job, run)
 		}
 		return run, err
 	}

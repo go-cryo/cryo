@@ -161,7 +161,7 @@ func newApplication(ctx context.Context, options *applicationOptions) (*applicat
 // newBackupServices builds the alerting (with SMTP_HOST), the backup runs, the schedule and the services
 // the API calls.
 func (a *application) newBackupServices(options *applicationOptions, stores *providers) (*serviceLayer, error) {
-	var onRunFailed func(job *model.BackupJob, run *model.BackupRun)
+	var onRunFailed func(ctx context.Context, job *model.BackupJob, run *model.BackupRun)
 	var err error
 	if options.configuration.SMTPHost != "" { // alert mails are off without SMTP_HOST
 		if a.alerts, err = newAlertService(options.configuration, stores, options.emitter); err != nil {
@@ -297,7 +297,7 @@ func kubernetesReady(watches *kubernetes.Informers, ping func(ctx context.Contex
 }
 
 // newBackupRunService builds what executes the backups: the workload client and the run service.
-func newBackupRunService(options *applicationOptions, stores *providers, onRunFailed func(job *model.BackupJob, run *model.BackupRun)) (*service.BackupRunService, error) {
+func newBackupRunService(options *applicationOptions, stores *providers, onRunFailed func(ctx context.Context, job *model.BackupJob, run *model.BackupRun)) (*service.BackupRunService, error) {
 	workloads, err := workload.New(&workload.Options{ClientSet: options.clientSet, DynamicClient: options.dynamicClient})
 	if err != nil {
 		return nil, fmt.Errorf("create workload client: %w", err)

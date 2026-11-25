@@ -299,7 +299,7 @@ func newRunFixture(t *testing.T, finalCondition batchv1.JobConditionType) *runFi
 		Emitter:           fixture.events,
 		MetricsRegisterer: fixture.registry,
 		S3BackupImage:     "s3:test",
-		OnRunFailed: func(_ *model.BackupJob, run *model.BackupRun) {
+		OnRunFailed: func(_ context.Context, _ *model.BackupJob, run *model.BackupRun) {
 			fixture.mutex.Lock()
 			defer fixture.mutex.Unlock()
 			fixture.failedRuns = append(fixture.failedRuns, run)
@@ -547,7 +547,7 @@ func TestBackupRunServiceExecuteSkipsWhileAnotherRunIsActive(t *testing.T) {
 
 func TestBackupRunServiceExecuteRecoversAPanicInTheFailureHook(t *testing.T) {
 	fixture := newRunFixture(t, batchv1.JobFailed)
-	fixture.service.onRunFailed = func(*model.BackupJob, *model.BackupRun) { panic("nil mailer") }
+	fixture.service.onRunFailed = func(context.Context, *model.BackupJob, *model.BackupRun) { panic("nil mailer") }
 
 	_, err := fixture.service.Execute(context.Background(), testS3Job, "cryo-s3-bucket-1")
 
