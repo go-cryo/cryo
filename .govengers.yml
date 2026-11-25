@@ -65,12 +65,13 @@ exceptions:
       robfig/cron in the single controller replica
   - rule: MAIL-001
     reason: >-
-      alert mails are short plain-text operator notices sent through govengers/mail's SMTP transport, not MJML
-      templates; there is no job store to enqueue them in
+      (rules/service/mail.md on standards main, released after v1.3.1) alert mails are short plain-text
+      operator notices sent through govengers/mail's SMTP transport, not compiled MJML templates
   - rule: MAIL-002
     reason: >-
-      alert mails are short plain-text operator notices sent through govengers/mail's SMTP transport, not MJML
-      templates; there is no job store to enqueue them in
+      (rules/service/mail.md on standards main, released after v1.3.1) there is no job store to enqueue a
+      mail in (JOB-001 is waived) and no transaction an alert follows; a failed alert send is recorded on
+      its wide event
   - rule: DEP-003
     reason: >-
       two worker images deviate: cryo-psql keeps the Ubuntu runtime (non-root, uid 65532), because only PGDG
