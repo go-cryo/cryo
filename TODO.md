@@ -31,7 +31,38 @@ Tech debt and follow-ups. None block the current functionality.
 - **Not built (nobody asked yet)**: a Go client or `cryo` CLI for triggers, a per-job
   `last_success` gauge.
 
-## Standards (govengers v1.3.1, should-level, open after F1b)
+## Standards (govengers v1.3.1, should-level, open after G1)
+
+Round-2 should findings G1 left open: each is a rename, a move or a test cleanup without a
+behaviour gain, kept out of the final fix round to keep its diff reviewable. Fixed in G1: LOG-005,
+ERR-004 (pvc run, authentication), TCH-005 (ui-e2e on just recipes), the shadowed `clear`.
+
+- **CMT-002** restating doc comments on about 15 option types and constructors (`lazyOIDCOptions`,
+  `workload.go`, `informers.go`, the service options).
+- **CON-006** `informers.go` never calls `factory.Shutdown()`: a handler can still run after `serve`
+  returns. Needs a stop path inside the errgroup (pairs with TST-009).
+- **CFG-005** `main_test.go` calls `loadConfiguration()`, which also reads a readable `.env`; test
+  `validate()` on a built struct instead.
+- **ARC-004** service input types carry JSON tags and go into the repositories as they are.
+- **API-008** the `backupJobs` list answers the full item; a flat list item is a contract change for
+  the UI.
+- **DES-010** run object names (`-snap`, `-tmp`, `-staging`) are built at creation and again at
+  cleanup; the `namespace/name` key is assembled in about 36 places; `validateJobFields` twice in
+  `backup_job_service.go`; the root-directory rule in the controller and `restic.cleanDirectory`;
+  `restart_e2e_test.go` re-implements `newClient`.
+- **FUN-005** `left_runs.go` decides left and abandoned runs inline; pure `isLeft`/`isAbandoned`.
+- **FUN-007** `restic.go` `failure` and `unknownFullSnapshotID` sit above their callers.
+- **NAM-003** `server.Server`; **NAM-007** tests name wide events `event`, not `we`;
+  **NAM-010** repeated literals (`"true"` label values, `"cryo"` metrics namespace, livewire read
+  names in `Upserts`, `schedule.*` keys).
+- **JOB-004** `AlertServiceOptions.CheckInterval` has no caller; the other intervals are constants.
+- **MET-007** only the run duration histogram is linted, not `cryo_backup_runs_total` and
+  `cryo_oidc_provider_ready`.
+- **INT-003** an unchanged update rewrites the ConfigMap or Secret in canonical form.
+- **TCH-007** `robfig/cron/v3` has had no release since 2020; it is the scheduler and the parser.
+- **TST-005** hand-rolled sleep polls in `schedule_service_test.go`, `backup_job_service_test.go` and
+  `backup_run_recover_test.go` (besides the two below); **TST-007** look-alike tests in
+  `backup_run_repository_test.go` and `backup_job_config_test.go` want tables.
 
 - **CFG-004 `ALERT_ENABLED`.** Alerting is still switched by `SMTP_HOST != ""`. A new bool would
   silently turn alerting off for every deployment that sets only `SMTP_HOST`; do it with a release

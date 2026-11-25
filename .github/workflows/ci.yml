@@ -157,6 +157,7 @@ jobs:
         with:
           go-version-file: go.mod
       - uses: oven-sh/setup-bun@v2
+      - uses: extractions/setup-just@v3
 
       - name: Create KIND cluster
         uses: helm/kind-action@v1.13.0 # pinned: v1.14.0 (kind 0.31/k8s 1.35) kubelet fails to boot on ubuntu-latest
@@ -166,7 +167,7 @@ jobs:
 
       # Registry + backup images (the UI flow only exercises S3, so skip CSI)
       - name: Local registry + backup images
-        run: SKIP_CSI=true ./hack/cluster-up.sh
+        run: SKIP_CSI=true just cluster-up
 
       - name: Install UI deps + browser
         working-directory: ui
@@ -174,14 +175,13 @@ jobs:
           bun install --frozen-lockfile
           ./node_modules/.bin/playwright install --with-deps chromium
 
-      - uses: extractions/setup-just@v3
       # The same recipe as locally (TCH-005): brings up the controller and RustFS, runs Playwright
       - name: Run Playwright tests
         run: just test-ui
 
       - name: Tear down stack
         if: always()
-        run: ./hack/playwright-down.sh
+        run: just test-ui-down
 
       - name: Upload Playwright report
         if: always()

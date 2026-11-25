@@ -276,7 +276,7 @@ func newProbes(emitter wideevent.Emitter, ready health.Check) (*health.Health, e
 	probes, err := health.New(&health.Options{
 		Checks: map[string]health.Check{"kubernetes": ready},
 		OnCheckFailure: func(name string, err error) {
-			wideevent.Begin(emitter, "readiness.check").String("check", name).Failure(err).Emit()
+			wideevent.Begin(emitter, "readiness.check").String("readiness.check", name).Failure(err).Emit()
 		},
 	})
 	if err != nil {

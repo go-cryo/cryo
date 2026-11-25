@@ -50,7 +50,7 @@ func (s *BackupRunService) restoreSnapshot(ctx context.Context, job *model.Backu
 	}
 	wideevent.FromContext(ctx).String("backup.snapshot", snapshot.Name)
 	if err := s.workloads.CreateVolumeSnapshot(ctx, snapshot); err != nil {
-		return "", err
+		return "", fmt.Errorf("snapshot phase: %w", err)
 	}
 	if err := s.workloads.WaitForVolumeSnapshot(ctx, job.Namespace, snapshot.Name); err != nil {
 		return "", fmt.Errorf("waiting for volume snapshot ready: %w", err)
@@ -61,7 +61,7 @@ func (s *BackupRunService) restoreSnapshot(ctx context.Context, job *model.Backu
 	}
 	claim := snapshotClaim(job, runName, snapshot.Name, source, accessMode)
 	if err := s.workloads.CreateSnapshotClaim(ctx, claim); err != nil {
-		return "", err
+		return "", fmt.Errorf("restoring the snapshot: %w", err)
 	}
 	return claim.Name, nil
 }

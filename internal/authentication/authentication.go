@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 
 	"github.com/govengers/auth"
@@ -56,7 +57,7 @@ func New(options *Options) (*Service, error) {
 	}
 	backend, err := session.NewMemoryBackend(nil)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("session backend: %w", err)
 	}
 	store, err := session.NewStore(&session.StoreOptions{
 		Backend:        backend,
@@ -65,13 +66,13 @@ func New(options *Options) (*Service, error) {
 		InsecureCookie: options.InsecureCookie,
 	})
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("session store: %w", err)
 	}
 	authentication := &Service{}
 	var refreshers []session.Refresher
 	if options.PasswordEnabled {
 		if authentication.password, err = newPassword(options, store); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("password login: %w", err)
 		}
 		refreshers = append(refreshers, authentication.password) // a deleted user or changed password ends the session
 	}
@@ -80,7 +81,7 @@ func New(options *Options) (*Service, error) {
 	}
 	authentication.guard, err = session.NewGuard(&session.GuardOptions{Store: store, Refreshers: refreshers, Observer: options.Observer})
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("session guard: %w", err)
 	}
 	return authentication, nil
 }

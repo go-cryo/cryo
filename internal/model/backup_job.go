@@ -205,7 +205,7 @@ const clearConflictReason = "cannot be combined with a value for the same field"
 // ValidateClears refuses a field given a value and cleared at once; every problem is a *FieldError.
 func (i *UpdateBackupJobInput) ValidateClears() error {
 	var problems []error
-	for _, clear := range []struct {
+	for _, flag := range []struct {
 		field   string
 		cleared bool
 		given   bool
@@ -214,8 +214,8 @@ func (i *UpdateBackupJobInput) ValidateClears() error {
 		{"clearRetention", i.ClearRetention, i.Retention != nil},
 		{"clearDeadlineSeconds", i.ClearDeadlineSeconds, i.DeadlineSeconds != nil},
 	} {
-		if clear.cleared && clear.given {
-			problems = append(problems, &FieldError{Field: clear.field, Reason: clearConflictReason})
+		if flag.cleared && flag.given {
+			problems = append(problems, &FieldError{Field: flag.field, Reason: clearConflictReason})
 		}
 	}
 	return errors.Join(problems...)
