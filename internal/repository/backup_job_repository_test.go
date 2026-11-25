@@ -463,3 +463,51 @@ func TestBackupJobRepositoryCreateRemovesTheConfigWhenItsSecretFails(t *testing.
 		t.Errorf("Get after the failed create = %v, want ErrNotFound", err)
 	}
 }
+
+// storedConfig is the backup job ConfigMap test-ns/name holding config as it is, valid or not.
+func storedConfig(name, config string) *corev1.ConfigMap {
+	return &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "test-ns", Labels: map[string]string{"go-cryo.github.com/config": "true"}},
+		Data:       map[string]string{"config": config},
+	}
+}
+
+// A GitOps config that misses a required field is repaired by an update that supplies it.
+func TestBackupJobRepositoryUpdateRepairsAMissingField(t *testing.T) {
+	backupJobs := newTestBackupJobs(t, fake.NewClientset(
+		storedConfig("noschedule", "type: s3\nrepositoryRef: test-ns/my-repo\ns3:\n  endpoint: s3\n  bucket: data\n"),
+		storedConfig("notype", "schedule: \"0 2 * * *\"\nrepositoryRef: test-ns/my-repo\ns3:\n  endpoint: s3\n  bucket: data\n"),
+	))
+	ctx := context.Background()
+
+	job, err := backupJobs.Update(ctx, "test-ns", "noschedule", &model.UpdateBackupJobInput{Schedule: "0 2 * * *"})
+	if err != nil || job.ConfigError != "" || job.Schedule != "0 2 * * *" {
+		t.Errorf("Update of the missing schedule = %+v, %v; want a valid job", job, err)
+	}
+	job, err = backupJobs.Update(ctx, "test-ns", "notype", &model.UpdateBackupJobInput{Type: model.BackupJobTypeS3})
+	if err != nil || job.ConfigError != "" || job.Type != model.BackupJobTypeS3 {
+		t.Errorf("Update of the missing type = %+v, %v; want a valid s3 job", job, err)
+	}
+	var fieldError *model.FieldError
+	if _, err := backupJobs.Update(ctx, "test-ns", "notype", &model.UpdateBackupJobInput{Type: model.BackupJobTypePVC}); !errors.As(err, &fieldError) || fieldError.Field != "type" {
+		t.Errorf("Update changing a valid type = %v, want a type field error", err)
+	}
+}
+
+// An update that leaves a required field missing is refused naming it; stored YAML that does not parse
+// is a conflict only the ConfigMap fixes.
+func TestBackupJobRepositoryUpdateRefusesWhatItCannotRepair(t *testing.T) {
+	backupJobs := newTestBackupJobs(t, fake.NewClientset(
+		storedConfig("noschedule", "type: s3\nrepositoryRef: test-ns/my-repo\ns3:\n  endpoint: s3\n  bucket: data\n"),
+		storedConfig("broken", "type: [s3"),
+	))
+	ctx := context.Background()
+
+	var fieldError *model.FieldError
+	if _, err := backupJobs.Update(ctx, "test-ns", "noschedule", &model.UpdateBackupJobInput{Image: "worker:2"}); !errors.As(err, &fieldError) || fieldError.Field != "schedule" {
+		t.Errorf("Update that leaves the schedule missing = %v, want a schedule field error", err)
+	}
+	if _, err := backupJobs.Update(ctx, "test-ns", "broken", &model.UpdateBackupJobInput{Schedule: "0 2 * * *"}); !errors.Is(err, model.ErrConflict) {
+		t.Errorf("Update of unparsable YAML = %v, want ErrConflict", err)
+	}
+}

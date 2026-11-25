@@ -165,6 +165,9 @@ type CreateBackupJobPayload struct {
 // weekly 4, monthly 12; the settings' defaultRetention only prefills new jobs) or the settings'
 // jobDeadlineSeconds apply again; a clear flag and a value for the same field are refused.
 type UpdateBackupJobPayload struct {
+	// Type repairs a job whose stored config misses its type or names an unknown one; the type of a valid
+	// job cannot be changed.
+	Type                 model.BackupJobType    `json:"type,omitempty" check:"omitempty,oneof=psql s3 pvc"`
 	Schedule             string                 `json:"schedule,omitempty"`
 	Suspend              *bool                  `json:"suspend,omitempty"`
 	RepositoryRef        string                 `json:"repositoryRef,omitempty"`
@@ -283,6 +286,7 @@ func (c *backupJobController) create(ctx context.Context, _ *livewire.NoParamete
 
 func (c *backupJobController) update(ctx context.Context, parameters *ObjectParameters, body *UpdateBackupJobPayload) (*BackupJobItem, error) {
 	job, err := c.backupJobs.Update(ctx, parameters.Namespace, parameters.Name, &model.UpdateBackupJobInput{
+		Type:                 body.Type,
 		Schedule:             body.Schedule,
 		Suspend:              body.Suspend,
 		RepositoryRef:        body.RepositoryRef,

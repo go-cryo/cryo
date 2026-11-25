@@ -118,7 +118,10 @@ func (r *BackupJobRepository) Create(ctx context.Context, input *model.CreateBac
 	return toBackupJob(created), nil
 }
 
-// Update changes the non-empty values of input, guarded by the read resourceVersion (DAT-008). The
+// Update changes the non-empty values of input, guarded by the read resourceVersion (DAT-008). A stored
+// config that misses a required field is repaired by an input that supplies it: the merged config is
+// validated, not the stored one; a type is accepted only while the stored one is missing or unknown.
+// Stored YAML that does not parse is a model.ErrConflict: only an edit of the ConfigMap fixes it. The
 // ConfigMap is written before the credential Secrets, so an update refused for a conflict leaves the
 // Secrets as they were.
 func (r *BackupJobRepository) Update(ctx context.Context, namespace, name string, input *model.UpdateBackupJobInput) (*model.BackupJob, error) {
@@ -127,11 +130,17 @@ func (r *BackupJobRepository) Update(ctx context.Context, namespace, name string
 	if err != nil {
 		return nil, fmt.Errorf("getting backup job config map %s/%s: %w", namespace, name, mapError(err))
 	}
-	config, err := parseBackupJobConfig(configMap.Data[backupJobDataKey])
+	config, err := unmarshalBackupJobConfig(configMap.Data[backupJobDataKey])
 	if err != nil {
-		return nil, fmt.Errorf("parsing existing backup job config %s/%s: %w", namespace, name, err)
+		return nil, fmt.Errorf("backup job %s/%s: its ConfigMap must be fixed directly: %w: %w", namespace, name, model.ErrConflict, err)
+	}
+	if input.Type != "" && input.Type != config.Type && config.knownType() {
+		return nil, &model.FieldError{Field: "type", Reason: "cannot be changed"}
 	}
 	config.apply(input)
+	if err := config.validated(); err != nil {
+		return nil, err
+	}
 	secrets := credentialBlocks(types.NamespacedName{Namespace: namespace, Name: name}, config, input.Postgres, input.S3)
 	data, err := yaml.Marshal(config)
 	if err != nil {

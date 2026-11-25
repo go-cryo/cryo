@@ -2,6 +2,7 @@ package repository
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/go-cryo/cryo/internal/model"
 	"gopkg.in/yaml.v3"
@@ -26,14 +27,34 @@ type backupJobConfig struct {
 // parseBackupJobConfig reads and validates the YAML of a backup job; a config that fails validation
 // wraps a *model.FieldError (so model.ErrInvalid) and still comes back as far as it parsed.
 func parseBackupJobConfig(data string) (*backupJobConfig, error) {
+	config, err := unmarshalBackupJobConfig(data)
+	if err != nil {
+		return config, err
+	}
+	return config, config.validated()
+}
+
+// unmarshalBackupJobConfig reads the YAML of a backup job without validating it; YAML that does not
+// parse is model.ErrInvalid and an empty config.
+func unmarshalBackupJobConfig(data string) (*backupJobConfig, error) {
 	var config backupJobConfig
 	if err := yaml.Unmarshal([]byte(data), &config); err != nil {
 		return &backupJobConfig{}, fmt.Errorf("parsing backup job config: %w: %w", model.ErrInvalid, err)
 	}
-	if err := config.validate(); err != nil {
-		return &config, fmt.Errorf("backup job config %w: %w", model.ErrInvalid, err)
-	}
 	return &config, nil
+}
+
+// validated is validate's *model.FieldError wrapped as the invalid config it makes, nil for a valid one.
+func (c *backupJobConfig) validated() error {
+	if err := c.validate(); err != nil {
+		return fmt.Errorf("backup job config %w: %w", model.ErrInvalid, err)
+	}
+	return nil
+}
+
+// knownType reports whether the config's type is one cryo runs.
+func (c *backupJobConfig) knownType() bool {
+	return slices.Contains([]model.BackupJobType{model.BackupJobTypePostgres, model.BackupJobTypeS3, model.BackupJobTypePVC}, c.Type)
 }
 
 // validate answers the first *model.FieldError of the config, named by its YAML key.
@@ -68,6 +89,9 @@ func (c *backupJobConfig) validate() error {
 // apply copies the non-empty values of input into the config. The credential blocks are replaced by
 // the caller once their Secrets are written.
 func (c *backupJobConfig) apply(input *model.UpdateBackupJobInput) {
+	if input.Type != "" {
+		c.Type = input.Type
+	}
 	if input.Schedule != "" {
 		c.Schedule = input.Schedule
 	}

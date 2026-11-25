@@ -87,6 +87,10 @@ repository root.
   that cannot be parsed is a 400 (before, it was stored and never scheduled). A GitOps ConfigMap with
   such a schedule (v0.5.3 listed it and only logged a scheduler error) is now an invalid config, see
   "An invalid backup job config stays visible and alerts".
+- An update of a job whose GitOps config misses a required field (`schedule`, `repositoryRef`, `type`, the
+  type's block) repairs it when the body supplies the field; `type` is accepted only while the stored one
+  is missing or unknown. An update that leaves a required field missing is a 400 naming it, and a
+  ConfigMap whose YAML does not parse answers 409 `conflict` (fix the ConfigMap itself).
 - Updates: an absent or empty value keeps the stored one. Removing an optional value needs its clear
   flag: `clearImage`, `clearRetention`, `clearDeadlineSeconds` (backup jobs), `clearAwsDefaultRegion`,
   `clearAwsCredentials` (hosts), `clearDefaultRetention` (settings). A clear flag together with a value

@@ -181,6 +181,8 @@ type CreateBackupJobInput struct {
 // UpdateBackupJobInput changes a backup job; empty and nil values keep the current ones, the Clear flags
 // remove an override so the default applies again.
 type UpdateBackupJobInput struct {
+	// Type repairs a job whose stored type is missing or unknown; it never changes a valid one.
+	Type            BackupJobType    `json:"type,omitempty"`
 	Schedule        string           `json:"schedule,omitempty"`
 	Suspend         *bool            `json:"suspend,omitempty"`
 	RepositoryRef   string           `json:"repositoryRef,omitempty"`

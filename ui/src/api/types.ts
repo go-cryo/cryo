@@ -237,6 +237,7 @@ export type StagingVolume = 'pvc' | 'emptyDir'
 
 /** github.com/go-cryo/cryo/internal/controller.UpdateBackupJobPayload */
 export interface UpdateBackupJobPayload {
+  type?: BackupJobType
   schedule?: string
   suspend?: boolean
   repositoryRef?: string
