@@ -40,13 +40,15 @@ type CreateHostPayload struct {
 	AWSDefaultRegion   string `json:"awsDefaultRegion,omitempty"`
 }
 
-// UpdateHostPayload changes a host; an absent or empty value keeps the current one, and
-// clearAwsDefaultRegion removes the region (not together with a new one).
+// UpdateHostPayload changes a host; an absent or empty value keeps the current one. clearAwsCredentials
+// removes the access key pair, clearAwsDefaultRegion the region; a clear flag and a value for the same
+// field are refused.
 type UpdateHostPayload struct {
 	BaseURL               string `json:"baseUrl,omitempty"`
 	AWSAccessKeyID        string `json:"awsAccessKeyId,omitempty"`
 	AWSSecretAccessKey    string `json:"awsSecretAccessKey,omitempty"`
 	AWSDefaultRegion      string `json:"awsDefaultRegion,omitempty"`
+	ClearAWSCredentials   bool   `json:"clearAwsCredentials,omitempty"`
 	ClearAWSDefaultRegion bool   `json:"clearAwsDefaultRegion,omitempty"`
 }
 
@@ -71,7 +73,7 @@ func (c *hostController) declarations() []livewire.Declaration {
 			Handle: validated(c.create),
 		}),
 		livewire.NewMutation("updateHost", http.MethodPut, "/hosts/{namespace}/{name}", &livewire.MutationOptions[ObjectParameters, UpdateHostPayload, HostItem]{
-			Description: "Changes the values of a repository host that the body carries; an absent or empty value keeps the current one, clearAwsDefaultRegion removes the region.",
+			Description: "Changes the values of a repository host that the body carries; an absent or empty value keeps the current one, clearAwsCredentials removes the access key pair, clearAwsDefaultRegion the region.",
 			Check:       authorization.IsUser(), Effect: livewire.Upserts("hosts"),
 			Handle: validated(c.update),
 		}),
@@ -120,6 +122,7 @@ func (c *hostController) update(ctx context.Context, parameters *ObjectParameter
 		AWSAccessKeyID:        body.AWSAccessKeyID,
 		AWSSecretAccessKey:    body.AWSSecretAccessKey,
 		AWSDefaultRegion:      body.AWSDefaultRegion,
+		ClearAWSCredentials:   body.ClearAWSCredentials,
 		ClearAWSDefaultRegion: body.ClearAWSDefaultRegion,
 	})
 	if err != nil {

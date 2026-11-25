@@ -148,6 +148,9 @@ type UpdateBackupJobInput struct {
 	ClearDeadlineSeconds bool `json:"clearDeadlineSeconds,omitempty"`
 }
 
+// clearConflictReason refuses a clear flag sent together with a value for its field.
+const clearConflictReason = "cannot be combined with a value for the same field"
+
 // ValidateClears refuses a field given a value and cleared at once; every problem is a *FieldError.
 func (i *UpdateBackupJobInput) ValidateClears() error {
 	var problems []error
@@ -161,7 +164,7 @@ func (i *UpdateBackupJobInput) ValidateClears() error {
 		{"clearDeadlineSeconds", i.ClearDeadlineSeconds, i.DeadlineSeconds != nil},
 	} {
 		if clear.cleared && clear.given {
-			problems = append(problems, &FieldError{Field: clear.field, Reason: "cannot be combined with a value for the same field"})
+			problems = append(problems, &FieldError{Field: clear.field, Reason: clearConflictReason})
 		}
 	}
 	return errors.Join(problems...)

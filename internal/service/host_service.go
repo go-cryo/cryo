@@ -45,8 +45,8 @@ func (s *HostService) Create(ctx context.Context, input *model.CreateHostInput) 
 
 // Update changes a host.
 func (s *HostService) Update(ctx context.Context, namespace, name string, input *model.UpdateHostInput) (*model.Host, error) {
-	if input.ClearAWSDefaultRegion && input.AWSDefaultRegion != "" {
-		return nil, &model.FieldError{Field: "clearAwsDefaultRegion", Reason: "cannot be combined with a value for the same field"}
+	if err := input.ValidateClears(); err != nil {
+		return nil, err
 	}
 	return s.hosts.Update(ctx, namespace, name, input)
 }

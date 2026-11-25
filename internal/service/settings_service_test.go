@@ -48,3 +48,30 @@ func TestSettingsService(t *testing.T) {
 		t.Errorf("a refused update changed the deadline to %d", current.JobDeadlineSeconds)
 	}
 }
+
+func TestSettingsServiceClearsTheDefaults(t *testing.T) {
+	settingsRepository, err := repository.NewSettingsRepository(&repository.SettingsRepositoryOptions{ClientSet: fake.NewClientset(), Namespace: "ops"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings, err := NewSettingsService(&SettingsServiceOptions{Settings: settingsRepository})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	storageClass, empty := "fast", ""
+	if _, err := settings.Update(ctx, &model.UpdateSettingsInput{DefaultStorageClassName: &storageClass, DefaultRetention: &model.RetentionPolicy{KeepDaily: 7}}); err != nil {
+		t.Fatal(err)
+	}
+	var fieldError *model.FieldError
+	if _, err := settings.Update(ctx, &model.UpdateSettingsInput{DefaultRetention: &model.RetentionPolicy{KeepDaily: 1}, ClearDefaultRetention: true}); !errors.As(err, &fieldError) || fieldError.Field != "clearDefaultRetention" {
+		t.Fatalf("a retention and its clear flag = %v, want a FieldError on clearDefaultRetention", err)
+	}
+	cleared, err := settings.Update(ctx, &model.UpdateSettingsInput{DefaultStorageClassName: &empty, ClearDefaultRetention: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cleared.DefaultStorageClassName != "" || cleared.DefaultRetention != nil {
+		t.Errorf("after clearing: %+v, want no storage class and no retention", cleared)
+	}
+}

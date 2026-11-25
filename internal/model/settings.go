@@ -1,6 +1,9 @@
 package model
 
-import "fmt"
+import (
+	"errors"
+	"fmt"
+)
 
 // DefaultJobTTLSeconds keeps finished backup Jobs, and with them the run history, for 7 days.
 const DefaultJobTTLSeconds int32 = 604800
@@ -23,18 +26,24 @@ func DefaultSettings() *Settings {
 	return &Settings{JobTTLSeconds: DefaultJobTTLSeconds, JobDeadlineSeconds: DefaultJobDeadlineSeconds}
 }
 
-// UpdateSettingsInput changes the settings; nil values keep the current ones.
+// UpdateSettingsInput changes the settings; nil values keep the current ones, an empty
+// DefaultStorageClassName clears it and ClearDefaultRetention removes the default retention.
 type UpdateSettingsInput struct {
 	DefaultStorageClassName *string          `json:"defaultStorageClassName,omitempty"`
 	DefaultRetention        *RetentionPolicy `json:"defaultRetention,omitempty"`
 	JobTTLSeconds           *int32           `json:"jobTTLSeconds,omitempty"`
 	JobDeadlineSeconds      *int64           `json:"jobDeadlineSeconds,omitempty"`
+	ClearDefaultRetention   bool             `json:"clearDefaultRetention,omitempty"`
 }
 
 // Validate checks the given values; every problem is a *FieldError.
 func (i *UpdateSettingsInput) Validate() error {
+	var problems []error
 	if i.JobDeadlineSeconds != nil && *i.JobDeadlineSeconds <= 0 {
-		return &FieldError{Field: "jobDeadlineSeconds", Reason: fmt.Sprintf("must be more than 0 seconds, got %d", *i.JobDeadlineSeconds)}
+		problems = append(problems, &FieldError{Field: "jobDeadlineSeconds", Reason: fmt.Sprintf("must be more than 0 seconds, got %d", *i.JobDeadlineSeconds)})
 	}
-	return nil
+	if i.ClearDefaultRetention && i.DefaultRetention != nil {
+		problems = append(problems, &FieldError{Field: "clearDefaultRetention", Reason: clearConflictReason})
+	}
+	return errors.Join(problems...)
 }

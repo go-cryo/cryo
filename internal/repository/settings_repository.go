@@ -66,6 +66,9 @@ func (r *SettingsRepository) Update(ctx context.Context, input *model.UpdateSett
 	if input.DefaultRetention != nil {
 		settings.DefaultRetention = input.DefaultRetention
 	}
+	if input.ClearDefaultRetention {
+		settings.DefaultRetention = nil
+	}
 	if input.JobTTLSeconds != nil {
 		settings.JobTTLSeconds = *input.JobTTLSeconds
 	}

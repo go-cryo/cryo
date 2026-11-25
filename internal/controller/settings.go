@@ -26,12 +26,15 @@ type SettingsItem struct {
 	JobDeadlineSeconds      int64      `json:"jobDeadlineSeconds"`
 }
 
-// UpdateSettingsPayload changes the settings; an absent value keeps the current one.
+// UpdateSettingsPayload changes the settings; an absent value keeps the current one, an empty
+// defaultStorageClassName clears it and clearDefaultRetention removes the default retention (not
+// together with a new one).
 type UpdateSettingsPayload struct {
 	DefaultStorageClassName *string    `json:"defaultStorageClassName,omitempty"`
 	DefaultRetention        *Retention `json:"defaultRetention,omitempty"`
 	JobTTLSeconds           *int32     `json:"jobTTLSeconds,omitempty" check:"omitnil,gte=0"`
 	JobDeadlineSeconds      *int64     `json:"jobDeadlineSeconds,omitempty"`
+	ClearDefaultRetention   bool       `json:"clearDefaultRetention,omitempty"`
 }
 
 // settingsController translates the settings declarations into SettingsService calls.
@@ -46,7 +49,7 @@ func (c *settingsController) declarations() []livewire.Declaration {
 			Tables:      []string{tableSettings}, Read: authorization.IsUser(), Load: c.get,
 		}),
 		livewire.NewMutation("updateSettings", http.MethodPut, "/settings", &livewire.MutationOptions[livewire.NoParameters, UpdateSettingsPayload, SettingsItem]{
-			Description: "Changes the settings the body carries; jobDeadlineSeconds must be more than 0.",
+			Description: "Changes the settings the body carries; jobDeadlineSeconds must be more than 0, an empty defaultStorageClassName clears it, clearDefaultRetention removes the default retention.",
 			Check:       authorization.IsUser(),
 			Handle:      validated(c.update),
 		}),
@@ -67,6 +70,7 @@ func (c *settingsController) update(ctx context.Context, _ *livewire.NoParameter
 		DefaultRetention:        toRetentionPolicy(body.DefaultRetention),
 		JobTTLSeconds:           body.JobTTLSeconds,
 		JobDeadlineSeconds:      body.JobDeadlineSeconds,
+		ClearDefaultRetention:   body.ClearDefaultRetention,
 	})
 	if err != nil {
 		return nil, responseError(err)

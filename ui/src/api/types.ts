@@ -235,6 +235,7 @@ export interface UpdateHostPayload {
   awsAccessKeyId?: string
   awsSecretAccessKey?: string
   awsDefaultRegion?: string
+  clearAwsCredentials?: boolean
   clearAwsDefaultRegion?: boolean
 }
 
@@ -251,4 +252,5 @@ export interface UpdateSettingsPayload {
   defaultRetention?: Retention
   jobTTLSeconds?: number
   jobDeadlineSeconds?: number
+  clearDefaultRetention?: boolean
 }

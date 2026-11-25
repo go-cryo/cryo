@@ -1081,6 +1081,9 @@
           "baseUrl": {
             "type": "string"
           },
+          "clearAwsCredentials": {
+            "type": "boolean"
+          },
           "clearAwsDefaultRegion": {
             "type": "boolean"
           }
@@ -1103,6 +1106,9 @@
       },
       "UpdateSettingsPayload": {
         "properties": {
+          "clearDefaultRetention": {
+            "type": "boolean"
+          },
           "defaultRetention": {
             "$ref": "#/components/schemas/Retention"
           },
@@ -2023,7 +2029,7 @@
         }
       },
       "put": {
-        "description": "Changes the values of a repository host that the body carries; an absent or empty value keeps the current one, clearAwsDefaultRegion removes the region.",
+        "description": "Changes the values of a repository host that the body carries; an absent or empty value keeps the current one, clearAwsCredentials removes the access key pair, clearAwsDefaultRegion the region.",
         "operationId": "updateHost",
         "parameters": [
           {
@@ -2667,7 +2673,7 @@
         }
       },
       "put": {
-        "description": "Changes the settings the body carries; jobDeadlineSeconds must be more than 0.",
+        "description": "Changes the settings the body carries; jobDeadlineSeconds must be more than 0, an empty defaultStorageClassName clears it, clearDefaultRetention removes the default retention.",
         "operationId": "updateSettings",
         "parameters": [
           {
