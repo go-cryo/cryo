@@ -200,7 +200,7 @@ useAgentAction(deleteRepository, () => remove())
         <EmptyState v-else-if="snapshots.data.value && snapshotRows.length === 0 && !snapshots.running.value" icon="archive"
           :title="t('repositories.detail.snapshots.emptyTitle')" :description="t('repositories.detail.snapshots.emptyDescription')" />
         <Table v-else v-model:sort="snapshotSort" :columns="snapshotColumns" :rows="snapshotRows" row-key="id" frameless
-          :loading="snapshots.running.value && snapshotRows.length === 0" :loading-rows="3" :caption="t('repositories.detail.snapshots.caption')"
+          :loading="snapshots.running.value && snapshotRows.length === 0" :loading-rows="3" :caption="snapshotSort.key === 'time' && snapshotSort.direction === 'desc' ? t('repositories.detail.snapshots.caption') : t('repositories.detail.snapshots.title')"
           @row-click="row => router.push(browseRoute(row))">
           <template #cell-id="{ row }">
             <RouterLink :to="browseRoute(row)" :aria-label="`${t('repositories.detail.snapshots.browse')} ${row.id}`"><code>{{ row.id.slice(0, 8) }}</code></RouterLink>
