@@ -20,7 +20,7 @@ import PageHeader from '@/ui/PageHeader/PageHeader.vue'
 import Table, { type TableColumn } from '@/ui/Table/Table.vue'
 import StatusTile from '@/ui/blocks/StatusTile/StatusTile.vue'
 import { formatAge, formatDateTime } from '@/ui/format'
-import { runTone } from '../../backupjobs/backupjobs'
+import { knownType, runTone } from '../../backupjobs/backupjobs'
 import { messages } from './messages'
 import { overview } from './overview'
 
@@ -48,10 +48,11 @@ const nextLine = computed((): string | undefined => {
   return next.value ? `${next.value.namespace}/${next.value.name}` : t('home.dashboard.tiles.none')
 })
 
-// The jobs tile's second line: how many are suspended and how many have an invalid config.
+// The jobs tile's second line: how many have an invalid config, a warning or are suspended.
 const jobsLine = computed((): string | undefined => {
   const parts = [
     figures.value.invalid > 0 ? t('home.dashboard.tiles.invalid', { n: figures.value.invalid }) : '',
+    figures.value.warned > 0 ? t('home.dashboard.tiles.warned', { n: figures.value.warned }) : '',
     figures.value.suspended > 0 ? t('home.dashboard.tiles.suspended', { n: figures.value.suspended }) : '',
   ].filter(part => part !== '')
   return parts.length > 0 ? parts.join(', ') : undefined
@@ -117,9 +118,10 @@ const runTime = (job: BackupJobItem): string | undefined => job.lastRun?.endTime
             <RouterLink :to="{ name: 'backupjob-detail', params: { namespace: row.namespace, name: row.name } }">{{ row.name }}</RouterLink>
             <span class="dashboard__namespace">{{ row.namespace }}</span>
             <Badge v-if="row.configError" variant="danger" dot data-config-error :title="row.configError">{{ t('home.dashboard.table.invalid') }}</Badge>
+            <Badge v-for="warning in row.warnings ?? []" :key="warning.code" variant="warning" dot :data-warning="warning.code" :title="warning.message">{{ t(`home.dashboard.warnings.${warning.code}`, t('home.dashboard.warnings.other')) }}</Badge>
           </span>
         </template>
-        <template #cell-type="{ row }"><Badge v-if="row.type">{{ t(`home.dashboard.type.${row.type}`) }}</Badge></template>
+        <template #cell-type="{ row }"><Badge v-if="knownType(row.type)">{{ t(`home.dashboard.type.${row.type}`) }}</Badge></template>
         <template #cell-lastRun="{ row }">
           <Badge v-if="row.lastRun" :variant="runTone[row.lastRun.status]" dot>{{ t(`home.dashboard.status.${row.lastRun.status}`) }}</Badge>
           <span v-else class="dashboard__muted">{{ t('home.dashboard.table.noRun') }}</span>

@@ -15,7 +15,7 @@ export const updateBackupJob: AgentAction = {
     s3: 'The full s3 block; accessKey and secretKey replace the credentials',
     pvc: 'The full pvc block',
     clearImage: 'true removes the image override (send no image with it)',
-    clearRetention: 'true removes the retention, restic then keeps every snapshot (send no retention with it)',
+    clearRetention: 'true removes the retention, the defaults apply again: keep last 1, daily 7, weekly 4, monthly 12 (send no retention with it)',
     clearDeadlineSeconds: 'true removes the deadline override, the Settings deadline applies (send no deadlineSeconds with it)',
   },
   page: 'backupjobs.edit',

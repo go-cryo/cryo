@@ -26,7 +26,7 @@ import Table, { type TableColumn } from '@/ui/Table/Table.vue'
 import { toast } from '@/ui/Toast/toast'
 import { useAgentAction } from '@/ui/agent/registry'
 import { formatAge, formatDateTime, formatSpan } from '@/ui/format'
-import { newestFirst, runDuration, runTone } from '../backupjobs'
+import { knownType, newestFirst, repositoryRoute, retentionText, runDuration, runTone } from '../backupjobs'
 import { deleteBackupJob, triggerBackupJob } from './actions'
 import { messages } from './messages'
 import { reason } from '../../repositories/repository'
@@ -55,15 +55,10 @@ const now = ref(new Date())
 const tick = setInterval(() => (now.value = new Date()), 5_000)
 onScopeDispose(() => clearInterval(tick))
 
-const repositoryRoute = computed((): RouteLocationRaw | undefined => {
-  const [namespace, name] = job.value?.repositoryRef.split('/') ?? []
-  return namespace && name ? { name: 'repository-detail', params: { namespace, name } } : undefined
-})
-const retention = computed(() => {
-  const policy = job.value?.retention
-  const parts = (['keepLast', 'keepDaily', 'keepWeekly', 'keepMonthly'] as const).filter(key => (policy?.[key] ?? 0) > 0).map(key => `${f(key)} ${policy?.[key]}`)
-  return parts.length > 0 ? parts.join(', ') : t('backupjobs.detail.keepAll')
-})
+const repository = computed(() => (job.value ? repositoryRoute(job.value.repositoryRef) : undefined))
+const retention = computed(() => (job.value ? retentionText(job.value, t) : ''))
+/** Another job a warning names, `namespace/name`, as its detail page. */
+const otherJob = (id: string): RouteLocationRaw => { const [namespace = '', name = ''] = id.split('/'); return { name: 'backupjob-detail', params: { namespace, name } } }
 
 /** The type block as label/value rows; empty values say what applies instead. */
 const source = computed((): [string, string][] => {
@@ -154,8 +149,9 @@ useAgentAction(deleteBackupJob, () => remove())
     <PageHeader :title="name" :back="listRoute" :back-label="t('backupjobs.detail.back')">
       <template #subtitle>
         <span class="subtitle">
-          <Badge v-if="job?.type">{{ t(`backupjobs.job.types.${job.type}`) }}</Badge>
+          <Badge v-if="knownType(job?.type)">{{ t(`backupjobs.job.types.${job?.type}`) }}</Badge>
           <Badge v-if="job?.configError" variant="danger" dot data-config-error>{{ t('backupjobs.job.invalidConfig') }}</Badge>
+          <Badge v-for="warning in job?.warnings ?? []" :key="warning.code" variant="warning" dot :data-warning="warning.code">{{ t(`backupjobs.job.warnings.${warning.code}`, t('backupjobs.job.warnings.other')) }}</Badge>
           <Badge v-if="job?.suspend" variant="warning" dot>{{ t('backupjobs.job.suspended') }}</Badge>
           <span>{{ namespace }}</span>
         </span>
@@ -190,6 +186,15 @@ useAgentAction(deleteBackupJob, () => remove())
         {{ t('backupjobs.detail.invalidConfig') }}
         <pre class="message config-error">{{ job.configError }}</pre>
       </Banner>
+      <!-- A warning does not stop the job: it runs, but something about it needs the operator. -->
+      <Banner v-for="warning in job.warnings ?? []" :key="warning.code" variant="warning" :data-warning="warning.code">
+        <template v-if="warning.code === 'shared_snapshot_group'">
+          {{ t('backupjobs.detail.sharedGroup') }}
+          <template v-for="(other, index) in warning.jobs ?? []" :key="other"><template v-if="index > 0">, </template><RouterLink :to="otherJob(other)">{{ other }}</RouterLink></template>.
+          {{ t('backupjobs.detail.sharedGroupAdvice') }}
+        </template>
+        <template v-else>{{ warning.message }}</template>
+      </Banner>
       <div class="columns">
         <Card :title="t('backupjobs.detail.configuration')" as="section">
           <Facts>
@@ -202,15 +207,15 @@ useAgentAction(deleteBackupJob, () => remove())
               <Badge v-else variant="warning">{{ t('backupjobs.detail.unscheduled') }}</Badge>
             </dd>
             <dt>{{ f('repositoryRef') }}</dt>
-            <dd><RouterLink v-if="repositoryRoute" :to="repositoryRoute">{{ job.repositoryRef }}</RouterLink><template v-else>{{ job.repositoryRef }}</template></dd>
-            <dt>{{ f('retention') }}</dt><dd>{{ retention }}</dd>
+            <dd><RouterLink v-if="repository" :to="repository">{{ job.repositoryRef }}</RouterLink><template v-else>{{ job.repositoryRef }}</template></dd>
+            <dt>{{ f('retention') }}</dt><dd data-retention>{{ retention }}</dd>
             <dt>{{ f('deadlineSeconds') }}</dt>
             <dd>{{ job.deadlineSeconds ? `${formatSpan(job.deadlineSeconds)} (${t('backupjobs.job.seconds', { n: job.deadlineSeconds })})` : t('backupjobs.detail.fromSettings') }}</dd>
             <dt>{{ f('image') }}</dt><dd>{{ job.image || t('backupjobs.job.defaultValue') }}</dd>
             <dt>{{ t('backupjobs.detail.created') }}</dt><dd>{{ formatDateTime(job.createdAt, locale) }}</dd>
           </Facts>
         </Card>
-        <Card v-if="job.type" :title="t(`backupjobs.detail.source.${job.type}`)" as="section">
+        <Card v-if="knownType(job.type)" :title="t(`backupjobs.detail.source.${job.type}`)" as="section">
           <Facts>
             <template v-for="[label, value] in source" :key="label"><dt>{{ label }}</dt><dd>{{ value }}</dd></template>
           </Facts>

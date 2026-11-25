@@ -18,6 +18,7 @@ export const messages = {
         noMatch: 'No backup job matches "{search}"',
         unscheduled: 'Not scheduled',
         never: 'Never run',
+        sharedWith: 'with {jobs}',
       },
     },
   },

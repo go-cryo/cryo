@@ -5,6 +5,8 @@ export const job = {
   runStatus: { Running: 'Running', Succeeded: 'Succeeded', Failed: 'Failed' },
   suspended: 'Suspended',
   invalidConfig: 'Invalid config',
+  // A warning's badge by its code; a code this UI does not know reads as other.
+  warnings: { shared_snapshot_group: 'Shared snapshot group', other: 'Warning' },
   defaultValue: 'Default',
   none: 'None',
   fields: {
@@ -42,5 +44,15 @@ export const job = {
     lastRun: 'Last run',
   },
   staging: { pvc: 'PVC', emptyDir: 'emptyDir' },
+  // The retention a worker forgets with: an interval the job does not set takes the controller's default.
+  retention: {
+    keepLast: 'last {n}',
+    keepDaily: 'daily {n}',
+    keepWeekly: 'weekly {n}',
+    keepMonthly: 'monthly {n}',
+    default: '{part} (default)',
+    policy: 'Keep {policy}',
+    defaults: 'Default: keep {policy}',
+  },
   seconds: '{n} s',
 }

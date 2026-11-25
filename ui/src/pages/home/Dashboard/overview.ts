@@ -7,6 +7,8 @@ export interface Overview {
   suspended: number
   /** Jobs whose stored config is invalid: they are not scheduled. */
   invalid: number
+  /** Jobs with a warning: they run, but something about them needs the operator. */
+  warned: number
   /** The job whose next scheduled run comes first; suspended jobs never run. */
   next: (BackupJobItem & { nextRun: string }) | undefined
   /** Invalid configs first, then failed last runs, then running, then the rest; by namespace/name inside each group. */
@@ -23,6 +25,7 @@ export function overview(jobs: BackupJobItem[]): Overview {
     running: status('Running'),
     suspended: jobs.filter(job => job.suspend).length,
     invalid: jobs.filter(job => job.configError).length,
+    warned: jobs.filter(job => (job.warnings?.length ?? 0) > 0).length,
     next: jobs
       .filter((job): job is BackupJobItem & { nextRun: string } => !job.suspend && job.nextRun !== undefined)
       .sort((a, b) => Date.parse(a.nextRun) - Date.parse(b.nextRun))[0],

@@ -5,7 +5,7 @@
 // else the newest finished one.
 import { computed, onScopeDispose, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useRouter, type RouteLocationRaw } from 'vue-router'
+import { RouterLink, useRouter, type RouteLocationRaw } from 'vue-router'
 import { live } from '@/api/api'
 import { ApiError } from '@/api/runtime'
 import type { BackupJobItem } from '@/api/types'
@@ -20,7 +20,7 @@ import Page from '@/ui/Page/Page.vue'
 import PageHeader from '@/ui/PageHeader/PageHeader.vue'
 import Table, { type TableColumn, type TableSort } from '@/ui/Table/Table.vue'
 import { formatAge, formatDateTime } from '@/ui/format'
-import { runTone } from '../backupjobs'
+import { knownType, repositoryRoute, runTone } from '../backupjobs'
 import { messages } from './messages'
 import { reason } from '../../repositories/repository'
 
@@ -68,8 +68,6 @@ const columns = computed((): TableColumn[] => [
 
 const detail = (job: BackupJobItem): RouteLocationRaw => ({ name: 'backupjob-detail', params: { namespace: job.namespace, name: job.name } })
 const open = (job: BackupJobItem): void => { void router.push(detail(job)) }
-/** The job's repository, `namespace/name`, as the repository page's route. */
-const repository = (ref: string): RouteLocationRaw => { const [namespace = '', name = ''] = ref.split('/'); return { name: 'repository-detail', params: { namespace, name } } }
 </script>
 
 <template>
@@ -106,6 +104,11 @@ const repository = (ref: string): RouteLocationRaw => { const [namespace = '', n
             <Badge variant="danger" dot>{{ t('backupjobs.job.invalidConfig') }}</Badge>
             <span class="config-error__message">{{ row.configError }}</span>
           </span>
+          <!-- A warning does not stop the job; the badge says what, the line with which other jobs. -->
+          <span v-for="warning in row.warnings ?? []" :key="warning.code" class="config-error" :data-warning="warning.code">
+            <Badge variant="warning" dot>{{ t(`backupjobs.job.warnings.${warning.code}`, t('backupjobs.job.warnings.other')) }}</Badge>
+            <span class="config-error__message">{{ warning.jobs?.length ? t('backupjobs.list.sharedWith', { jobs: warning.jobs.join(', ') }) : warning.message }}</span>
+          </span>
         </template>
         <template #cell-lastRun="{ row }">
           <span v-if="row.lastRun" class="run">
@@ -114,9 +117,11 @@ const repository = (ref: string): RouteLocationRaw => { const [namespace = '', n
           </span>
           <span v-else class="never">{{ t('backupjobs.list.never') }}</span>
         </template>
-        <template #cell-type="{ row }"><Badge v-if="row.type">{{ t(`backupjobs.job.types.${row.type}`) }}</Badge></template>
-        <!-- A long reference breaks after the namespace, never inside a name. -->
-        <template #cell-repositoryRef="{ row }"><RouterLink :to="repository(row.repositoryRef)" class="ref"><template v-for="(part, index) in row.repositoryRef.split('/')" :key="index"><template v-if="index > 0">/<wbr></template><span>{{ part }}</span></template></RouterLink></template>
+        <template #cell-type="{ row }"><Badge v-if="knownType(row.type)">{{ t(`backupjobs.job.types.${row.type}`) }}</Badge></template>
+        <!-- A long reference breaks after the namespace, never inside a name; an invalid config's reference may name no repository to link. -->
+        <template #cell-repositoryRef="{ row }">
+          <component :is="repositoryRoute(row.repositoryRef) ? RouterLink : 'span'" :to="repositoryRoute(row.repositoryRef)" class="ref"><template v-for="(part, index) in row.repositoryRef.split('/')" :key="index"><template v-if="index > 0">/<wbr></template><span>{{ part }}</span></template></component>
+        </template>
         <template #cell-schedule="{ row }"><code>{{ row.schedule }}</code></template>
         <template #cell-nextRun="{ row }">
           <Badge v-if="row.suspend" variant="warning">{{ t('backupjobs.job.suspended') }}</Badge>

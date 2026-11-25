@@ -11,7 +11,7 @@ export const messages = {
         storageClass: 'Staging storage class',
         storageClassHint: 'For the staging PVC of jobs that name none of their own. Empty uses the cluster\'s default storage class.',
         retention: 'Default retention',
-        retentionHint: 'Prefilled as the restic forget policy of new backup jobs; existing jobs keep their own. Empty or 0 keeps that interval unbounded.',
+        retentionHint: 'Prefilled as the restic forget policy of new backup jobs; existing jobs keep their own. An empty or 0 interval takes its default: last 1, daily 7, weekly 4, monthly 12.',
         retentionCleared: 'The default retention is removed on save: new backup jobs start without one. Existing jobs keep their own.',
         removeRetention: 'Remove default retention',
         keepRetention: 'Keep default retention',
