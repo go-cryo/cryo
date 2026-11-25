@@ -138,14 +138,17 @@ useAgentAction(deleteHost, () => remove())
     <Dialog v-model="confirming" variant="danger" size="sm" :persistent="deleting"
       :title="blocked ? t('hosts.detail.blockedTitle', { name }) : t('hosts.detail.deleteTitle', { name })"
       :description="blocked ? undefined : t('hosts.detail.deleteDescription', { id })">
-      <div v-if="blocked" class="blocked">
-        <p>{{ referencing.length > 0 ? t('hosts.detail.blockedDescription', referencing.length) : t('hosts.detail.blockedUnlisted') }}</p>
-        <ul v-if="referencing.length > 0">
-          <li v-for="repository in referencing" :key="repository.id">
-            <RouterLink :to="repositoryRoute(repository)"><code>{{ repository.id }}</code></RouterLink>
-          </li>
-        </ul>
-      </div>
+      <!-- A slot only while blocked: an empty default slot would still draw the dialog's body. -->
+      <template v-if="blocked" #default>
+        <div class="blocked">
+          <p>{{ referencing.length > 0 ? t('hosts.detail.blockedDescription', referencing.length) : t('hosts.detail.blockedUnlisted') }}</p>
+          <ul v-if="referencing.length > 0">
+            <li v-for="repository in referencing" :key="repository.id">
+              <RouterLink :to="repositoryRoute(repository)"><code>{{ repository.id }}</code></RouterLink>
+            </li>
+          </ul>
+        </div>
+      </template>
       <template #actions>
         <Button v-if="blocked" @click="confirming = false">{{ t('ui.close') }}</Button>
         <template v-else>
