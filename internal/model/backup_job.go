@@ -63,12 +63,41 @@ type BackupJob struct {
 	NextRun         *time.Time      `json:"nextRun,omitempty"`
 }
 
-// RetentionPolicy is restic's forget policy; zero keeps that interval unbounded.
+// RetentionPolicy is restic's forget policy as a job stores it; an interval that is zero (or a policy
+// that is nil) keeps DefaultRetention's value for it, see Effective.
 type RetentionPolicy struct {
 	KeepLast    int `json:"keepLast,omitempty" yaml:"keepLast,omitempty"`
 	KeepDaily   int `json:"keepDaily,omitempty" yaml:"keepDaily,omitempty"`
 	KeepWeekly  int `json:"keepWeekly,omitempty" yaml:"keepWeekly,omitempty"`
 	KeepMonthly int `json:"keepMonthly,omitempty" yaml:"keepMonthly,omitempty"`
+}
+
+// DefaultRetention is the policy of every interval a job leaves unset: the defaults the worker scripts
+// have always applied (hack/backup/restic-*.sh, ${KEEP_LAST:-1} and so on), so a job keeps the history it
+// kept before the controller passed every interval.
+var DefaultRetention = RetentionPolicy{KeepLast: 1, KeepDaily: 7, KeepWeekly: 4, KeepMonthly: 12}
+
+// Effective is the policy the worker applies: every interval above zero as given, every other one from
+// DefaultRetention. A nil policy is DefaultRetention.
+func (p *RetentionPolicy) Effective() RetentionPolicy {
+	effective := DefaultRetention
+	if p == nil {
+		return effective
+	}
+	for _, keep := range []struct {
+		given     int
+		effective *int
+	}{
+		{p.KeepLast, &effective.KeepLast},
+		{p.KeepDaily, &effective.KeepDaily},
+		{p.KeepWeekly, &effective.KeepWeekly},
+		{p.KeepMonthly, &effective.KeepMonthly},
+	} {
+		if keep.given > 0 {
+			*keep.effective = keep.given
+		}
+	}
+	return effective
 }
 
 // PostgresConfig is the database a psql job dumps. Password is write-only: it goes into the job's

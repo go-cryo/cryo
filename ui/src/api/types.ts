@@ -18,6 +18,7 @@ export interface BackupJobItem {
   repositoryRef: string
   image?: string
   retention?: Retention
+  effectiveRetention: Retention
   deadlineSeconds?: number
   psql?: PostgresConfigItem
   s3?: S3ConfigItem

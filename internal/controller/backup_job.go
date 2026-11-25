@@ -35,6 +35,9 @@ type BackupJobItem struct {
 	RepositoryRef string              `json:"repositoryRef"`
 	Image         string              `json:"image,omitempty"`
 	Retention     *Retention          `json:"retention,omitempty"`
+	// EffectiveRetention is the policy the worker forgets with: retention's intervals above zero, every
+	// other one at its default. Read only; an interval absent from retention is a default.
+	EffectiveRetention Retention `json:"effectiveRetention"`
 	// DeadlineSeconds overrides the settings' jobDeadlineSeconds for this job's worker; absent uses it.
 	DeadlineSeconds *int64              `json:"deadlineSeconds,omitempty"`
 	Postgres        *PostgresConfigItem `json:"psql,omitempty"`
@@ -49,7 +52,8 @@ type BackupJobItem struct {
 	ConfigError string `json:"configError,omitempty"`
 }
 
-// Retention is restic's forget policy; zero or absent keeps that interval unbounded.
+// Retention is restic's forget policy as a job stores it; an absent or zero interval takes the default
+// (keep last 1, daily 7, weekly 4, monthly 12), so no retention at all means exactly those defaults.
 type Retention struct {
 	KeepLast    int `json:"keepLast,omitempty" check:"gte=0"`
 	KeepDaily   int `json:"keepDaily,omitempty" check:"gte=0"`
@@ -145,8 +149,8 @@ type CreateBackupJobPayload struct {
 
 // UpdateBackupJobPayload changes a backup job; an absent or empty value keeps the current one, a given
 // config block replaces the stored one. clearImage, clearRetention and clearDeadlineSeconds remove the
-// job's override, so the controller's default image, the worker image's default retention (keep last 1,
-// daily 7, weekly 4, monthly 12; the settings' defaultRetention only prefills new jobs) or the settings'
+// job's override, so the controller's default image, the default retention (keep last 1, daily 7,
+// weekly 4, monthly 12; the settings' defaultRetention only prefills new jobs) or the settings'
 // jobDeadlineSeconds apply again; a clear flag and a value for the same field are refused.
 type UpdateBackupJobPayload struct {
 	Schedule             string                 `json:"schedule,omitempty"`
@@ -203,7 +207,7 @@ func (c *backupJobController) declarations() []livewire.Declaration {
 			Handle: validated(c.create),
 		}),
 		livewire.NewMutation("updateBackupJob", http.MethodPut, "/backupjobs/{namespace}/{name}", &livewire.MutationOptions[ObjectParameters, UpdateBackupJobPayload, BackupJobItem]{
-			Description: "Changes the values of a backup job that the body carries and reschedules it; an absent or empty value keeps the current one, clearImage, clearRetention and clearDeadlineSeconds remove that override, so the default image, the worker's default retention (keep last 1, daily 7, weekly 4, monthly 12) or the settings' jobDeadlineSeconds apply.",
+			Description: "Changes the values of a backup job that the body carries and reschedules it; an absent or empty value keeps the current one, clearImage, clearRetention and clearDeadlineSeconds remove that override, so the default image, the default retention (keep last 1, daily 7, weekly 4, monthly 12) or the settings' jobDeadlineSeconds apply.",
 			Check:       authorization.IsUser(), Effect: livewire.Upserts("backupJobs"),
 			Handle: validated(c.update),
 		}),
@@ -317,6 +321,8 @@ func toBackupJobItem(job *model.BackupJob) BackupJobItem {
 		NextRun:         job.NextRun,
 		ConfigError:     job.ConfigError,
 	}
+	effective := job.Retention.Effective()
+	item.EffectiveRetention = *toRetention(&effective)
 	if job.Postgres != nil {
 		item.Postgres = &PostgresConfigItem{
 			Hostname:                job.Postgres.Hostname,

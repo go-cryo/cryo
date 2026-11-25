@@ -3,7 +3,8 @@ import type { BackupJobItem } from '@/api/types'
 import { overview } from './overview'
 
 const job = (name: string, extra: Partial<BackupJobItem> = {}): BackupJobItem => ({
-  id: `ns/${name}`, name, namespace: 'ns', type: 's3', schedule: '0 3 * * *', suspend: false, repositoryRef: 'ns/repo', createdAt: '2026-11-01T00:00:00Z', ...extra,
+  id: `ns/${name}`, name, namespace: 'ns', type: 's3', schedule: '0 3 * * *', suspend: false, repositoryRef: 'ns/repo', createdAt: '2026-11-01T00:00:00Z',
+  effectiveRetention: { keepLast: 1, keepDaily: 7, keepWeekly: 4, keepMonthly: 12 }, ...extra,
 })
 const run = (status: 'Running' | 'Succeeded' | 'Failed') => ({ id: 'ns/run', jobName: 'x', namespace: 'ns', name: 'run', status })
 

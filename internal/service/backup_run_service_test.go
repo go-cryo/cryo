@@ -92,8 +92,8 @@ func TestS3Worker(t *testing.T) {
 	if reference := env["S3_SECRET_KEY"].ValueFrom.SecretKeyRef; reference.Name != "keys" || reference.Key != "secret" {
 		t.Errorf("S3_SECRET_KEY from %s/%s, want keys/secret", reference.Name, reference.Key)
 	}
-	if _, found := env["KEEP_LAST"]; found {
-		t.Error("a job without retention set KEEP_LAST")
+	if env["KEEP_LAST"].Value != "1" || env["KEEP_MONTHLY"].Value != "12" {
+		t.Errorf("a job without retention got KEEP_LAST %q, KEEP_MONTHLY %q, want the defaults 1 and 12", env["KEEP_LAST"].Value, env["KEEP_MONTHLY"].Value)
 	}
 	if staged.volume != model.StagingVolumePVC || staged.size.String() != defaultStagingSize {
 		t.Errorf("staging %s %s, want a pvc of the default size", staged.volume, staged.size.String())

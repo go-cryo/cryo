@@ -2,6 +2,8 @@ import { describe, expect, test } from 'bun:test'
 import type { BackupJobItem } from '@/api/types'
 import { chooseS3Credentials, clearOverride, createPayload, emptyDraft, hasOverride, jobFields } from './fields'
 
+const defaultRetention = { keepLast: 1, keepDaily: 7, keepWeekly: 4, keepMonthly: 12 }
+
 describe('createPayload', () => {
   test('sends the chosen type block only and leaves empty values out', () => {
     const draft = emptyDraft()
@@ -41,7 +43,7 @@ describe('chooseS3Credentials', () => {
 describe('jobFields', () => {
   test('carries the full block of the type so an update replaces it unchanged', () => {
     const job: BackupJobItem = {
-      id: 'ns/b', name: 'b', namespace: 'ns', type: 's3', schedule: '@daily', suspend: false, repositoryRef: 'ns/repo', createdAt: '2026-11-25T00:00:00Z',
+      id: 'ns/b', name: 'b', namespace: 'ns', type: 's3', schedule: '@daily', suspend: false, repositoryRef: 'ns/repo', createdAt: '2026-11-25T00:00:00Z', effectiveRetention: defaultRetention,
       s3: { endpoint: 'e', bucket: 'b', credentialsSecretRef: { name: 'c', accessKeyKey: 'a', secretKeyKey: 's' }, stagingSize: '2Gi' },
     }
     expect(jobFields(job)).toEqual({
@@ -55,7 +57,7 @@ describe('jobFields', () => {
 
 describe('overrides', () => {
   const job: BackupJobItem = {
-    id: 'ns/db', name: 'db', namespace: 'ns', type: 'pvc', schedule: '@daily', suspend: false, repositoryRef: 'ns/repo', createdAt: '2026-11-25T00:00:00Z',
+    id: 'ns/db', name: 'db', namespace: 'ns', type: 'pvc', schedule: '@daily', suspend: false, repositoryRef: 'ns/repo', createdAt: '2026-11-25T00:00:00Z', effectiveRetention: defaultRetention,
     image: 'worker:1', deadlineSeconds: 600, retention: { keepDaily: 7 }, pvc: { claimName: 'data' },
   }
 

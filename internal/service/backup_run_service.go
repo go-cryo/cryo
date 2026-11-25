@@ -455,25 +455,16 @@ func repositoryEnvironment(resticRepository *model.ResticRepository) []corev1.En
 	}
 }
 
+// retentionEnvironment passes the job's effective policy, every interval, so the worker never falls back
+// to defaults of its own: what the API shows as the effective retention is what the worker applies.
 func retentionEnvironment(retention *model.RetentionPolicy) []corev1.EnvVar {
-	if retention == nil {
-		return nil
+	effective := retention.Effective()
+	return []corev1.EnvVar{
+		{Name: "KEEP_LAST", Value: strconv.Itoa(effective.KeepLast)},
+		{Name: "KEEP_DAILY", Value: strconv.Itoa(effective.KeepDaily)},
+		{Name: "KEEP_WEEKLY", Value: strconv.Itoa(effective.KeepWeekly)},
+		{Name: "KEEP_MONTHLY", Value: strconv.Itoa(effective.KeepMonthly)},
 	}
-	var environment []corev1.EnvVar
-	for _, keep := range []struct {
-		name  string
-		value int
-	}{
-		{"KEEP_LAST", retention.KeepLast},
-		{"KEEP_DAILY", retention.KeepDaily},
-		{"KEEP_WEEKLY", retention.KeepWeekly},
-		{"KEEP_MONTHLY", retention.KeepMonthly},
-	} {
-		if keep.value > 0 {
-			environment = append(environment, corev1.EnvVar{Name: keep.name, Value: strconv.Itoa(keep.value)})
-		}
-	}
-	return environment
 }
 
 // backupRunMetrics count the runs per type and outcome and time them (MET-006).
