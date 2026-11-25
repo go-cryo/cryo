@@ -79,7 +79,7 @@ const hostDetail = (hostRef: string) => ({ name: 'host-detail', params: refParam
           </template>
           <template #cell-url="{ row }"><code class="url">{{ row.url }}</code></template>
           <template #empty>
-            <EmptyState :title="t('repositories.list.noMatchTitle')" :description="t('repositories.list.noMatchDescription', { search })">
+            <EmptyState :title="t('repositories.list.noMatch', { search })">
               <template #action><Button @click="search = ''">{{ t('ui.clearSearch') }}</Button></template>
             </EmptyState>
           </template>

@@ -12,8 +12,7 @@ export const messages = {
         loadFailed: 'Could not read the repositories.',
         emptyTitle: 'No repositories yet',
         emptyDescription: 'A repository is a restic repository at a path on a host. Backup jobs write their snapshots into one.',
-        noMatchTitle: 'No repositories match',
-        noMatchDescription: 'Nothing matches "{search}".',
+        noMatch: 'No repository matches "{search}"',
         legacy: 'own URL',
         types: { s3: 'S3', sftp: 'SFTP', rest: 'REST', local: 'Local' },
         columns: {

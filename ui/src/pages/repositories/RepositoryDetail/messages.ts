@@ -8,7 +8,7 @@ export const messages = {
         edit: 'Edit',
         delete: 'Delete',
         notFound: 'This repository does not exist',
-        notFoundHint: 'It was deleted, or the address is wrong.',
+        notFoundHint: 'It may have been deleted, or the link is wrong.',
         loadFailed: 'Could not read the repository.',
         types: { s3: 'S3', sftp: 'SFTP', rest: 'REST', local: 'Local' },
         details: 'Details',

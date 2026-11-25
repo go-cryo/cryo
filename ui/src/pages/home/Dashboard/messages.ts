@@ -31,7 +31,7 @@ export const messages = {
           emptyHint: 'A backup job dumps a PostgreSQL database, an S3 bucket or a PVC into a restic repository on a schedule.',
           add: 'Add backup job',
         },
-        type: { psql: 'PostgreSQL', s3: 'S3', pvc: 'PVC' },
+        type: { psql: 'PostgreSQL', s3: 'S3 bucket', pvc: 'PVC' },
         status: { Running: 'Running', Succeeded: 'Succeeded', Failed: 'Failed' },
       },
     },

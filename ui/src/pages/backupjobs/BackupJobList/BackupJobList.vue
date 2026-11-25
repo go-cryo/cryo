@@ -73,7 +73,7 @@ const repository = (ref: string): RouteLocationRaw => { const [namespace = '', n
 
 <template>
   <Page data-page="backupjobs.list" width="full">
-    <PageHeader :title="t('backupjobs.list.title')" :subtitle="jobs.data.value ? t('backupjobs.list.subtitle', { n: all.length }, all.length) : undefined">
+    <PageHeader :title="t('backupjobs.list.title')" :subtitle="all.length > 0 ? t('backupjobs.list.subtitle', { n: all.length }, all.length) : undefined">
       <template #actions>
         <Button variant="primary" :to="{ name: 'backupjob-add' }">
           <template #icon><Icon name="plus" /></template>{{ t('backupjobs.list.add') }}
@@ -113,7 +113,7 @@ const repository = (ref: string): RouteLocationRaw => { const [namespace = '', n
           <Badge v-else variant="warning">{{ t('backupjobs.list.unscheduled') }}</Badge>
         </template>
         <template #empty>
-          <EmptyState :title="t('backupjobs.list.noMatch')">
+          <EmptyState :title="t('backupjobs.list.noMatch', { search })">
             <template #action><Button @click="search = ''">{{ t('ui.clearSearch') }}</Button></template>
           </EmptyState>
         </template>
