@@ -217,7 +217,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Changelog
-        uses: scottbrenner/generate-changelog-action@master
+        uses: scottbrenner/generate-changelog-action@86f1ead6320a57fc5c7b0faf34cd1773572e1537 # master of 09.10.2021, newer than its last tag v1.3.3; a moved branch must not run in the release job
         id: changelog
         env:
           REPO: ${{ github.repository }}
