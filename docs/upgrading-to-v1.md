@@ -327,7 +327,7 @@ bottom. With both logins off there is no sign-out.
   snapshot ID included.
 - **One run per backup job at a time**, like the CronJob's `concurrencyPolicy: Forbid`: a second trigger
   is a 409, a schedule that fires while the previous run goes on skips (`backup.skipped` on the
-  `backup.run` event). Before, two triggers in the same second shared a run name and the second failed.
+  `backup.run` event, outcome success, no alert mail; a stuck run fails at its worker deadline and alerts then). Before, two triggers in the same second shared a run name and the second failed.
 - **A run that failed before its worker Job existed** (a pvc run in its snapshot phase) stays in the run
   history as Failed; before, it vanished from the list. Such runs are kept in memory, the newest per job.
 - **A forbidden worker Job patch is named**: when the controller's role lacks `patch` on `batch/jobs`,

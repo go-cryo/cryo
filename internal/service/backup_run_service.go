@@ -96,13 +96,13 @@ func (s *BackupRunService) Execute(ctx context.Context, job *model.BackupJob, ru
 
 	// The active run is never changed after SetActive: readers may hold it while the run goes on. One run
 	// per job at a time, as the CronJob's concurrencyPolicy Forbid that cryo replaces: a schedule that
-	// fires while the previous run goes on skips.
+	// fires while the previous run goes on skips. The skip is a decision, not a failure (LOG-011): no
+	// failure outcome, no mail. A stuck active run fails at its worker deadline and alerts then.
 	if !s.runs.SetActive(&model.BackupRun{
 		JobName: job.Name, Namespace: job.Namespace, Name: runName, Status: model.BackupRunStatusRunning, StartTime: &started,
 	}) {
-		err := fmt.Errorf("backup job %s/%s has a run in progress: %w", job.Namespace, job.Name, model.ErrInProgress)
-		event.String("backup.skipped", "run_in_progress").Failure(err)
-		return nil, err
+		event.String("backup.skipped", "run_in_progress").Success()
+		return nil, fmt.Errorf("backup job %s/%s has a run in progress: %w", job.Namespace, job.Name, model.ErrInProgress)
 	}
 	err := s.execute(wideevent.NewContext(ctx, event), job, runName)
 	ended := time.Now()

@@ -468,7 +468,11 @@ func TestBackupRunServiceExecuteSkipsWhileAnotherRunIsActive(t *testing.T) {
 	if len(fixture.failedRuns) != 0 {
 		t.Errorf("OnRunFailed got %v for a skipped run", fixture.failedRuns)
 	}
-	if fields := fixture.events.only(t); fields["backup"].(map[string]any)["skipped"] != "run_in_progress" {
+	fields := fixture.events.only(t)
+	if fields["backup"].(map[string]any)["skipped"] != "run_in_progress" {
 		t.Errorf("event %v, want backup.skipped run_in_progress", fields)
+	}
+	if fields["outcome"] != "success" || fields["error"] != nil {
+		t.Errorf("event outcome %v, error %v; a skip is no failure", fields["outcome"], fields["error"])
 	}
 }
