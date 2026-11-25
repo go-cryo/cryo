@@ -151,6 +151,45 @@ func TestEveryAnswerCarriesTheSecurityHeaders(t *testing.T) {
 	}
 }
 
+// A request a browser marks cross-site is refused before the authentication sees it; same-origin,
+// same-site and non-browser requests reach it (401 here: the test server has no user).
+func TestAPIRefusesCrossSiteRequests(t *testing.T) {
+	t.Parallel()
+	fixture := newTestServer(t, false)
+	for site, want := range map[string]int{"cross-site": http.StatusForbidden, "same-origin": http.StatusUnauthorized, "same-site": http.StatusUnauthorized, "none": http.StatusUnauthorized} {
+		require.Equal(t, want, fixture.serveWith("/api/v1/items", site).Code, site)
+	}
+	require.Equal(t, http.StatusUnauthorized, fixture.serve("/api/v1/items").Code, "a client that is no browser")
+	require.Equal(t, http.StatusOK, fixture.serveWith("/api/health", "cross-site").Code, "the probes are no API request")
+}
+
+// serveWith serves a GET of target that a browser marked with Sec-Fetch-Site site.
+func (s *testServer) serveWith(target, site string) *httptest.ResponseRecorder {
+	request := httptest.NewRequestWithContext(context.Background(), http.MethodGet, target, nil)
+	request.Header.Set("Sec-Fetch-Site", site)
+	response := httptest.NewRecorder()
+	s.Engine.ServeHTTP(response, request)
+	return response
+}
+
+// The socket refuses a foreign Origin, so a cross-site page cannot open it either.
+func TestSocketRefusesAForeignOrigin(t *testing.T) {
+	t.Parallel()
+	fixture := newTestServer(t, false)
+	httpServer := httptest.NewServer(fixture.Engine)
+	t.Cleanup(httpServer.Close)
+
+	url := "ws" + strings.TrimPrefix(httpServer.URL, "http") + "/api/v1/socket"
+	connection, response, err := websocket.DefaultDialer.DialContext(t.Context(), url, http.Header{"Origin": {"https://attacker.example"}})
+	if connection != nil {
+		_ = connection.Close() // the dial must fail; close what a wrong answer opened
+	}
+	require.Error(t, err)
+	require.NotNil(t, response)
+	defer response.Body.Close()
+	require.Equal(t, http.StatusForbidden, response.StatusCode)
+}
+
 func TestSocketWithoutSessionCloses4401(t *testing.T) {
 	t.Parallel()
 	fixture := newTestServer(t, false)

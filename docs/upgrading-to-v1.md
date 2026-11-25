@@ -319,6 +319,10 @@ and `Referrer-Policy: same-origin`.
 **Change:** the UI can no longer be embedded in a frame of another page (a portal or dashboard); link to
 it instead. An Ingress that sets its own CSP must not loosen these.
 
+An API request that a browser marks `Sec-Fetch-Site: cross-site` answers 403 `forbidden`: a link on a
+foreign page can no longer start a restic check or snapshot read with the operator's session. Scripts and
+other clients that are no browser send no such header and are not affected.
+
 ## Controller restarts
 
 Backups run as Kubernetes Jobs, so a run outlives a controller restart (an upgrade, an eviction, a

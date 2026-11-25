@@ -97,7 +97,7 @@ func New(options *Options) (*Server, error) {
 	})
 	authginadapter.RegisterRoutes(router, options.Authentication.Routes())
 
-	api := router.Group("", authginadapter.Middleware(options.Authentication.Middleware), liftWriteDeadline(basePath))
+	api := router.Group("", refuseCrossSite, authginadapter.Middleware(options.Authentication.Middleware), liftWriteDeadline(basePath))
 	if err := ginadapter.RegisterRoutes(api, &ginadapter.Options{Engine: options.Engine}); err != nil {
 		return nil, fmt.Errorf("register API routes: %w", err)
 	}
@@ -124,6 +124,17 @@ func securityHeaders(ginContext *gin.Context) {
 	header.Set("X-Frame-Options", "DENY") // frame-ancestors for browsers without CSP level 2
 	header.Set("X-Content-Type-Options", "nosniff")
 	header.Set("Referrer-Policy", "same-origin")
+	ginContext.Next()
+}
+
+// refuseCrossSite answers an API request a browser marks as sent by another site with 403: a top-level
+// navigation from a foreign page carries the session cookie (SameSite Lax), and the API's GETs run restic.
+// Clients that are no browser send no Sec-Fetch-Site and pass. The socket checks its Origin itself.
+func refuseCrossSite(ginContext *gin.Context) {
+	if ginContext.GetHeader("Sec-Fetch-Site") == "cross-site" {
+		ginContext.AbortWithStatusJSON(http.StatusForbidden, livewire.ErrorBody{Code: livewire.CodeForbidden, Message: "cross-site requests are refused"})
+		return
+	}
 	ginContext.Next()
 }
 
