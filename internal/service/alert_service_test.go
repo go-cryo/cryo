@@ -60,6 +60,42 @@ func TestOverdueSince(t *testing.T) {
 }
 
 // smtpServer is a fake SMTP server that answers MAIL with 451 while reject is set.
+func TestJudgeOverdue(t *testing.T) {
+	daily, err := cron.ParseStandard("40 3 * * *")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := at("2026-09-23 12:00")
+	due := at("2026-09-23 03:40") // the latest due time at least 6 h ago
+	tests := []struct {
+		name        string
+		lastSuccess time.Time
+		live        bool
+		alerted     time.Time
+		want        overdueVerdict
+	}{
+		{"succeeded after the due time", at("2026-09-23 03:47"), false, time.Time{}, overdueNot},
+		{"missed the due time", at("2026-09-22 03:47"), false, time.Time{}, overdueAlert},
+		{"missed it and was alerted for it", at("2026-09-22 03:47"), false, due, overdueAlerted},
+		{"missed it and was alerted for the day before", at("2026-09-21 03:47"), false, at("2026-09-22 03:40"), overdueAlert},
+		{"late with a live run", at("2026-09-22 03:47"), true, time.Time{}, overdueRunning},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			gotDue, verdict := judgeOverdue(&overdueFacts{
+				schedule: daily, created: at("2026-09-01 00:00"), lastSuccess: test.lastSuccess, live: test.live,
+				alerted: test.alerted, now: now, after: 6 * time.Hour,
+			})
+			if verdict != test.want {
+				t.Errorf("verdict %d, want %d", verdict, test.want)
+			}
+			if verdict != overdueRunning && !gotDue.Equal(due) {
+				t.Errorf("due %s, want %s", gotDue, due)
+			}
+		})
+	}
+}
+
 type smtpServer struct {
 	*mailtest.SMTPServer
 	reject atomic.Bool
@@ -203,7 +239,7 @@ func TestAlertServiceCheckOverdueAlertsOnceAndRetriesFailedSends(t *testing.T) {
 	now := at("2026-09-23 12:00")
 
 	server.reject.Store(true)
-	alerts.checkOverdue(context.Background(), now)
+	alerts.sendOverdueDigest(context.Background(), now)
 	if len(server.Messages()) != 0 {
 		t.Fatal("a rejected mail counted as sent")
 	}
@@ -212,8 +248,8 @@ func TestAlertServiceCheckOverdueAlertsOnceAndRetriesFailedSends(t *testing.T) {
 	}
 
 	server.reject.Store(false)
-	alerts.checkOverdue(context.Background(), now)
-	alerts.checkOverdue(context.Background(), now.Add(15*time.Minute))
+	alerts.sendOverdueDigest(context.Background(), now)
+	alerts.sendOverdueDigest(context.Background(), now.Add(15*time.Minute))
 	messages := server.Messages()
 	if len(messages) != 1 {
 		t.Fatalf("got %d mails, want exactly 1 (retry after rejection, then no repeat)", len(messages))
@@ -223,7 +259,7 @@ func TestAlertServiceCheckOverdueAlertsOnceAndRetriesFailedSends(t *testing.T) {
 	}
 
 	// The next day's due time is a new incident and alerts again.
-	alerts.checkOverdue(context.Background(), now.Add(24*time.Hour))
+	alerts.sendOverdueDigest(context.Background(), now.Add(24*time.Hour))
 	if len(server.Messages()) != 2 {
 		t.Errorf("got %d mails, want a second alert for the next missed run", len(server.Messages()))
 	}
@@ -236,7 +272,7 @@ func TestAlertServiceCheckOverdueSkipsARunningJob(t *testing.T) {
 	events := &eventRecorder{}
 	alerts := newTestAlertService(t, repositories, server.mailer(t), events)
 
-	alerts.checkOverdue(context.Background(), at("2026-09-23 12:00"))
+	alerts.sendOverdueDigest(context.Background(), at("2026-09-23 12:00"))
 
 	if messages := server.Messages(); len(messages) != 0 {
 		t.Fatalf("a job with a run in progress was mailed as overdue:\n%s", messages[0].Message.Text)
@@ -263,8 +299,8 @@ func TestAlertServiceCheckOverdueMailsAnInvalidConfigOncePerVersion(t *testing.T
 	alerts := newTestAlertService(t, repositories, server.mailer(t), &eventRecorder{})
 	now := at("2026-09-21 12:00") // the last success was this night, so the job is not overdue
 
-	alerts.checkOverdue(context.Background(), now)
-	alerts.checkOverdue(context.Background(), now.Add(15*time.Minute))
+	alerts.sendOverdueDigest(context.Background(), now)
+	alerts.sendOverdueDigest(context.Background(), now.Add(15*time.Minute))
 	messages := server.Messages()
 	if len(messages) != 1 {
 		t.Fatalf("got %d mails, want one for the invalid config", len(messages))
@@ -279,13 +315,13 @@ func TestAlertServiceCheckOverdueMailsAnInvalidConfigOncePerVersion(t *testing.T
 	if _, err := configMaps.Update(context.Background(), configMap, metav1.UpdateOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	alerts.checkOverdue(context.Background(), now.Add(30*time.Minute))
+	alerts.sendOverdueDigest(context.Background(), now.Add(30*time.Minute))
 	if len(server.Messages()) != 2 {
 		t.Errorf("got %d mails, want a second one for the new, still invalid config version", len(server.Messages()))
 	}
 
 	// Never scheduled, the job also turns overdue: the digest names it.
-	alerts.checkOverdue(context.Background(), at("2026-09-22 12:00"))
+	alerts.sendOverdueDigest(context.Background(), at("2026-09-22 12:00"))
 	if messages := server.Messages(); len(messages) != 3 || !strings.Contains(messages[2].Message.Subject, "1 backup(s) overdue") {
 		t.Errorf("got %d mails, want the invalid job's overdue digest", len(messages))
 	}
@@ -298,7 +334,7 @@ func TestAlertServiceCheckOverdueSkipsAnActiveRunWithoutWorkerJob(t *testing.T) 
 	server := newSMTPServer(t)
 	alerts := newTestAlertService(t, repositories, server.mailer(t), &eventRecorder{})
 
-	alerts.checkOverdue(context.Background(), at("2026-09-23 12:00"))
+	alerts.sendOverdueDigest(context.Background(), at("2026-09-23 12:00"))
 
 	if messages := server.Messages(); len(messages) != 0 {
 		t.Fatalf("a job whose run snapshots its PVC was mailed as overdue:\n%s", messages[0].Message.Text)
@@ -319,7 +355,7 @@ func TestAlertServiceCheckOverdueCountsARunPastItsDeadlineAsDead(t *testing.T) {
 	server := newSMTPServer(t)
 	alerts := newTestAlertService(t, repositories, server.mailer(t), &eventRecorder{})
 
-	alerts.checkOverdue(context.Background(), at("2026-09-23 12:00"))
+	alerts.sendOverdueDigest(context.Background(), at("2026-09-23 12:00"))
 
 	if messages := server.Messages(); len(messages) != 1 || !strings.Contains(messages[0].Message.Text, "ops/cnpg-intranet") {
 		t.Fatalf("got %d mails, want the overdue digest despite the Job stuck for three days", len(messages))
