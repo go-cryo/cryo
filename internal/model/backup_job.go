@@ -178,10 +178,7 @@ func (i *UpdateBackupJobInput) ValidateClears() error {
 // Validate checks the rules of the job's fields that the YAML structure cannot express: the deadline
 // and the staging settings of the psql and s3 blocks. Every problem is a *FieldError.
 func (j *BackupJob) Validate() error {
-	var problems []error
-	if j.DeadlineSeconds != nil && *j.DeadlineSeconds <= 0 {
-		problems = append(problems, &FieldError{Field: "deadlineSeconds", Reason: fmt.Sprintf("must be more than 0 seconds, got %d", *j.DeadlineSeconds)})
-	}
+	problems := []error{validateDeadlineSeconds("deadlineSeconds", j.DeadlineSeconds)}
 	if j.Postgres != nil {
 		problems = append(problems, validateStaging("psql", j.Postgres.StagingVolume, j.Postgres.StagingSize, j.Postgres.StagingStorageClassName)...)
 	}

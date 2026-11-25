@@ -36,12 +36,17 @@ type UpdateSettingsInput struct {
 	ClearDefaultRetention   bool             `json:"clearDefaultRetention,omitempty"`
 }
 
+// validateDeadlineSeconds refuses a deadline of field that is set but not positive; nil is valid.
+func validateDeadlineSeconds(field string, seconds *int64) error {
+	if seconds == nil || *seconds > 0 {
+		return nil
+	}
+	return &FieldError{Field: field, Reason: fmt.Sprintf("must be more than 0 seconds, got %d", *seconds)}
+}
+
 // Validate checks the given values; every problem is a *FieldError.
 func (i *UpdateSettingsInput) Validate() error {
-	var problems []error
-	if i.JobDeadlineSeconds != nil && *i.JobDeadlineSeconds <= 0 {
-		problems = append(problems, &FieldError{Field: "jobDeadlineSeconds", Reason: fmt.Sprintf("must be more than 0 seconds, got %d", *i.JobDeadlineSeconds)})
-	}
+	problems := []error{validateDeadlineSeconds("jobDeadlineSeconds", i.JobDeadlineSeconds)}
 	if i.ClearDefaultRetention && i.DefaultRetention != nil {
 		problems = append(problems, &FieldError{Field: "clearDefaultRetention", Reason: clearConflictReason})
 	}
