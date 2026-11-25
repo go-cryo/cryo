@@ -25,7 +25,8 @@ type ClientOptions struct {
 	KubeconfigPath string
 }
 
-// NewClient builds the clientset; apiserver requests that fail at the transport level are retried.
+// NewClient builds the clientset; apiserver requests that fail at the transport level are retried, and
+// every request made for a unit of work is recorded on its wide event.
 func NewClient(options *ClientOptions) (*Client, error) {
 	if options == nil {
 		return nil, errors.New("kubernetes client: options are required")
@@ -35,6 +36,7 @@ func NewClient(options *ClientOptions) (*Client, error) {
 		return nil, err
 	}
 	config.Wrap(newRetryTransport)
+	config.Wrap(newRecordTransport) // outermost: a recorded duration includes the retries
 	clientSet, err := kubernetes.NewForConfig(config)
 	if err != nil {
 		return nil, fmt.Errorf("create clientset: %w", err)
