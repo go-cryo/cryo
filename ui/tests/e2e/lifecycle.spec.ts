@@ -37,7 +37,8 @@ test('full backup lifecycle with the password login', async ({ page, context, cl
 
   await test.step('add a RustFS host', async () => {
     await nav.getByRole('link', { name: 'Hosts' }).click()
-    await page.getByRole('link', { name: 'Add host' }).click()
+    // first(): the header's link; an empty list repeats it in its empty state.
+    await page.getByRole('link', { name: 'Add host' }).first().click()
     await field('Name').fill(host)
     await field('Namespace').fill(NAMESPACE)
     await field('Base URL').fill(RUSTFS.baseUrl)
@@ -63,7 +64,7 @@ test('full backup lifecycle with the password login', async ({ page, context, cl
 
   await test.step('add an S3 backup job, retention prefilled from the settings', async () => {
     await nav.getByRole('link', { name: 'Backup Jobs' }).click()
-    await page.getByRole('link', { name: 'Add backup job' }).click()
+    await page.getByRole('link', { name: 'Add backup job' }).first().click()
     await field('Name').fill(job)
     await field('Namespace').fill(NAMESPACE)
     await page.getByRole('radio', { name: 'S3 bucket' }).check()
