@@ -33,9 +33,6 @@ const (
 // workerContainerName is the container of the worker pod whose logs a failure carries.
 const workerContainerName = "backup"
 
-// workerUser is the uid and gid of a worker that reads no foreign files: the worker images' USER.
-const workerUser int64 = 65532
-
 // ErrStagingLimitExceeded is a worker pod the kubelet evicted because its WorkerJob.SizeLimitedVolume
 // grew past the volume's sizeLimit.
 var ErrStagingLimitExceeded = errors.New("pod evicted")
@@ -57,8 +54,8 @@ type WorkerJob struct {
 	// run at once with ErrStagingLimitExceeded and fails the Job: a retry would stage the same data and
 	// hit the same limit. Any other eviction keeps the retry.
 	SizeLimitedVolume string
-	// ReadsAnyOwner runs the worker as root with CAP_DAC_OVERRIDE as its only capability, so it reads
-	// files of every owner and mode (a PVC's data); otherwise it runs as workerUser.
+	// ReadsAnyOwner keeps CAP_DAC_OVERRIDE, the worker's only capability, so it reads files of every owner
+	// and mode (a PVC's data).
 	ReadsAnyOwner bool
 }
 
@@ -106,7 +103,7 @@ func newWorkerJob(worker *WorkerJob) *batchv1.Job {
 				Spec: corev1.PodSpec{
 					RestartPolicy:                corev1.RestartPolicyNever,
 					AutomountServiceAccountToken: new(false), // the worker never calls the Kubernetes API
-					SecurityContext:              workerPodSecurity(worker.ReadsAnyOwner),
+					SecurityContext:              &corev1.PodSecurityContext{SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault}},
 					Containers: []corev1.Container{{
 						Name:            workerContainerName,
 						Image:           worker.Image,
@@ -128,30 +125,18 @@ func newWorkerJob(worker *WorkerJob) *batchv1.Job {
 	return job
 }
 
-// workerPodSecurity runs a worker as workerUser, with fsGroup making its staging volume writable, unless
-// it reads files of any owner; every worker gets the runtime's default seccomp profile.
-func workerPodSecurity(readsAnyOwner bool) *corev1.PodSecurityContext {
-	security := &corev1.PodSecurityContext{SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault}}
-	if !readsAnyOwner {
-		security.RunAsNonRoot = new(true)
-		security.RunAsUser = new(workerUser)
-		security.RunAsGroup = new(workerUser)
-		security.FSGroup = new(workerUser)
-		security.FSGroupChangePolicy = new(corev1.FSGroupChangeOnRootMismatch)
-	}
-	return security
-}
-
-// workerContainerSecurity drops every capability and privilege escalation. A worker that reads files of
-// any owner runs as root and keeps CAP_DAC_OVERRIDE: CAP_DAC_READ_SEARCH would do, but Pod Security's
-// baseline level refuses it, and the volume it reads is mounted read-only.
+// workerContainerSecurity runs the worker as root without capabilities or privilege escalation: root, so it
+// owns the staging volume whatever fsGroup support its CSI driver has. A worker that reads files of any
+// owner keeps CAP_DAC_OVERRIDE: CAP_DAC_READ_SEARCH would do, but Pod Security's baseline level refuses
+// it, and the volume it reads is mounted read-only.
 func workerContainerSecurity(readsAnyOwner bool) *corev1.SecurityContext {
 	security := &corev1.SecurityContext{
+		RunAsUser:                new(int64(0)),
+		RunAsNonRoot:             new(false),
 		AllowPrivilegeEscalation: new(false),
 		Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
 	}
 	if readsAnyOwner {
-		security.RunAsUser = new(int64(0))
 		security.Capabilities.Add = []corev1.Capability{"DAC_OVERRIDE"}
 	}
 	return security

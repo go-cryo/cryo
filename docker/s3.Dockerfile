@@ -23,8 +23,4 @@ RUN apk add --no-cache ca-certificates bash curl bzip2 && \
 COPY restic-s3.sh /scripts/restic-s3.sh
 RUN chmod +x /scripts/restic-s3.sh
 
-# Numeric, so runAsNonRoot can verify it; HOME holds restic's cache and mc's configuration.
-ENV HOME=/tmp
-USER 65532:65532
-
 ENTRYPOINT ["/scripts/restic-s3.sh"]

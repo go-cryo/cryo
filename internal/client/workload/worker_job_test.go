@@ -276,7 +276,7 @@ func TestRecordJobFailure(t *testing.T) {
 	}
 }
 
-func TestWorkerPodsRunWithoutPrivileges(t *testing.T) {
+func TestWorkerPodsRunAsRootWithoutPrivileges(t *testing.T) {
 	for _, readsAnyOwner := range []bool{false, true} {
 		pod := newWorkerJob(&WorkerJob{Namespace: "ops", Name: "run", ReadsAnyOwner: readsAnyOwner}).Spec.Template.Spec
 		container := pod.Containers[0].SecurityContext
@@ -286,17 +286,16 @@ func TestWorkerPodsRunWithoutPrivileges(t *testing.T) {
 		if pod.SecurityContext.SeccompProfile == nil || pod.SecurityContext.SeccompProfile.Type != corev1.SeccompProfileTypeRuntimeDefault {
 			t.Errorf("readsAnyOwner %v: seccomp profile %+v, want RuntimeDefault", readsAnyOwner, pod.SecurityContext.SeccompProfile)
 		}
-		if container.AllowPrivilegeEscalation == nil || *container.AllowPrivilegeEscalation || !slices.Equal(container.Capabilities.Drop, []corev1.Capability{"ALL"}) {
-			t.Errorf("readsAnyOwner %v: container security %+v, want no escalation and every capability dropped", readsAnyOwner, container)
+		if *container.RunAsUser != 0 || *container.RunAsNonRoot || *container.AllowPrivilegeEscalation || !slices.Equal(container.Capabilities.Drop, []corev1.Capability{"ALL"}) {
+			t.Errorf("readsAnyOwner %v: container security %+v, want root without escalation and every capability dropped", readsAnyOwner, container)
 		}
+		// CHOWN, FOWNER and the rest stay dropped: only the reader of foreign files keeps one capability.
+		wantAdded := []corev1.Capability(nil)
 		if readsAnyOwner {
-			if *container.RunAsUser != 0 || !slices.Equal(container.Capabilities.Add, []corev1.Capability{"DAC_OVERRIDE"}) || pod.SecurityContext.RunAsNonRoot != nil {
-				t.Errorf("reader of any owner: container %+v, pod %+v, want root with DAC_OVERRIDE only", container, pod.SecurityContext)
-			}
-			continue
+			wantAdded = []corev1.Capability{"DAC_OVERRIDE"}
 		}
-		if !*pod.SecurityContext.RunAsNonRoot || *pod.SecurityContext.RunAsUser != workerUser || *pod.SecurityContext.FSGroup != workerUser || container.Capabilities.Add != nil {
-			t.Errorf("worker: pod %+v, container %+v, want uid and fsGroup %d with no capability", pod.SecurityContext, container, workerUser)
+		if !slices.Equal(container.Capabilities.Add, wantAdded) {
+			t.Errorf("readsAnyOwner %v: added capabilities %v, want %v", readsAnyOwner, container.Capabilities.Add, wantAdded)
 		}
 	}
 }

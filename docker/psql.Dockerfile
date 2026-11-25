@@ -25,8 +25,4 @@ RUN apt update && \
 COPY restic-psql.sh /scripts/restic-psql.sh
 RUN chmod +x /scripts/restic-psql.sh
 
-# Numeric, so runAsNonRoot can verify it; HOME holds restic's cache.
-ENV HOME=/tmp
-USER 65532:65532
-
 ENTRYPOINT ["/scripts/restic-psql.sh"]
