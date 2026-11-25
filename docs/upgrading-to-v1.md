@@ -331,8 +331,7 @@ condition, a finished one whose pods still exist, or a failed v1 Job without its
   failed v0 Job whose pods are gone counts as mailed by v0, so the upgrade sends no flood of old failures.
 - The `-staging` and `-tmp` PVCs of the runs taken up are deleted, and a pvc job's snapshots are pruned
   after a success.
-- The schedule is reconciled every 5 minutes, and a failed ConfigMap read is retried (5 seconds doubling
-  to 5 minutes).
+- Listing the left runs is retried until it succeeds (5 seconds doubling to 5 minutes).
 
 A pvc run that was still taking its VolumeSnapshot (before its worker Job existed) is lost with the old
 process; the next schedule runs the job again.
@@ -393,6 +392,17 @@ Recreate` applies to the rollback too).
 
 ## Fixes
 
+- **A schedule is never silently dropped.** A backup job whose ConfigMap read failed when the informer
+  first reported it got no cron entry until the next edit or restart. The schedule is now reconciled
+  every 5 minutes, and a failed read is retried (5 seconds doubling to 5 minutes).
+- **An invalid backup job config stays visible and alerts.** A GitOps ConfigMap that does not parse or
+  validate (e.g. `stagingVolume: emptyDir` with `stagingStorageClassName`) is listed with `configError`,
+  no `nextRun`, and a trigger answers 409 `conflict`; before, it vanished from the list, the schedule and
+  the overdue check. It is mailed once per config version in the alert digest and reported overdue once
+  it misses its due time.
+- **A repository applied before its host** fails naming the missing host, retries, and initializes once the
+  host appears; a host change re-probes its repositories. Before, it stayed pending for good, and a host's
+  new URL kept the old `ready`.
 - **restic probe instead of a full check.** At start and on every repository change the controller ran
   `restic check`, which exhausted the controller's memory on large repositories. It now runs
   `restic cat config` and initializes the repository only when restic reports none. `restic check` runs
