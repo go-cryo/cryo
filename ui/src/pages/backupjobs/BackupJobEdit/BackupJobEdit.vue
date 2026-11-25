@@ -66,6 +66,10 @@ useAgentAction(updateBackupJob, async (params) => {
     </EmptyState>
     <template v-else>
       <Banner v-if="stale" icon="clock">{{ t('ui.stale') }}</Banner>
+      <Banner v-if="job?.configError" variant="danger" data-config-error>
+        {{ t('backupjobs.edit.invalidConfig') }}
+        <pre class="config-error">{{ job.configError }}</pre>
+      </Banner>
       <DetailForm :form="form" :title="t('backupjobs.edit.card')" action="updateBackupJob" @saved="saved" @cancelled="router.push(detailRoute)">
         <template #default="{ fields, errors, disabled }">
           <BackupJobFields v-if="job" v-model:credentials="credentials" :fields="fields" :type="job.type" :errors="errors" :disabled="disabled" :stored="stored" editing />
@@ -74,3 +78,7 @@ useAgentAction(updateBackupJob, async (params) => {
     </template>
   </Page>
 </template>
+
+<style scoped>
+.config-error { margin: var(--ui-space-2) 0 0; font-size: var(--ui-text-xs); white-space: pre-wrap; overflow-wrap: anywhere; }
+</style>

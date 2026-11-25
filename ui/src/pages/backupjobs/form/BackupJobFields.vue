@@ -183,7 +183,7 @@ const numberOrNull = (value: string | number | null): number | null => (typeof v
       <Field :label="staged.stagingVolume === 'emptyDir' ? label('stagingSizeLimit') : label('stagingSize')" :hint="k('stagingSizeHint')" :error="errors[`${type}.stagingSize`]">
         <Input v-model="staged.stagingSize" :name="`${type}.stagingSize`" autocomplete="off" :disabled="disabled" />
       </Field>
-      <Field v-if="staged.stagingVolume !== 'emptyDir'" :label="label('stagingStorageClassName')" :hint="k('storageClassHint')" :error="errors[`${type}.stagingStorageClassName`]">
+      <Field v-if="staged.stagingVolume !== 'emptyDir' || staged.stagingStorageClassName" :label="label('stagingStorageClassName')" :hint="k('storageClassHint')" :error="errors[`${type}.stagingStorageClassName`]">
         <Input v-model="staged.stagingStorageClassName" :name="`${type}.stagingStorageClassName`" autocomplete="off" :disabled="disabled" />
       </Field>
     </div>

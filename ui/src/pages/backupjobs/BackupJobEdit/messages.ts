@@ -17,6 +17,7 @@ export const messages = {
         notFound: 'This backup job does not exist',
         notFoundHint: 'It may have been deleted, or the link is wrong.',
         toList: 'Back to backup jobs',
+        invalidConfig: 'The stored config of this job is invalid. Fix the field the error names and save:',
       },
     },
   },

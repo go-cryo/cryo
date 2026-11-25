@@ -72,7 +72,7 @@ const source = computed((): [string, string][] => {
   const staging = (block: { stagingVolume?: string; stagingSize?: string; stagingStorageClassName?: string }): [string, string][] => [
     [f('stagingVolume'), t(`backupjobs.job.staging.${block.stagingVolume === 'emptyDir' ? 'emptyDir' : 'pvc'}`)],
     [block.stagingVolume === 'emptyDir' ? f('stagingSizeLimit') : f('stagingSize'), otherwise(block.stagingSize, '1Gi')],
-    ...(block.stagingVolume === 'emptyDir' ? [] : [[f('stagingStorageClassName'), otherwise(block.stagingStorageClassName, t('backupjobs.detail.fromSettings'))] as [string, string]]),
+    ...(block.stagingVolume === 'emptyDir' && !block.stagingStorageClassName ? [] : [[f('stagingStorageClassName'), otherwise(block.stagingStorageClassName, t('backupjobs.detail.fromSettings'))] as [string, string]]),
   ]
   if (value?.psql) {
     const block = value.psql
