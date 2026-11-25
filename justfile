@@ -4,7 +4,11 @@ set shell := ["bash", "-euo", "pipefail", "-c"]
 # Container runtime: docker when installed, podman otherwise (hack/container-runtime.sh).
 
 gotestsum := "go tool gotestsum"
+# Unit coverage counts the statements of internal/ (cmd/, test/ and ui/ are out; no Go file is generated)
+# that any unit test runs: the cmd/controller gates drive the controllers through the HTTP API (TST-010)
+coverage_packages := "./internal/..."
 coverage_excluded := "/cmd/|/test/"
+coverage_minimum := "80"
 # Generated files, committed; generate-check fails when they differ from what generate writes (TCH-003)
 generated := "ui/src/api openapi.yaml"
 
@@ -50,12 +54,12 @@ cluster-down:
 start: cluster-up
 stop: cluster-down
 
-# Unit tests (no cluster), race detector on, coverage reported; the Go test cache replays unchanged packages (TST-014)
+# Unit tests (no cluster), race detector on, fails below the coverage minimum; the Go test cache replays unchanged packages (TST-014)
 test *flags:
     mkdir -p sandbox
-    {{ gotestsum }} --format testname --jsonfile sandbox/unit.json -- -race -coverprofile=sandbox/unit.raw.cover {{ flags }} ./...
+    {{ gotestsum }} --format testname --jsonfile sandbox/unit.json -- -race -coverpkg={{ coverage_packages }} -coverprofile=sandbox/unit.raw.cover {{ flags }} ./...
     grep -v -E '{{ coverage_excluded }}' sandbox/unit.raw.cover > sandbox/unit.cover
-    go tool cover -func=sandbox/unit.cover | awk '/^total:/ { print "coverage " $3 }'
+    go tool cover -func=sandbox/unit.cover | awk -v minimum={{ coverage_minimum }} '/^total:/ { sub("%", "", $3); print "coverage " $3 "% (minimum " minimum "%)"; exit ($3 + 0 < minimum) }'
 
 # Build the controller binary the Go e2e suite runs, with coverage instrumentation
 e2e-build:
@@ -109,5 +113,9 @@ dev: ui-install
     DEV=true go run ./cmd/controller &
     cd ui && bun run dev
 
-# Everything CI runs without a cluster; lint covers the code changed since main until the old packages are rewritten
-check: (lint "--new-from-rev=main") generate-check test vulncheck ui-check
+# Everything CI runs without a cluster (the e2e and ui-e2e jobs need one: just cluster-up, then test-e2e and test-ui)
+check: lint generate-check test vulncheck ui-check gitleaks
+
+# Scan the git history for committed secrets with gitleaks default rules, as CI does
+gitleaks:
+    gitleaks git --redact --no-banner .
