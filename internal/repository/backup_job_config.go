@@ -1,7 +1,6 @@
 package repository
 
 import (
-	"errors"
 	"fmt"
 
 	"github.com/go-cryo/cryo/internal/model"
@@ -25,7 +24,7 @@ type backupJobConfig struct {
 }
 
 // parseBackupJobConfig reads and validates the YAML of a backup job; a config that fails validation
-// wraps model.ErrInvalid and still comes back as far as it parsed.
+// wraps a *model.FieldError (so model.ErrInvalid) and still comes back as far as it parsed.
 func parseBackupJobConfig(data string) (*backupJobConfig, error) {
 	var config backupJobConfig
 	if err := yaml.Unmarshal([]byte(data), &config); err != nil {
@@ -37,30 +36,31 @@ func parseBackupJobConfig(data string) (*backupJobConfig, error) {
 	return &config, nil
 }
 
+// validate answers the first *model.FieldError of the config, named by its YAML key.
 func (c *backupJobConfig) validate() error {
 	switch {
 	case c.Type == "":
-		return errors.New("missing 'type' field")
+		return &model.FieldError{Field: "type", Reason: "is required"}
 	case c.Schedule == "":
-		return errors.New("missing 'schedule' field")
+		return &model.FieldError{Field: "schedule", Reason: "is required"}
 	case c.RepositoryRef == "":
-		return errors.New("missing 'repositoryRef' field")
+		return &model.FieldError{Field: "repositoryRef", Reason: "is required"}
 	}
 	switch c.Type {
 	case model.BackupJobTypePostgres:
 		if c.Postgres == nil {
-			return errors.New("type 'psql' requires 'psql' config block")
+			return &model.FieldError{Field: "psql", Reason: "is required for type psql"}
 		}
 	case model.BackupJobTypeS3:
 		if c.S3 == nil {
-			return errors.New("type 's3' requires 's3' config block")
+			return &model.FieldError{Field: "s3", Reason: "is required for type s3"}
 		}
 	case model.BackupJobTypePVC:
 		if c.PVC == nil {
-			return errors.New("type 'pvc' requires 'pvc' config block")
+			return &model.FieldError{Field: "pvc", Reason: "is required for type pvc"}
 		}
 	default:
-		return fmt.Errorf("unknown backup job type: %s", c.Type)
+		return &model.FieldError{Field: "type", Reason: fmt.Sprintf("unknown backup job type %q, want psql, s3 or pvc", c.Type)}
 	}
 	return nil
 }

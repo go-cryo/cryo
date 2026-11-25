@@ -1,7 +1,7 @@
 package repository
 
 import (
-	"strings"
+	"errors"
 	"testing"
 
 	"github.com/go-cryo/cryo/internal/model"
@@ -104,111 +104,31 @@ pvc:
 	}
 }
 
-func TestParseBackupJobConfigMissingType(t *testing.T) {
-	data := `
-schedule: "0 2 * * *"
-repositoryRef: default/my-repo
-psql:
-  hostname: db.example.com
-`
-	_, err := parseBackupJobConfig(data)
-	if err == nil {
-		t.Fatal("expected error for missing type")
+func TestParseBackupJobConfigNamesTheInvalidField(t *testing.T) {
+	tests := []struct {
+		name      string
+		data      string
+		wantField string
+	}{
+		{"missing type", "schedule: \"0 2 * * *\"\nrepositoryRef: default/my-repo\npsql:\n  hostname: db.example.com\n", "type"},
+		{"missing schedule", "type: psql\nrepositoryRef: default/my-repo\npsql:\n  hostname: db.example.com\n", "schedule"},
+		{"missing repositoryRef", "type: psql\nschedule: \"0 2 * * *\"\npsql:\n  hostname: db.example.com\n", "repositoryRef"},
+		{"psql without its block", "type: psql\nschedule: \"0 2 * * *\"\nrepositoryRef: default/my-repo\n", "psql"},
+		{"s3 without its block", "type: s3\nschedule: \"0 2 * * *\"\nrepositoryRef: default/my-repo\n", "s3"},
+		{"pvc without its block", "type: pvc\nschedule: \"0 2 * * *\"\nrepositoryRef: default/my-repo\n", "pvc"},
+		{"unknown type", "type: mysql\nschedule: \"0 2 * * *\"\nrepositoryRef: default/my-repo\n", "type"},
 	}
-	if !strings.Contains(err.Error(), "type") {
-		t.Errorf("error %q should mention 'type'", err.Error())
-	}
-}
-
-func TestParseBackupJobConfigMissingSchedule(t *testing.T) {
-	data := `
-type: psql
-repositoryRef: default/my-repo
-psql:
-  hostname: db.example.com
-`
-	_, err := parseBackupJobConfig(data)
-	if err == nil {
-		t.Fatal("expected error for missing schedule")
-	}
-	if !strings.Contains(err.Error(), "schedule") {
-		t.Errorf("error %q should mention 'schedule'", err.Error())
-	}
-}
-
-func TestParseBackupJobConfigMissingRepositoryRef(t *testing.T) {
-	data := `
-type: psql
-schedule: "0 2 * * *"
-psql:
-  hostname: db.example.com
-`
-	_, err := parseBackupJobConfig(data)
-	if err == nil {
-		t.Fatal("expected error for missing repositoryRef")
-	}
-	if !strings.Contains(err.Error(), "repositoryRef") {
-		t.Errorf("error %q should mention 'repositoryRef'", err.Error())
-	}
-}
-
-func TestParseBackupJobConfigPSQLWithoutBlock(t *testing.T) {
-	data := `
-type: psql
-schedule: "0 2 * * *"
-repositoryRef: default/my-repo
-`
-	_, err := parseBackupJobConfig(data)
-	if err == nil {
-		t.Fatal("expected error for psql type without psql block")
-	}
-	if !strings.Contains(err.Error(), "psql") {
-		t.Errorf("error %q should mention 'psql'", err.Error())
-	}
-}
-
-func TestParseBackupJobConfigS3WithoutBlock(t *testing.T) {
-	data := `
-type: s3
-schedule: "0 2 * * *"
-repositoryRef: default/my-repo
-`
-	_, err := parseBackupJobConfig(data)
-	if err == nil {
-		t.Fatal("expected error for s3 type without s3 block")
-	}
-	if !strings.Contains(err.Error(), "s3") {
-		t.Errorf("error %q should mention 's3'", err.Error())
-	}
-}
-
-func TestParseBackupJobConfigPVCWithoutBlock(t *testing.T) {
-	data := `
-type: pvc
-schedule: "0 2 * * *"
-repositoryRef: default/my-repo
-`
-	_, err := parseBackupJobConfig(data)
-	if err == nil {
-		t.Fatal("expected error for pvc type without pvc block")
-	}
-	if !strings.Contains(err.Error(), "pvc") {
-		t.Errorf("error %q should mention 'pvc'", err.Error())
-	}
-}
-
-func TestParseBackupJobConfigUnknownType(t *testing.T) {
-	data := `
-type: mysql
-schedule: "0 2 * * *"
-repositoryRef: default/my-repo
-`
-	_, err := parseBackupJobConfig(data)
-	if err == nil {
-		t.Fatal("expected error for unknown type")
-	}
-	if !strings.Contains(err.Error(), "unknown") {
-		t.Errorf("error %q should mention 'unknown'", err.Error())
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			_, err := parseBackupJobConfig(test.data)
+			var fieldError *model.FieldError
+			if !errors.As(err, &fieldError) || !errors.Is(err, model.ErrInvalid) {
+				t.Fatalf("error %v, want a *model.FieldError", err)
+			}
+			if fieldError.Field != test.wantField {
+				t.Errorf("field %q, want %q", fieldError.Field, test.wantField)
+			}
+		})
 	}
 }
 
