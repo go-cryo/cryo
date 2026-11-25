@@ -9,8 +9,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -24,6 +26,7 @@ import (
 	"github.com/stretchr/testify/require"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -105,6 +108,17 @@ type testApplication struct {
 
 func newTestApplication(t *testing.T, passwordLogin bool) *testApplication {
 	t.Helper()
+	return newTestApplicationWith(t, passwordLogin, &testSetup{})
+}
+
+// testSetup changes what a test application starts with.
+type testSetup struct {
+	apiServer func(clientSet *fake.Clientset) // optional: objects and reactors before the start
+	emitter   wideevent.Emitter               // optional: receives the wide events; default discards them
+}
+
+func newTestApplicationWith(t *testing.T, passwordLogin bool, setup *testSetup) *testApplication {
+	t.Helper()
 	configuration := &Configuration{
 		HealthEndpoint:      "/health",
 		DevMode:             true, // the session cookie without Secure: the test server is plain http
@@ -118,9 +132,16 @@ func newTestApplication(t *testing.T, passwordLogin bool) *testApplication {
 		SessionSecretName:   "cryo-session-keys",
 	}
 	clientSet := fakeAPIServer()
+	if setup.apiServer != nil {
+		setup.apiServer(clientSet)
+	}
+	emitter := setup.emitter
+	if emitter == nil {
+		emitter = wideevent.EmitterFunc(func(*wideevent.Event) {})
+	}
 	app, err := newApplication(t.Context(), &applicationOptions{
 		configuration: configuration,
-		emitter:       wideevent.EmitterFunc(func(*wideevent.Event) {}),
+		emitter:       emitter,
 		registry:      prometheus.NewRegistry(),
 		clientSet:     clientSet,
 		dynamicClient: dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
@@ -441,4 +462,79 @@ func TestTheEndOfARunReachesTheLiveJobListWithoutAnInformerEvent(t *testing.T) {
 
 	app.runs.ClearActive(testNamespace, seededJobName, runName)
 	waitFor(`"status":"Succeeded"`)
+}
+
+// eventLog keeps the fields of every emitted wide event.
+type eventLog struct {
+	mutex  sync.Mutex
+	events []map[string]any
+}
+
+func (l *eventLog) Emit(we *wideevent.Event) {
+	l.mutex.Lock()
+	defer l.mutex.Unlock()
+	l.events = append(l.events, we.FieldsMap())
+}
+
+// emitted reports whether an event's fields match.
+func (l *eventLog) emitted(match func(fields map[string]any) bool) bool {
+	l.mutex.Lock()
+	defer l.mutex.Unlock()
+	return slices.ContainsFunc(l.events, match)
+}
+
+// The periodic reconcile is wired: a job whose every read fails, so no informer event schedules it, is
+// scheduled by the reconcile after the start.
+func TestTheReconcileSchedulesAJobItsInformerEventMissed(t *testing.T) {
+	t.Parallel()
+	events := &eventLog{}
+	newTestApplicationWith(t, false, &testSetup{emitter: events, apiServer: func(clientSet *fake.Clientset) {
+		require.NoError(t, clientSet.Tracker().Add(&corev1.ConfigMap{
+			ObjectMeta: metav1.ObjectMeta{Name: "missed", Namespace: testNamespace, Labels: map[string]string{"go-cryo.github.com/config": "true"}},
+			Data:       map[string]string{"config": "type: pvc\nschedule: \"0 1 * * *\"\nrepositoryRef: cryo/pvc\npvc:\n  claimName: data\n"},
+		}))
+		clientSet.PrependReactor("get", "configmaps", func(action clienttesting.Action) (bool, runtime.Object, error) {
+			if action.(clienttesting.GetAction).GetName() == "missed" {
+				return true, nil, apierrors.NewServiceUnavailable("etcd leader changed")
+			}
+			return false, nil, nil
+		})
+	}})
+
+	require.Eventually(t, func() bool {
+		return events.emitted(func(fields map[string]any) bool {
+			schedule, _ := fields["schedule"].(map[string]any)
+			return schedule["scope"] == "all" && schedule["scheduled"] == 1
+		})
+	}, 5*time.Second, 10*time.Millisecond, "no reconcile scheduled the job")
+}
+
+// The host informer is wired: a repository applied before its host initializes once the host appears,
+// long before its own retry (a minute).
+func TestARepositoryInitializesWhenItsHostAppears(t *testing.T) {
+	t.Parallel()
+	events := &eventLog{}
+	app := newTestApplicationWith(t, false, &testSetup{emitter: events})
+	ctx := t.Context()
+	_, err := app.clientSet.CoreV1().Secrets(testNamespace).Create(ctx, &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: "early", Namespace: testNamespace, Labels: map[string]string{"go-cryo.github.com/repository": "true"}},
+		Data:       map[string][]byte{"HOST_REF": []byte("cryo/late"), "PATH": []byte("/early"), "RESTIC_PASSWORD": []byte("secret")},
+	}, metav1.CreateOptions{})
+	require.NoError(t, err)
+	require.Eventually(t, func() bool {
+		return events.emitted(func(fields map[string]any) bool {
+			repository, _ := fields["repository"].(map[string]any)
+			return repository["name"] == "early" && fields[wideevent.KeyOutcome] == wideevent.OutcomeFailure
+		})
+	}, 5*time.Second, 10*time.Millisecond, "the initialization without the host")
+
+	_, err = app.clientSet.CoreV1().Secrets(testNamespace).Create(ctx, &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: "late", Namespace: testNamespace, Labels: map[string]string{"go-cryo.github.com/repository-host": "true"}},
+		Data:       map[string][]byte{"BASE_URL": []byte("s3:http://storage:9000/backups")},
+	}, metav1.CreateOptions{})
+	require.NoError(t, err)
+	require.Eventually(t, func() bool {
+		response := app.request(t, http.MethodGet, controller.BasePath+"/repositories/cryo/early", nil, nil)
+		return response.status == http.StatusOK && strings.Contains(response.body, `"state":"ready"`)
+	}, 5*time.Second, 10*time.Millisecond, "the repository ready once its host exists")
 }
