@@ -22,6 +22,7 @@ import Table, { type TableColumn, type TableSort } from '@/ui/Table/Table.vue'
 import { formatAge, formatDateTime } from '@/ui/format'
 import { runTone } from '../backupjobs'
 import { messages } from './messages'
+import { reason } from '../../repositories/repository'
 
 const { t, locale } = useI18n({ useScope: 'global', messages })
 const router = useRouter()
@@ -82,7 +83,7 @@ const repository = (ref: string): RouteLocationRaw => { const [namespace = '', n
     </PageHeader>
 
     <Banner v-if="jobs.error.value" variant="danger">
-      {{ jobs.error.value instanceof ApiError && jobs.error.value.code === 'forbidden' ? t('ui.forbidden') : jobs.error.value.message }}
+      {{ jobs.error.value instanceof ApiError && jobs.error.value.code === 'forbidden' ? t('ui.forbidden') : `${t('backupjobs.list.loadFailed')} ${reason(jobs.error.value)}` }}
       <template #action><Button size="sm" @click="jobs.retry()">{{ t('ui.retry') }}</Button></template>
     </Banner>
     <EmptyState v-else-if="!loading && all.length === 0" icon="archive" :title="t('backupjobs.list.empty')" :description="t('backupjobs.list.emptyHint')">

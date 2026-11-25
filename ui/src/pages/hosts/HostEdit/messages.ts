@@ -9,6 +9,7 @@ export const messages = {
         title: 'Edit {name}',
         back: 'Back to the host',
         details: 'Host',
+        loadFailed: 'Could not read the host.',
         keep: 'The server never shows the keys: empty keeps the stored ones.',
         keysCleared: 'The access keys are removed from the host on save.',
         removeKeys: 'Remove access keys',

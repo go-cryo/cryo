@@ -29,6 +29,7 @@ import { formatAge, formatDateTime, formatSpan } from '@/ui/format'
 import { newestFirst, runDuration, runTone } from '../backupjobs'
 import { deleteBackupJob, triggerBackupJob } from './actions'
 import { messages } from './messages'
+import { reason } from '../../repositories/repository'
 
 const props = defineProps<{ namespace: string; name: string }>()
 const { t, locale } = useI18n({ useScope: 'global', messages })
@@ -40,7 +41,11 @@ const params = (): { namespace: string; name: string } => ({ namespace: props.na
 const read = useLive(live.backupJob, params)
 const job = read.data
 const notFound = computed(() => read.error.value instanceof ApiError && read.error.value.code === 'not_found')
-const refusal = computed(() => (read.error.value instanceof ApiError && read.error.value.code === 'forbidden' ? t('ui.forbidden') : read.error.value?.message))
+const refusal = computed(() => {
+  const error = read.error.value
+  if (error instanceof ApiError && error.code === 'forbidden') return t('ui.forbidden')
+  return error ? `${t('backupjobs.detail.loadFailed')} ${reason(error)}` : undefined
+})
 const status = useLiveStatus()
 const stale = computed(() => status.value !== 'open' && job.value !== undefined)
 const f = (key: string): string => t(`backupjobs.job.fields.${key}`)
@@ -203,7 +208,7 @@ useAgentAction(deleteBackupJob, () => remove())
 
       <Card :title="t('backupjobs.detail.runs.title')" as="section" flush>
         <Banner v-if="runsRead.error.value" variant="danger">
-          {{ runsRead.error.value.message }}
+          {{ t('backupjobs.detail.runs.loadFailed') }} {{ reason(runsRead.error.value) }}
           <template #action><Button size="sm" @click="runsRead.retry()">{{ t('ui.retry') }}</Button></template>
         </Banner>
         <Table v-else :columns="runColumns" :rows="runs" row-key="id" :loading="runsLoading" :loading-rows="3" :caption="t('backupjobs.detail.runs.title')" frameless

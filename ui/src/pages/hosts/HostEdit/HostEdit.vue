@@ -25,6 +25,7 @@ import { useLiveForm } from '@/ui/blocks/LiveForm/liveForm'
 import { inferHostType } from '../host'
 import { updateHost } from './actions'
 import { messages } from './messages'
+import { reason } from '../../repositories/repository'
 
 /** The route passes its params as props (`props: true`). */
 const props = defineProps<{ namespace: string; name: string }>()
@@ -51,7 +52,10 @@ function removeRegion(): void {
 }
 const { error } = form
 const notFound = computed(() => error.value instanceof ApiError && error.value.code === 'not_found')
-const refusal = computed(() => (error.value instanceof ApiError && error.value.code === 'forbidden' ? t('ui.forbidden') : error.value?.message))
+const refusal = computed(() => {
+  if (error.value instanceof ApiError && error.value.code === 'forbidden') return t('ui.forbidden')
+  return error.value ? `${t('hosts.edit.loadFailed')} ${reason(error.value)}` : undefined
+})
 const type = computed(() => inferHostType(form.fields.baseUrl ?? ''))
 
 async function saved(): Promise<void> {

@@ -12,6 +12,7 @@ export const messages = {
         delete: 'Delete',
         deleteConfirm: 'Delete host',
         details: 'Details',
+        loadFailed: 'Could not read the host.',
         repositories: 'Repositories on this host',
         repositoriesEmpty: 'No repository uses this host yet.',
         repositoriesFailed: 'Could not read the repositories that use this host.',

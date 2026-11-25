@@ -10,6 +10,7 @@ export const messages = {
         title: 'Backup Jobs',
         subtitle: 'No backup job | One backup job | {n} backup jobs',
         add: 'Add backup job',
+        loadFailed: 'Could not read the backup jobs.',
         searchLabel: 'Search backup jobs',
         searchPlaceholder: 'Search backup jobs',
         empty: 'No backup jobs yet',

@@ -10,6 +10,7 @@ export const messages = {
         add: 'Add host',
         search: 'Search hosts',
         caption: 'Repository hosts',
+        loadFailed: 'Could not read the hosts.',
         count: 'One host | {n} hosts',
         emptyTitle: 'No hosts yet',
         emptyText: 'A host is the storage backend restic repositories live on: an S3 endpoint, an SFTP or REST server, or a local path.',

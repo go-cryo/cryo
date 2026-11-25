@@ -26,6 +26,7 @@ import { toast } from '@/ui/Toast/toast'
 import { useAgentAction } from '@/ui/agent/registry'
 import { deleteHost } from './actions'
 import { messages } from './messages'
+import { reason } from '../../repositories/repository'
 
 /** The route passes its params as props (`props: true`). */
 const props = defineProps<{ namespace: string; name: string }>()
@@ -37,7 +38,11 @@ const id = computed(() => `${props.namespace}/${props.name}`)
 
 const host = useLive(live.host, () => ({ namespace: props.namespace, name: props.name }))
 const notFound = computed(() => host.error.value instanceof ApiError && host.error.value.code === 'not_found')
-const refusal = computed(() => (host.error.value instanceof ApiError && host.error.value.code === 'forbidden' ? t('ui.forbidden') : host.error.value?.message))
+const refusal = computed(() => {
+  const error = host.error.value
+  if (error instanceof ApiError && error.code === 'forbidden') return t('ui.forbidden')
+  return error ? `${t('hosts.detail.loadFailed')} ${reason(error)}` : undefined
+})
 const stale = computed(() => host.stale.value && host.data.value !== undefined)
 
 const repositories = useLive(live.repositories)

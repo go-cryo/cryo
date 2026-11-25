@@ -8,6 +8,7 @@ export const messages = {
       job,
       detail: {
         back: 'Back to backup jobs',
+        loadFailed: 'Could not read the backup job.',
         runNow: 'Run now',
         started: 'Started run {run}',
         edit: 'Edit',
@@ -29,6 +30,7 @@ export const messages = {
         created: 'Created',
         runs: {
           title: 'Runs',
+          loadFailed: 'Could not read the runs.',
           status: 'Status',
           started: 'Started',
           ended: 'Ended',

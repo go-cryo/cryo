@@ -19,6 +19,7 @@ import Page from '@/ui/Page/Page.vue'
 import PageHeader from '@/ui/PageHeader/PageHeader.vue'
 import Table, { type TableColumn, type TableSort } from '@/ui/Table/Table.vue'
 import { messages } from './messages'
+import { reason } from '../../repositories/repository'
 
 const { t } = useI18n({ useScope: 'global', messages })
 const router = useRouter()
@@ -26,7 +27,11 @@ const router = useRouter()
 const hosts = useLive(live.hosts)
 const items = computed(() => hosts.data.value?.items ?? [])
 const stale = computed(() => hosts.stale.value && hosts.data.value !== undefined)
-const refusal = computed(() => (hosts.error.value instanceof ApiError && hosts.error.value.code === 'forbidden' ? t('ui.forbidden') : hosts.error.value?.message))
+const refusal = computed(() => {
+  const error = hosts.error.value
+  if (error instanceof ApiError && error.code === 'forbidden') return t('ui.forbidden')
+  return error ? `${t('hosts.list.loadFailed')} ${reason(error)}` : undefined
+})
 
 const search = ref('')
 const sort = ref<TableSort>({ key: 'name', direction: 'asc' })
