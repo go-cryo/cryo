@@ -90,6 +90,8 @@ doherty-threshold, jakobs-law, serial-position-effect, mental-model (`docs/ui/kn
 | Icon | `archive`, `database`, `hard-drive`, `server` added (Lucide) | backup jobs, repositories, PVCs, hosts; reported upstream as collection candidates |
 | Dashboard (home.dashboard) | no greeting, no JobProgress card and no billing card; the four tiles and the table read the one live list of backup jobs and are counted in the browser (`overview.ts`) | a typed livewire list has no filter or `total` per figure; cryo's runs have no progress |
 | AppShell | the More sheet draws its item list and the divider above the footer only when items overflow | with four items and a nav footer the sheet showed an empty list and two dividers; upstream candidate |
+| Table | phone layout: the first column leads the row card as its title, without its column label; a `frameless` Table (inside a Card) lists its rows divided by lines at the card's inset instead of as cards, and on wider screens its outer columns line up with the card's title | the name already says what it is; cards inside a card; columns half an inset off the title; upstream candidate |
+| Table | a row that holds a link is not a tab stop of its own (the link is); the row stays a pointer target | two tab stops per row on every list; upstream candidate |
 | SettingsPage (settings.general) | no tabs, profile, notifications or danger zone: one form for the backup job defaults and an Appearance card with the theme | the settings are four values of one record; two forms stacked two sticky save bars |
 
 ## Decisions

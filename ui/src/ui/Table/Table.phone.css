@@ -36,4 +36,18 @@
   .ui-table__table td.ui-table__actions { grid-column: 3; grid-row: 1; }
   .ui-table__table td.ui-table__empty { grid-column: 1 / -1; justify-content: center; }
   .ui-table__table [data-hide-on-phone] { display: none; }
+  /* cryo: the first column names the row (a name, an ID, a status): it leads as the row's title,
+     without the column label in front of it. */
+  .ui-table__table td:first-child[data-label]::before { content: none; }
+  .ui-table__table td:first-child[data-label] { font-weight: var(--ui-weight-medium); }
+  /* cryo: a frameless Table fills a Card: its rows are the card's divided rows, not cards inside
+     the card, and they keep the card's inset. */
+  .ui-table[data-frameless] .ui-table__table tbody { gap: 0; }
+  .ui-table[data-frameless] .ui-table__table tbody tr {
+    padding: var(--ui-space-3) var(--ui-card-p);
+    background: none;
+    border: 0;
+    border-top: var(--ui-border-width) solid var(--ui-divider);
+    border-radius: 0;
+  }
 }

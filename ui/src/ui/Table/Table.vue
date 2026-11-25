@@ -17,7 +17,7 @@ export type TableKey = string | number
 // box is narrower than 48rem (a container query, so a table in a drawer turns into cards too).
 // Sort and selection are controlled: the table emits, the page owns the state and the data.
 // The roles are explicit because display:grid on table parts drops table semantics in Safari.
-import { computed } from 'vue'
+import { computed, onMounted, onUpdated, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import Button from '../Button/Button.vue'
 import Icon from '../Icon/Icon.vue'
@@ -98,10 +98,18 @@ const controls = 'a, button, input, select, textarea, label, summary, .ui-table_
 function click(row: Row, event: MouseEvent) {
   if (!(event.target as Element).closest(controls)) props.onRowClick?.(row)
 }
+
+// cryo (local change, DESIGN.md): rows that hold a link are reached by the link; the row itself is
+// then a pointer target only, so the keyboard does not stop twice per row.
+const root = ref<HTMLElement>()
+const linked = ref(false)
+const checkLinks = (): void => { linked.value = !!root.value?.querySelector('.ui-table__row a[href]') }
+onMounted(checkLinks)
+onUpdated(checkLinks)
 </script>
 
 <template>
-  <div class="ui-table" :data-sticky="stickyHeader || undefined" :data-frameless="frameless || undefined" :data-clickable="onRowClick ? '' : undefined">
+  <div ref="root" class="ui-table" :data-sticky="stickyHeader || undefined" :data-frameless="frameless || undefined" :data-clickable="onRowClick ? '' : undefined">
     <div v-if="selected.length > 0" class="ui-table__bulk">
       <span aria-live="polite">{{ t('ui.selectedCount', { n: selected.length }) }}</span>
       <Button variant="ghost" size="sm" @click="emit('update:selected', [])">{{ t('ui.clear') }}</Button>
@@ -138,7 +146,7 @@ function click(row: Row, event: MouseEvent) {
         </tbody>
         <tbody v-else role="rowgroup">
           <tr v-for="row in rows" :key="keyOf(row)" class="ui-table__row" role="row" :data-state="chosen.has(keyOf(row)) ? 'selected' : undefined"
-            :tabindex="onRowClick ? 0 : undefined" @click="click(row, $event)" @keydown.enter.self.prevent="!$event.repeat && onRowClick?.(row)">
+            :tabindex="onRowClick && !linked ? 0 : undefined" @click="click(row, $event)" @keydown.enter.self.prevent="!$event.repeat && onRowClick?.(row)">
             <td v-if="selectable" class="ui-table__select" role="cell"><label class="ui-table__check">
               <input type="checkbox" :checked="chosen.has(keyOf(row))" :aria-label="t('ui.selectRow', { row: nameOf(row) })" @change="toggle(row)">
             </label></td>
@@ -163,6 +171,12 @@ function click(row: Row, event: MouseEvent) {
   border-radius: var(--ui-radius-card);
 }
 .ui-table[data-frameless] .ui-table__scroll { border: 0; border-radius: 0; }
+/* cryo (local change, DESIGN.md): a frameless Table fills a Card, so its outer columns line up
+   with the card's title instead of sitting half an inset further out. The phone layout has its own. */
+@container (min-width: 48.0625rem) {
+  .ui-table[data-frameless] :is(th, td):first-child { padding-inline-start: var(--ui-card-p); }
+  .ui-table[data-frameless] :is(th, td):last-child { padding-inline-end: var(--ui-card-p); }
+}
 /* A scroll box would capture the sticky header; with stickyHeader the page scrolls instead. */
 .ui-table[data-sticky] .ui-table__scroll { overflow: visible; }
 .ui-table__table { width: 100%; border-collapse: collapse; font-size: var(--ui-text-sm); }
