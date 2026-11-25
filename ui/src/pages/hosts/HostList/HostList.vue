@@ -75,7 +75,9 @@ const open = (host: HostItem) => router.push(detail(host))
     <template v-else>
       <Banner v-if="stale" icon="clock">{{ t('ui.stale') }}</Banner>
       <div class="toolbar">
-        <Input v-model="search" type="search" name="search" :placeholder="t('hosts.list.search')" :aria-label="t('hosts.list.search')" />
+        <Input v-model="search" type="search" name="search" :placeholder="t('hosts.list.search')" :aria-label="t('hosts.list.search')">
+          <template #prefix><Icon name="search" /></template>
+        </Input>
       </div>
       <Table v-model:sort="sort" :columns="columns" :rows="rows" row-key="id" :loading="hosts.loading.value" :loading-rows="3"
         :caption="t('hosts.list.caption')" @row-click="open">

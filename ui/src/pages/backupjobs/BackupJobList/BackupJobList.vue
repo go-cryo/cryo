@@ -93,7 +93,9 @@ const repository = (ref: string): RouteLocationRaw => { const [namespace = '', n
     <template v-else>
       <Banner v-if="stale" icon="clock">{{ t('ui.stale') }}</Banner>
       <div class="toolbar">
-        <Input v-model="search" type="search" name="search" :aria-label="t('backupjobs.list.searchLabel')" :placeholder="t('backupjobs.list.searchPlaceholder')" class="search" />
+        <Input v-model="search" type="search" name="search" :aria-label="t('backupjobs.list.searchLabel')" :placeholder="t('backupjobs.list.searchPlaceholder')" class="search">
+          <template #prefix><Icon name="search" /></template>
+        </Input>
       </div>
       <Table v-model:sort="sort" :columns="columns" :rows="rows" row-key="id" :loading="loading" :caption="t('backupjobs.list.title')" @row-click="open">
         <template #cell-name="{ row }"><RouterLink :to="detail(row)" class="name">{{ row.name }}</RouterLink></template>

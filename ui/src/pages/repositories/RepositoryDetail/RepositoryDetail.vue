@@ -109,10 +109,10 @@ useAgentAction(deleteRepository, () => remove())
 
 <template>
   <Page data-page="repositories.detail">
-    <PageHeader :title="item?.name ?? t('repositories.detail.title')" :back="listRoute" :back-label="t('repositories.detail.back')">
-      <template v-if="item" #subtitle>
-        <Badge>{{ t(`repositories.detail.types.${item.type}`) }}</Badge>
-        {{ item.namespace }}
+    <PageHeader :title="item?.name ?? name" :back="listRoute" :back-label="t('repositories.detail.back')">
+      <template #subtitle>
+        <Badge v-if="item">{{ t(`repositories.detail.types.${item.type}`) }}</Badge>
+        {{ namespace }}
       </template>
       <template v-if="item" #actions>
         <Button :to="editRoute"><template #icon><Icon name="pencil" /></template>{{ t('repositories.detail.edit') }}</Button>

@@ -6,7 +6,6 @@ export const messages = {
     repositories: {
       restic: resticMessages,
       detail: {
-        title: 'Repository',
         back: 'Back to repositories',
         edit: 'Edit',
         delete: 'Delete',
