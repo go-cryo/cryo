@@ -4,7 +4,7 @@
 // server validates; its `fields` land on the matching Field, a name taken is shown at the name.
 // No local insert: the detail page the create leads to reads the job live. Retention starts as
 // the Settings default; editing a job never touches it.
-import { nextTick, reactive, ref, shallowRef, watch } from 'vue'
+import { computed, nextTick, reactive, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter, type RouteLocationRaw } from 'vue-router'
 import { calls, live } from '@/api/api'
@@ -22,6 +22,7 @@ import PageHeader from '@/ui/PageHeader/PageHeader.vue'
 import RadioGroup from '@/ui/RadioGroup/RadioGroup.vue'
 import { toast } from '@/ui/Toast/toast'
 import { useAgentAction } from '@/ui/agent/registry'
+import { useLeaveGuard } from '@/ui/blocks/LiveForm/leaveGuard'
 import BackupJobFields from '../form/BackupJobFields.vue'
 import { createPayload, emptyDraft, retentionFields } from '../form/fields'
 import { createBackupJob } from './actions'
@@ -33,6 +34,11 @@ const connection = useLiveConnection()
 const listRoute: RouteLocationRaw = { name: 'backupjobs' }
 
 const draft = reactive(emptyDraft())
+/** The draft as the page offered it (empty, then with the default retention): leaving asks only after an edit. */
+const offered = ref(JSON.stringify(draft))
+/** Set once the job exists, so the leave guard lets the page go to it. */
+const done = ref(false)
+useLeaveGuard(computed(() => !done.value && JSON.stringify(draft) !== offered.value))
 
 // Prefill once: a later push of the settings must not overwrite what the user typed meanwhile. A
 // failed settings read only leaves the fields empty.
@@ -40,6 +46,7 @@ const settings = useLive(live.settings)
 const stopPrefill = watch(() => settings.data.value, (value) => {
   if (value === undefined) return
   Object.assign(draft.retention, retentionFields(value.defaultRetention))
+  offered.value = JSON.stringify(draft)
   queueMicrotask(() => stopPrefill())
 }, { immediate: true })
 const errors = reactive<Record<string, string>>({})
@@ -64,6 +71,7 @@ async function create(payload: CreateBackupJobPayload): Promise<boolean> {
   try {
     const created = await connection.value.call(calls.createBackupJob, {}, prepared.call.body, { idempotencyKey: prepared.call.idempotencyKey })
     prepared = undefined
+    done.value = true
     toast({ message: t('backupjobs.create.created', { name: created.name }), variant: 'success' })
     await router.push({ name: 'backupjob-detail', params: { namespace: created.namespace, name: created.name } })
     return true
