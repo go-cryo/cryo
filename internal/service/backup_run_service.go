@@ -535,4 +535,5 @@ type workloads interface {
 	LeftRuns(ctx context.Context, namespace string) ([]workload.LeftRun, error)
 	AwaitWorkerJob(ctx context.Context, namespace, name, sizeLimitedVolume string) error
 	LimitWorkerJob(ctx context.Context, namespace, name string, deadlineSeconds int64)
+	AbandonedSnapshotRuns(ctx context.Context, namespace string, cutoff time.Time) ([]workload.SnapshotRun, error)
 }

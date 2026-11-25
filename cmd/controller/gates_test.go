@@ -27,6 +27,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/kubernetes/fake"
 	clienttesting "k8s.io/client-go/testing"
@@ -122,10 +123,12 @@ func newTestApplication(t *testing.T, passwordLogin bool) *testApplication {
 		emitter:       wideevent.EmitterFunc(func(*wideevent.Event) {}),
 		registry:      prometheus.NewRegistry(),
 		clientSet:     clientSet,
-		dynamicClient: dynamicfake.NewSimpleDynamicClient(runtime.NewScheme()),
-		restic:        fakeRestic{},
-		ping:          func(context.Context) error { return nil },
-		now:           func() time.Time { return fixedNow }, // REST and the pushes compute nextRun at one instant
+		dynamicClient: dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
+			{Group: "snapshot.storage.k8s.io", Version: "v1", Resource: "volumesnapshots"}: "VolumeSnapshotList",
+		}),
+		restic: fakeRestic{},
+		ping:   func(context.Context) error { return nil },
+		now:    func() time.Time { return fixedNow }, // REST and the pushes compute nextRun at one instant
 	})
 	require.NoError(t, err)
 	ctx, cancel := context.WithCancel(context.Background())

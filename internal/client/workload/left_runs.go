@@ -3,10 +3,12 @@ package workload
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	cryokubernetes "github.com/go-cryo/cryo/internal/kubernetes"
 	batchv1 "k8s.io/api/batch/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -81,4 +83,45 @@ func (c *Client) jobsWithPods(ctx context.Context, jobs []batchv1.Job) (map[stri
 		}
 	}
 	return withPods, nil
+}
+
+// SnapshotRun is a pvc run known by its VolumeSnapshot.
+type SnapshotRun struct {
+	Namespace     string
+	Name          string // the run name
+	BackupJobName string
+}
+
+// AbandonedSnapshotRuns lists the pvc runs of namespace (empty is every namespace) whose VolumeSnapshot
+// was taken before cutoff and that have no worker Job: a controller stopped while the run restored its
+// snapshot, before the worker Job existed, so nothing deletes the run's temporary PVC. The snapshots of
+// runs whose Job the TTL removed are listed too; their temporary PVCs are gone already. A cluster
+// without the VolumeSnapshot API has none.
+func (c *Client) AbandonedSnapshotRuns(ctx context.Context, namespace string, cutoff time.Time) ([]SnapshotRun, error) {
+	snapshots, err := c.dynamicClient.Resource(volumeSnapshotResource).Namespace(namespace).List(ctx, metav1.ListOptions{LabelSelector: cryokubernetes.LabelBackupJob})
+	if apierrors.IsNotFound(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("listing the volume snapshots: %w", err)
+	}
+	jobs, err := c.clientSet.BatchV1().Jobs(namespace).List(ctx, metav1.ListOptions{LabelSelector: cryokubernetes.LabelBackupJob})
+	if err != nil {
+		return nil, fmt.Errorf("listing the worker jobs: %w", err)
+	}
+	withJob := make(map[string]bool, len(jobs.Items))
+	for index := range jobs.Items {
+		withJob[jobs.Items[index].Namespace+"/"+jobs.Items[index].Name] = true
+	}
+	var abandoned []SnapshotRun
+	for _, snapshot := range snapshots.Items {
+		runName, isRunSnapshot := strings.CutSuffix(snapshot.GetName(), "-snap")
+		if !isRunSnapshot || !snapshot.GetCreationTimestamp().Time.Before(cutoff) || withJob[snapshot.GetNamespace()+"/"+runName] {
+			continue
+		}
+		abandoned = append(abandoned, SnapshotRun{
+			Namespace: snapshot.GetNamespace(), Name: runName, BackupJobName: snapshot.GetLabels()[cryokubernetes.LabelBackupJob],
+		})
+	}
+	return abandoned, nil
 }

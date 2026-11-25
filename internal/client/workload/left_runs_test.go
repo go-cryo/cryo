@@ -4,12 +4,15 @@ import (
 	"context"
 	"slices"
 	"testing"
+	"time"
 
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 )
 
 // workerJob is a worker Job of backup job ops/nightly; final is its final condition, none while it runs.
@@ -79,5 +82,17 @@ func TestLimitWorkerJobSetsTheDeadline(t *testing.T) {
 	}
 	if deadline := job.Spec.ActiveDeadlineSeconds; deadline == nil || *deadline != 3600 {
 		t.Errorf("activeDeadlineSeconds = %v, want 3600", deadline)
+	}
+}
+
+func TestAbandonedSnapshotRunsWithoutTheSnapshotAPI(t *testing.T) {
+	client, dynamicClient := newStorageClient(t, fake.NewClientset())
+	dynamicClient.PrependReactor("list", "volumesnapshots", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, apierrors.NewNotFound(volumeSnapshotResource.GroupResource(), "")
+	})
+
+	runs, err := client.AbandonedSnapshotRuns(context.Background(), "ops", time.Now())
+	if err != nil || len(runs) != 0 {
+		t.Errorf("AbandonedSnapshotRuns = %v, %v; want none and no error in a cluster without VolumeSnapshots", runs, err)
 	}
 }

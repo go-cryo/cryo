@@ -232,3 +232,55 @@ func TestExecuteRunsBesideAWorkerJobPastItsDeadline(t *testing.T) {
 		t.Fatalf("Execute = %v, want the run beside a Job stuck for three days", err)
 	}
 }
+
+// snapshot stores the VolumeSnapshot of run runName of backup job ops/bucket, taken at created.
+func (f *runFixture) snapshot(t *testing.T, runName string, created time.Time) {
+	t.Helper()
+	if err := f.snapshots.Tracker().Add(&unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "snapshot.storage.k8s.io/v1", "kind": "VolumeSnapshot",
+		"metadata": map[string]any{
+			"name": runName + "-snap", "namespace": "ops", "labels": map[string]any{"go-cryo.github.com/backup-job": "bucket"},
+			"creationTimestamp": created.UTC().Format(time.RFC3339),
+		},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCleanupDeletesTheTemporaryPVCOfARunLostInItsSnapshotPhase(t *testing.T) {
+	fixture := newRunFixture(t, batchv1.JobComplete)
+	ctx := context.Background()
+	now := time.Now()
+	fixture.snapshot(t, "cryo-pvc-bucket-lost", now.Add(-2*time.Hour)) // no worker Job: lost before it
+	fixture.snapshot(t, "cryo-pvc-bucket-done", now.Add(-3*time.Hour))
+	fixture.leftJob(t, "cryo-pvc-bucket-done", now.Add(-3*time.Hour), batchv1.JobComplete, true)
+	fixture.snapshot(t, "cryo-pvc-bucket-fresh", now.Add(-time.Minute)) // a run restoring its snapshot right now
+	fixture.snapshot(t, "cryo-pvc-bucket-active", now.Add(-2*time.Hour))
+	started := now.Add(-2 * time.Hour)
+	fixture.runs.SetActive(&model.BackupRun{JobName: "bucket", Namespace: "ops", Name: "cryo-pvc-bucket-active", StartTime: &started})
+	for _, run := range []string{"lost", "done", "fresh", "active"} {
+		fixture.add(t, &corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Name: "cryo-pvc-bucket-" + run + "-tmp", Namespace: "ops"}})
+	}
+	cleaned := map[string]bool{}
+
+	fixture.service.cleanAbandonedClaims(ctx, "ops", cleaned, now)
+	fixture.service.cleanAbandonedClaims(ctx, "ops", cleaned, now)
+
+	for run, want := range map[string]bool{"lost": false, "done": true, "fresh": true, "active": true} {
+		if got := claimExists(t, fixture, "cryo-pvc-bucket-"+run+"-tmp"); got != want {
+			t.Errorf("temporary PVC of run %s exists = %v, want %v", run, got, want)
+		}
+	}
+	if fields := fixture.events.last(t); fields["backup"].(map[string]any)["abandoned_claims"] != 0 {
+		t.Errorf("event %v, want nothing deleted by the second pass", fields)
+	}
+	var deletes int
+	for _, action := range fixture.clientSet.Actions() {
+		if action.GetVerb() == "delete" && action.GetResource().Resource == "persistentvolumeclaims" {
+			deletes++
+		}
+	}
+	if deletes != 1 {
+		t.Errorf("%d PVC deletes, want one: a run is tried once per process", deletes)
+	}
+}

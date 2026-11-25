@@ -17,6 +17,58 @@ const (
 	maximumRecoverRetryDelay = 5 * time.Minute
 )
 
+const (
+	// cleanupInterval is how often Run looks for the temporary PVCs of abandoned pvc runs.
+	cleanupInterval = 5 * time.Minute
+	// abandonedAfter is the age of a run's VolumeSnapshot past which a run without a worker Job is
+	// abandoned: a live run waits at most the snapshot timeout (10 min) before it creates its Job.
+	abandonedAfter = time.Hour
+)
+
+// Run adopts the runs a controller left behind (Recover), then deletes the temporary PVCs of abandoned
+// pvc runs now and every cleanupInterval until ctx ends.
+func (s *BackupRunService) Run(ctx context.Context, namespace string) {
+	s.Recover(ctx, namespace)
+	ticker := time.NewTicker(cleanupInterval)
+	defer ticker.Stop()
+	cleaned := map[string]bool{} // namespace/run whose temporary PVC was deleted by this process
+	for {
+		s.cleanAbandonedClaims(ctx, namespace, cleaned, time.Now())
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+// cleanAbandonedClaims is the unit of work backup.cleanup: it deletes the temporary PVC of every pvc run
+// that took its VolumeSnapshot before now minus abandonedAfter but has no worker Job and is not this
+// controller's active run, the PVC a run lost by a restart in its snapshot phase leaves behind. Each run
+// is tried once per process (cleaned). Its snapshot stays: it is one of the job's kept snapshots, which
+// the next successful run prunes.
+func (s *BackupRunService) cleanAbandonedClaims(ctx context.Context, namespace string, cleaned map[string]bool, now time.Time) {
+	event := wideevent.Begin(s.emitter, "backup.cleanup").String("backup.namespace", namespace)
+	defer event.Emit()
+	ctx = wideevent.NewContext(ctx, event)
+	abandoned, err := s.workloads.AbandonedSnapshotRuns(ctx, namespace, now.Add(-abandonedAfter))
+	if err != nil {
+		event.Failure(err)
+		return
+	}
+	deleted := 0
+	for _, run := range abandoned {
+		key := run.Namespace + "/" + run.Name
+		if active := s.runs.GetActive(run.Namespace, run.BackupJobName); cleaned[key] || (active != nil && active.Name == run.Name) {
+			continue
+		}
+		s.workloads.DeleteClaim(ctx, run.Namespace, run.Name+"-tmp")
+		cleaned[key] = true
+		deleted++
+	}
+	event.Int("backup.abandoned_claims", deleted).Success()
+}
+
 // Recover adopts the runs a controller left behind in namespace (empty is every namespace) when it
 // stopped: a run whose worker Job still runs becomes its job's active run, so no second run starts beside
 // it, and is seen through to its end; a run that ended while no controller watched gets what its
