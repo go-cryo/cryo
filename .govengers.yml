@@ -86,3 +86,10 @@ exceptions:
   - rule: TST-016
     reason: >-
       the real store is a Kubernetes API: unit tests use client-go's fake clientset, the e2e suite runs against KIND
+  - rule: CFG-003
+    reason: >-
+      owner decision (fix round F2.1, 25.11.2026): an invalid OIDC configuration (OIDC_ISSUER, OIDC_CLIENT_ID,
+      OIDC_CLIENT_SECRET, OIDC_REDIRECT_URI and the rest) must not stop the controller, since the backups never
+      depend on the login; with AUTH_OIDC_ENABLED=true the values default to empty, the OIDC login stays off
+      until a restart with a fixed configuration, /auth/info names the variable in oidcDisabledReason and the
+      oidc.discovery event records it, while the password login keeps working
