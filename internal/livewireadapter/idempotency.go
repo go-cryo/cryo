@@ -49,7 +49,7 @@ func (s *IdempotencyStore) Reserve(ctx context.Context, owner livewire.Owner, ke
 		switch {
 		case stored.record.Mutation != mutation:
 			return nil, false, livewire.Conflict()
-		case stored.record.Status == 0:
+		case inFlight(&stored.record):
 			return nil, false, livewire.InProgress()
 		default:
 			replayed := stored.record
@@ -109,4 +109,9 @@ func (s *IdempotencyStore) free(id idempotencyKey, reservation *storedRecord) {
 	if s.records[id] == reservation {
 		delete(s.records, id)
 	}
+}
+
+// inFlight reports a reserved record whose mutation has not answered yet: it has no status.
+func inFlight(record *livewire.IdempotencyRecord) bool {
+	return record.Status == 0
 }

@@ -59,7 +59,7 @@ func (s *BackupJobService) List(ctx context.Context) ([]*model.BackupJob, error)
 		listed[job.Namespace] = true
 		runs, err := s.runs.ListNamespace(ctx, job.Namespace)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("list the runs in %s: %w", job.Namespace, err)
 		}
 		for _, run := range runs {
 			key := run.Namespace + "/" + run.JobName

@@ -245,7 +245,7 @@ func (c *Client) sizeLimitEviction(ctx context.Context, namespace, jobName, volu
 	if volume == "" {
 		return nil
 	}
-	pods, err := c.clientSet.CoreV1().Pods(namespace).List(ctx, metav1.ListOptions{LabelSelector: "job-name=" + jobName})
+	pods, err := c.clientSet.CoreV1().Pods(namespace).List(ctx, metav1.ListOptions{LabelSelector: jobPodsSelector(jobName)})
 	if err != nil {
 		return nil //nolint:nilerr // the Job's own conditions still end the wait; the next poll looks again
 	}
@@ -278,7 +278,7 @@ func (c *Client) withFailedPodLogs(ctx context.Context, namespace, jobName strin
 }
 
 func (c *Client) failedPodLogs(ctx context.Context, namespace, jobName string) (podName, logs string, err error) {
-	pods, err := c.clientSet.CoreV1().Pods(namespace).List(ctx, metav1.ListOptions{LabelSelector: "job-name=" + jobName})
+	pods, err := c.clientSet.CoreV1().Pods(namespace).List(ctx, metav1.ListOptions{LabelSelector: jobPodsSelector(jobName)})
 	if err != nil {
 		return "", "", fmt.Errorf("listing pods: %w", err)
 	}
@@ -348,9 +348,17 @@ func recordPatchError(ctx context.Context, key, namespace string, err error) {
 	}
 }
 
+// jobNameLabel is the label the Job controller sets on a Job's pods.
+const jobNameLabel = "job-name"
+
+// jobPodsSelector selects the pods of a Job.
+func jobPodsSelector(jobName string) string {
+	return jobNameLabel + "=" + jobName
+}
+
 // deleteJobPods removes the finished worker pods; the Job itself stays as run history until its TTL.
 func (c *Client) deleteJobPods(ctx context.Context, namespace, jobName string) {
-	err := c.clientSet.CoreV1().Pods(namespace).DeleteCollection(ctx, metav1.DeleteOptions{}, metav1.ListOptions{LabelSelector: "job-name=" + jobName})
+	err := c.clientSet.CoreV1().Pods(namespace).DeleteCollection(ctx, metav1.DeleteOptions{}, metav1.ListOptions{LabelSelector: jobPodsSelector(jobName)})
 	if err != nil {
 		wideevent.FromContext(ctx).Err("workload.pod_cleanup_error", err)
 	}

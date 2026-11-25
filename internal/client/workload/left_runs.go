@@ -74,12 +74,12 @@ func (c *Client) jobsWithPods(ctx context.Context, jobs []batchv1.Job) (map[stri
 			continue
 		}
 		listed[namespace] = true
-		pods, err := c.clientSet.CoreV1().Pods(namespace).List(ctx, metav1.ListOptions{LabelSelector: "job-name"})
+		pods, err := c.clientSet.CoreV1().Pods(namespace).List(ctx, metav1.ListOptions{LabelSelector: jobNameLabel})
 		if err != nil {
 			return nil, fmt.Errorf("listing the job pods of namespace %s: %w", namespace, err)
 		}
 		for _, pod := range pods.Items {
-			withPods[namespace+"/"+pod.Labels["job-name"]] = true
+			withPods[namespace+"/"+pod.Labels[jobNameLabel]] = true
 		}
 	}
 	return withPods, nil

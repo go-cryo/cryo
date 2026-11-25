@@ -22,6 +22,8 @@ const (
 	// firstSyncRetryDelay is the wait before a job whose read failed is synced again; it doubles up to
 	// reconcileInterval.
 	firstSyncRetryDelay = 5 * time.Second
+	// maximumSyncRetryDoublings keeps the shifted delay from overflowing; reconcileInterval caps it first.
+	maximumSyncRetryDoublings = 10
 )
 
 // ScheduleServiceOptions configures a ScheduleService.
@@ -220,7 +222,7 @@ func (s *ScheduleService) syncJob(ctx context.Context, namespace, name string, a
 // keeps its context's values (CON-003); Stop ends it.
 func (s *ScheduleService) retry(ctx context.Context, namespace, name string, attempt int) time.Duration {
 	detached := context.WithoutCancel(ctx)
-	delay := min(s.retryDelay<<min(attempt-1, 10), reconcileInterval)
+	delay := min(s.retryDelay<<min(attempt-1, maximumSyncRetryDoublings), reconcileInterval)
 	s.mutex.Lock()
 	defer s.mutex.Unlock()
 	key := namespace + "/" + name

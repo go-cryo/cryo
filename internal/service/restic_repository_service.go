@@ -44,9 +44,11 @@ const (
 	// firstInitializeRetryDelay and maximumInitializeRetryDelay space the retries of a failed initialization.
 	firstInitializeRetryDelay   = time.Minute
 	maximumInitializeRetryDelay = 30 * time.Minute
+	// maximumInitializeRetryDoublings keeps the shifted delay from overflowing; the maximum delay caps it
+	// long before.
+	maximumInitializeRetryDoublings = 5
 )
 
-// NewResticRepositoryService builds the service from options.
 func NewResticRepositoryService(options *ResticRepositoryServiceOptions) (*ResticRepositoryService, error) {
 	if options == nil || options.Repositories == nil || options.Restic == nil || options.Emitter == nil {
 		return nil, errors.New("restic repository service: Repositories, Restic and Emitter are required")
@@ -319,7 +321,7 @@ func redactCredentials(message string, credentials map[string]string) string {
 // scheduleRetry starts the next attempt under ctx after a delay that doubles with every attempt, and
 // answers the delay.
 func (s *ResticRepositoryService) scheduleRetry(ctx context.Context, namespace, name string, attempt int) time.Duration {
-	delay := s.retryDelay << min(attempt-1, 5)
+	delay := s.retryDelay << min(attempt-1, maximumInitializeRetryDoublings)
 	delay = min(delay, maximumInitializeRetryDelay)
 	s.mutex.Lock()
 	defer s.mutex.Unlock()

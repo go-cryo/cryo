@@ -34,8 +34,10 @@ const (
 	keyTOTPEnabled      = "TOTP_ENABLED"
 	keyTOTPSecret       = "TOTP_SECRET"
 	keyBackupCodeHashes = "BACKUP_CODE_HASHES" // newline separated
-	keyTOTPAttempts     = "TOTP_ATTEMPTS"
-	keyTOTPStep         = "TOTP_STEP" // RFC 3339 with nanoseconds
+	// labelTrue is the value of a set flag, in the user label and in TOTP_ENABLED.
+	labelTrue       = "true"
+	keyTOTPAttempts = "TOTP_ATTEMPTS"
+	keyTOTPStep     = "TOTP_STEP" // RFC 3339 with nanoseconds
 )
 
 // UserRepositoryOptions configures a UserRepository.
@@ -114,7 +116,7 @@ func (r *UserRepository) create(ctx context.Context, secretName string, user *pa
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      secretName,
 			Namespace: r.namespace,
-			Labels:    map[string]string{cryokubernetes.LabelAuthUser: "true"},
+			Labels:    map[string]string{cryokubernetes.LabelAuthUser: labelTrue},
 		},
 		Type: corev1.SecretTypeOpaque,
 		Data: data,
@@ -220,10 +222,10 @@ func (r *UserRepository) SetTOTP(ctx context.Context, id uuid.UUID, secret strin
 	enabled := false
 	err := r.modify(ctx, id, func(data map[string][]byte) bool {
 		enabled = false // reset for a retried read
-		if string(data[keyTOTPEnabled]) == "true" {
+		if string(data[keyTOTPEnabled]) == labelTrue {
 			return false
 		}
-		data[keyTOTPEnabled] = []byte("true")
+		data[keyTOTPEnabled] = []byte(labelTrue)
 		data[keyTOTPSecret] = []byte(secret)
 		data[keyBackupCodeHashes] = []byte(strings.Join(backupCodeHashes, "\n"))
 		data[keyTOTPAttempts] = []byte("0")
@@ -332,7 +334,7 @@ func toUser(secret *corev1.Secret) (*password.User, error) {
 		Username:         optional(secret.Data[keyUsername]),
 		Email:            optional(secret.Data[keyEmail]),
 		PasswordHash:     string(secret.Data[keyPasswordHash]),
-		TOTPEnabled:      string(secret.Data[keyTOTPEnabled]) == "true",
+		TOTPEnabled:      string(secret.Data[keyTOTPEnabled]) == labelTrue,
 		TOTPSecret:       optional(secret.Data[keyTOTPSecret]),
 		BackupCodeHashes: splitLines(secret.Data[keyBackupCodeHashes]),
 	}, nil
