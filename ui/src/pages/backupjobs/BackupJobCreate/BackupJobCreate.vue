@@ -45,8 +45,10 @@ useLeaveGuard(computed(() => !done.value && JSON.stringify(draft) !== offered.va
 const settings = useLive(live.settings)
 const stopPrefill = watch(() => settings.data.value, (value) => {
   if (value === undefined) return
+  // Edits typed before the settings answered stay unsaved edits: the baseline moves only for an untouched draft.
+  const untouched = JSON.stringify(draft) === offered.value
   Object.assign(draft.retention, retentionFields(value.defaultRetention))
-  offered.value = JSON.stringify(draft)
+  if (untouched) offered.value = JSON.stringify(draft)
   queueMicrotask(() => stopPrefill())
 }, { immediate: true })
 const errors = reactive<Record<string, string>>({})
