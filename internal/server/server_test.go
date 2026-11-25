@@ -138,6 +138,19 @@ func TestGuardedAPIAnswers401AndProbesAnswerWithoutSession(t *testing.T) {
 	require.JSONEq(t, `{"version":"test"}`, version.Body.String())
 }
 
+func TestEveryAnswerCarriesTheSecurityHeaders(t *testing.T) {
+	t.Parallel()
+	srv := newTestServer(t, false)
+
+	for _, route := range []string{"/", "/backupjobs", "/api/v1/items", "/auth/info", "/api/health", "/missing.js"} {
+		header := srv.serve(route).Header()
+		require.Equal(t, contentSecurityPolicy, header.Get("Content-Security-Policy"), route)
+		require.Equal(t, "DENY", header.Get("X-Frame-Options"), route)
+		require.Equal(t, "nosniff", header.Get("X-Content-Type-Options"), route)
+		require.Equal(t, "same-origin", header.Get("Referrer-Policy"), route)
+	}
+}
+
 func TestSocketWithoutSessionCloses4401(t *testing.T) {
 	t.Parallel()
 	srv := newTestServer(t, false)

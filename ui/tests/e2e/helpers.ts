@@ -48,6 +48,15 @@ type Fixtures = {
 }
 
 export const test = base.extend<Fixtures>({
+  // The server's Content-Security-Policy must fit the built UI: a violation the browser logs fails the test.
+  page: async ({ page }, use) => {
+    const violations: string[] = []
+    page.on('console', (message) => {
+      if (message.type() === 'error' && message.text().includes('Content Security Policy')) violations.push(message.text())
+    })
+    await use(page)
+    expect(violations, 'Content-Security-Policy violations').toEqual([])
+  },
   api: async ({}, use) => {
     const api = await adminApi()
     await use(api)

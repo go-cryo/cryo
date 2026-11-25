@@ -86,7 +86,7 @@ func NewServer(options *Options) (*Server, error) {
 	}
 
 	router := gin.New()
-	router.Use(recovery(), wideEvents, requestMetrics)
+	router.Use(recovery(), securityHeaders, wideEvents, requestMetrics)
 	telemetrygin.RegisterHealthRoutes(router, options.Health)
 	router.GET(legacyHealthRoute(options), func(ginContext *gin.Context) {
 		ginContext.JSON(http.StatusOK, gin.H{"status": "ok"})
@@ -110,6 +110,20 @@ func NewServer(options *Options) (*Server, error) {
 
 	web.RegisterUI(router, options.DevMode)
 	return &Server{Options: options, Engine: router, HTTPServer: newHTTPServer(options.Port, router)}, nil
+}
+
+// contentSecurityPolicy admits only the UI's own files: the built UI has no inline script or style
+// attribute, the socket is same-origin ('self' covers ws and wss), and no other site may frame it.
+const contentSecurityPolicy = "default-src 'self'; base-uri 'self'; object-src 'none'; form-action 'self'; frame-ancestors 'none'"
+
+// securityHeaders sets the browser hardening on every answer, the UI's and the API's.
+func securityHeaders(ginContext *gin.Context) {
+	header := ginContext.Writer.Header()
+	header.Set("Content-Security-Policy", contentSecurityPolicy)
+	header.Set("X-Frame-Options", "DENY") // frame-ancestors for browsers without CSP level 2
+	header.Set("X-Content-Type-Options", "nosniff")
+	header.Set("Referrer-Policy", "same-origin")
+	ginContext.Next()
 }
 
 // liftWriteDeadline lifts the WriteTimeout for the long reads; every other route keeps it.
