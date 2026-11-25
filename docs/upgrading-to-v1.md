@@ -79,8 +79,11 @@ repository root.
 - `GET /repositories/{namespace}/{name}/snapshots/{snapshotId}/browse?path=` answers a list of the
   folder's entries (it was `{snapshotId, path, entries}`); `path` defaults to `/`.
 - restic reads answer 404 `not_found` for an unknown snapshot, 409 `in_progress` while a new repository
-  is still being initialized, and 409 `conflict` for a repository that is gone or has the wrong
-  password. Other restic failures stay 500.
+  is still being initialized, and 409 `conflict` for a repository whose initialization failed, that is
+  gone or has the wrong password. Other restic failures stay 500.
+- A repository read carries `initialization`: `state` (`pending`, `ready`, `failed`) and, once an
+  attempt failed, `lastError` (restic's error, credentials and URL userinfo redacted), `lastAttempt` and
+  `nextAttempt`. It is live like the rest of the repository.
 - `DELETE /hosts/{namespace}/{name}` of a host that repositories reference is 409 `conflict`; the body
   no longer lists the repositories (find them by their `hostRef`).
 
