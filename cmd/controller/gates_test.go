@@ -436,6 +436,6 @@ func TestTheEndOfARunReachesTheLiveJobListWithoutAnInformerEvent(t *testing.T) {
 	require.NoError(t, err)
 	time.Sleep(300 * time.Millisecond) // the Job's event and its re-run are over
 
-	app.runs.ClearActive(testNamespace, seededJobName)
+	app.runs.ClearActive(testNamespace, seededJobName, runName)
 	waitFor(`"status":"Succeeded"`)
 }

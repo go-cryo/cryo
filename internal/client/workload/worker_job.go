@@ -56,21 +56,28 @@ type WorkerJob struct {
 	SizeLimitedVolume string
 }
 
-// RunWorkerJob runs the worker Job to completion and deletes its pods. On
-// failure the log tail of the newest failed pod is wrapped into the error
-// first: deleting the pods takes the real error with it.
+// RunWorkerJob runs the worker Job to completion and deletes its pods, as
+// AwaitWorkerJob does.
 func (c *Client) RunWorkerJob(ctx context.Context, worker *WorkerJob) error {
 	if _, err := c.clientSet.BatchV1().Jobs(worker.Namespace).Create(ctx, newWorkerJob(worker), metav1.CreateOptions{}); err != nil {
 		return fmt.Errorf("creating kubernetes job %s/%s: %w", worker.Namespace, worker.Name, err)
 	}
-	err := c.waitForJob(ctx, worker.Namespace, worker.Name, worker.SizeLimitedVolume)
+	return c.AwaitWorkerJob(ctx, worker.Namespace, worker.Name, worker.SizeLimitedVolume)
+}
+
+// AwaitWorkerJob waits until the worker Job finished and deletes its pods; a
+// finished Job answers at once. On failure the log tail of the newest failed
+// pod is wrapped into the error first: deleting the pods takes the real error
+// with it. sizeLimitedVolume is the WorkerJob's SizeLimitedVolume.
+func (c *Client) AwaitWorkerJob(ctx context.Context, namespace, name, sizeLimitedVolume string) error {
+	err := c.waitForJob(ctx, namespace, name, sizeLimitedVolume)
 	if err != nil {
-		err = c.withFailedPodLogs(ctx, worker.Namespace, worker.Name, err)
+		err = c.withFailedPodLogs(ctx, namespace, name, err)
 	}
 	if errors.Is(err, ErrStagingLimitExceeded) {
-		c.failJob(ctx, worker.Namespace, worker.Name) // stops the retry pod, or keeps it from starting
+		c.LimitWorkerJob(ctx, namespace, name, 1) // stops the retry pod, or keeps it from starting
 	}
-	c.deleteJobPods(ctx, worker.Namespace, worker.Name)
+	c.deleteJobPods(ctx, namespace, name)
 	return err
 }
 
@@ -281,11 +288,11 @@ func (c *Client) RecordJobFailure(ctx context.Context, namespace, name, message 
 	return err
 }
 
-// failJob ends a running Job as Failed by cutting its deadline to one second: the Job controller stops
-// its pods and the Job stays as run history until its TTL. It is best effort: a failure is recorded on
-// the wide event.
-func (c *Client) failJob(ctx context.Context, namespace, name string) {
-	patch := []byte(`{"spec":{"activeDeadlineSeconds":1}}`)
+// LimitWorkerJob sets the Job's deadline, counted from its start: a Job already past it fails at once
+// (one second ends a running Job), the Job controller stops its pods and the Job stays as run history
+// until its TTL. It is best effort: a failure is recorded on the wide event.
+func (c *Client) LimitWorkerJob(ctx context.Context, namespace, name string, deadlineSeconds int64) {
+	patch := fmt.Appendf(nil, `{"spec":{"activeDeadlineSeconds":%d}}`, deadlineSeconds)
 	if _, err := c.clientSet.BatchV1().Jobs(namespace).Patch(ctx, name, types.MergePatchType, patch, metav1.PatchOptions{}); err != nil {
 		recordPatchError(ctx, "workload.job_stop_error", namespace, err)
 	}

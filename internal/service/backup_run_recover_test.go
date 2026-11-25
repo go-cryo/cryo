@@ -1,0 +1,234 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/go-cryo/cryo/internal/model"
+	wideevent "github.com/govengers/wide-event-logger"
+	batchv1 "k8s.io/api/batch/v1"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+)
+
+// leftJob stores the worker Job of run name of backup job ops/bucket as a controller before a restart
+// left it: started at started, with final as its final condition (none: still running) and with or
+// without the deadline v1 sets.
+func (f *runFixture) leftJob(t *testing.T, name string, started time.Time, final batchv1.JobConditionType, withDeadline bool) {
+	t.Helper()
+	job := &batchv1.Job{
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "ops", Labels: map[string]string{
+			"go-cryo.github.com/backup-job": "bucket", "go-cryo.github.com/backup-job-namespace": "ops",
+		}},
+		Status: batchv1.JobStatus{StartTime: new(metav1.NewTime(started))},
+	}
+	if final != "" {
+		job.Status.Conditions = []batchv1.JobCondition{{Type: final, Status: corev1.ConditionTrue, Message: "BackoffLimitExceeded"}}
+	}
+	if withDeadline {
+		job.Spec.ActiveDeadlineSeconds = new(model.DefaultJobDeadlineSeconds)
+	}
+	f.add(t, job)
+}
+
+func (f *runFixture) add(t *testing.T, objects ...runtime.Object) {
+	t.Helper()
+	for _, object := range objects {
+		if err := f.clientSet.Tracker().Add(object); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// finishJob gives the worker Job its final condition, as the Job controller does.
+func (f *runFixture) finishJob(t *testing.T, name string, final batchv1.JobConditionType) {
+	t.Helper()
+	job, err := f.clientSet.BatchV1().Jobs("ops").Get(context.Background(), name, metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	job.Status.Conditions = []batchv1.JobCondition{{Type: final, Status: corev1.ConditionTrue, Message: "BackoffLimitExceeded"}}
+	if _, err := f.clientSet.BatchV1().Jobs("ops").UpdateStatus(context.Background(), job, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (f *runFixture) createBackupJob(t *testing.T, input *model.CreateBackupJobInput) *model.BackupJob {
+	t.Helper()
+	job, err := f.backupJobs.Create(context.Background(), input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return job
+}
+
+func eventually(t *testing.T, what string, condition func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for !condition() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+func claimExists(t *testing.T, fixture *runFixture, name string) bool {
+	t.Helper()
+	_, err := fixture.clientSet.CoreV1().PersistentVolumeClaims("ops").Get(context.Background(), name, metav1.GetOptions{})
+	return err == nil
+}
+
+func TestRecoverAdoptsARunningWorkerJob(t *testing.T) {
+	fixture := newRunFixture(t, batchv1.JobComplete)
+	ctx := context.Background()
+	job := fixture.createBackupJob(t, testJobInput)
+	fixture.leftJob(t, "cryo-s3-bucket-1", time.Now().Add(-time.Hour), "", true)
+	fixture.add(t, &corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Name: "cryo-s3-bucket-1-staging", Namespace: "ops"}})
+
+	if err := fixture.service.recoverOnce(ctx, "ops"); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the adopted run active", func() bool {
+		active := fixture.runs.GetActive("ops", "bucket")
+		return active != nil && active.Name == "cryo-s3-bucket-1"
+	})
+	if _, err := fixture.service.Execute(ctx, job, "cryo-s3-bucket-2"); !errors.Is(err, model.ErrInProgress) {
+		t.Fatalf("Execute beside the adopted run = %v, want ErrInProgress", err)
+	}
+
+	fixture.finishJob(t, "cryo-s3-bucket-1", batchv1.JobComplete)
+	eventually(t, "the adopted run's end", func() bool { return fixture.runs.GetActive("ops", "bucket") == nil })
+	eventually(t, "the staging PVC deleted", func() bool { return !claimExists(t, fixture, "cryo-s3-bucket-1-staging") })
+	if _, err := fixture.clientSet.BatchV1().Jobs("ops").Get(ctx, "cryo-s3-bucket-2", metav1.GetOptions{}); err == nil {
+		t.Error("a second worker Job ran beside the adopted run")
+	}
+	fields := fixture.events.last(t)
+	if fields[wideevent.KeyName] != "backup.run" || fields["backup"].(map[string]any)["adopted"] != true || fields[wideevent.KeyOutcome] != wideevent.OutcomeSuccess {
+		t.Errorf("event %v, want the adopted run's success", fields)
+	}
+	if got := len(fixture.failed()); got != 0 {
+		t.Errorf("OnRunFailed got %d runs for a successful one", got)
+	}
+}
+
+func TestRecoverReportsARunThatFailedWhileNoControllerWatched(t *testing.T) {
+	fixture := newRunFixture(t, batchv1.JobComplete)
+	ctx := context.Background()
+	fixture.createBackupJob(t, testJobInput)
+	fixture.leftJob(t, "cryo-s3-bucket-1", time.Now().Add(-time.Hour), batchv1.JobFailed, true)
+	fixture.add(t, &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: "cryo-s3-bucket-1-x", Namespace: "ops", Labels: map[string]string{"job-name": "cryo-s3-bucket-1"}},
+		Status:     corev1.PodStatus{Phase: corev1.PodFailed},
+	})
+
+	if err := fixture.service.recoverOnce(ctx, "ops"); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the failure mail", func() bool { return len(fixture.failed()) == 1 })
+	message := fixture.failed()[0].Message
+	if !strings.Contains(message, "before a controller restart") || !strings.Contains(message, "BackoffLimitExceeded") || !strings.Contains(message, "last log lines") {
+		t.Errorf("mailed error %q, want the Job's failure, the restart and the pod's log tail", message)
+	}
+	worker, err := fixture.clientSet.BatchV1().Jobs("ops").Get(ctx, "cryo-s3-bucket-1", metav1.GetOptions{})
+	if err != nil || worker.Annotations["go-cryo.github.com/run-error"] != message {
+		t.Errorf("run error on the Job = %v, %v; want the mailed error", worker.Annotations, err)
+	}
+	if pods, _ := fixture.clientSet.CoreV1().Pods("ops").List(ctx, metav1.ListOptions{}); len(pods.Items) != 0 {
+		t.Errorf("%d pods left, want the failed run's pods deleted", len(pods.Items))
+	}
+
+	// Seen through, the run is no left run on the next start: no second mail.
+	if err := fixture.service.recoverOnce(ctx, "ops"); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(20 * time.Millisecond)
+	if got := len(fixture.failed()); got != 1 {
+		t.Errorf("OnRunFailed got %d runs after a second start, want the one", got)
+	}
+}
+
+func TestRecoverBoundsAWorkerJobWithoutDeadline(t *testing.T) {
+	fixture := newRunFixture(t, batchv1.JobComplete)
+	fixture.createBackupJob(t, testJobInput)
+	fixture.leftJob(t, "cryo-s3-bucket-v0", time.Now().Add(-72*time.Hour), "", false) // stuck Pending since
+
+	if err := fixture.service.recoverOnce(context.Background(), "ops"); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the deadline set", func() bool {
+		worker, err := fixture.clientSet.BatchV1().Jobs("ops").Get(context.Background(), "cryo-s3-bucket-v0", metav1.GetOptions{})
+		return err == nil && worker.Spec.ActiveDeadlineSeconds != nil && *worker.Spec.ActiveDeadlineSeconds == model.DefaultJobDeadlineSeconds
+	})
+	fixture.finishJob(t, "cryo-s3-bucket-v0", batchv1.JobFailed) // the Job controller stops it at once
+	eventually(t, "the failure mail", func() bool { return len(fixture.failed()) == 1 })
+}
+
+func TestRecoverPrunesTheSnapshotsOfAPVCRunThatEndedWhileNoControllerWatched(t *testing.T) {
+	fixture := newRunFixture(t, batchv1.JobComplete)
+	fixture.createBackupJob(t, &model.CreateBackupJobInput{
+		Name: "bucket", Namespace: "ops", Type: model.BackupJobTypePVC, Schedule: "40 3 * * *", RepositoryRef: "ops/nightly",
+		PVC: &model.PVCConfig{ClaimName: "data", SnapshotRetention: 1},
+	})
+	for index, name := range []string{"cryo-pvc-bucket-0-snap", "cryo-pvc-bucket-1-snap"} {
+		snapshot := &unstructured.Unstructured{Object: map[string]any{
+			"apiVersion": "snapshot.storage.k8s.io/v1", "kind": "VolumeSnapshot",
+			"metadata": map[string]any{
+				"name": name, "namespace": "ops", "labels": map[string]any{"go-cryo.github.com/backup-job": "bucket"},
+				"creationTimestamp": time.Now().Add(time.Duration(index) * time.Hour).UTC().Format(time.RFC3339),
+			},
+		}}
+		if err := fixture.snapshots.Tracker().Add(snapshot); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fixture.leftJob(t, "cryo-pvc-bucket-1", time.Now().Add(-time.Hour), batchv1.JobComplete, true)
+	fixture.add(t,
+		&corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "cryo-pvc-bucket-1-x", Namespace: "ops", Labels: map[string]string{"job-name": "cryo-pvc-bucket-1"}}},
+		&corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Name: "cryo-pvc-bucket-1-tmp", Namespace: "ops"}},
+	)
+
+	if err := fixture.service.recoverOnce(context.Background(), "ops"); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the temporary PVC deleted", func() bool { return !claimExists(t, fixture, "cryo-pvc-bucket-1-tmp") })
+	snapshots := fixture.snapshots.Resource(schema.GroupVersionResource{Group: "snapshot.storage.k8s.io", Version: "v1", Resource: "volumesnapshots"}).Namespace("ops")
+	eventually(t, "the older snapshot pruned", func() bool {
+		list, err := snapshots.List(context.Background(), metav1.ListOptions{})
+		return err == nil && len(list.Items) == 1 && list.Items[0].GetName() == "cryo-pvc-bucket-1-snap"
+	})
+}
+
+func TestExecuteSkipsBesideALiveWorkerJobItDoesNotHold(t *testing.T) {
+	fixture := newRunFixture(t, batchv1.JobComplete)
+	ctx := context.Background()
+	fixture.leftJob(t, "cryo-s3-bucket-0", time.Now().Add(-time.Hour), "", true)
+
+	if _, err := fixture.service.Execute(ctx, testS3Job, "cryo-s3-bucket-1"); !errors.Is(err, model.ErrInProgress) {
+		t.Fatalf("Execute = %v, want ErrInProgress beside the live worker Job", err)
+	}
+	if _, err := fixture.clientSet.BatchV1().Jobs("ops").Get(ctx, "cryo-s3-bucket-1", metav1.GetOptions{}); err == nil {
+		t.Error("a second worker Job was created")
+	}
+	if active := fixture.runs.GetActive("ops", "bucket"); active != nil {
+		t.Errorf("active run after the skip: %+v", active)
+	}
+	if fields := fixture.events.only(t); fields["backup"].(map[string]any)["live_run"] != "cryo-s3-bucket-0" || fields[wideevent.KeyOutcome] != wideevent.OutcomeSuccess {
+		t.Errorf("event %v, want the skip naming the live run", fields)
+	}
+}
+
+func TestExecuteRunsBesideAWorkerJobPastItsDeadline(t *testing.T) {
+	fixture := newRunFixture(t, batchv1.JobComplete)
+	fixture.leftJob(t, "cryo-s3-bucket-v0", time.Now().Add(-72*time.Hour), "", false)
+
+	if _, err := fixture.service.Execute(context.Background(), testS3Job, "cryo-s3-bucket-1"); err != nil {
+		t.Fatalf("Execute = %v, want the run beside a Job stuck for three days", err)
+	}
+}

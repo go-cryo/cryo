@@ -66,7 +66,9 @@ type applicationOptions struct {
 // livewire engine, server. start runs its background work, serve the HTTP server on top.
 type application struct {
 	watches        *kubernetes.Informers
+	namespace      string // the watched namespace; empty is every namespace
 	scheduler      *service.ScheduleService
+	backupRuns     *service.BackupRunService
 	alerts         *service.AlertService // nil without SMTP_HOST
 	authentication *authentication.Authentication
 	idempotency    *livewireadapter.IdempotencyStore
@@ -120,7 +122,7 @@ func newApplication(ctx context.Context, options *applicationOptions) (*applicat
 		return nil, err
 	}
 
-	app := &application{watches: watches, idempotency: livewireadapter.NewIdempotencyStore(), runs: stores.runStore}
+	app := &application{watches: watches, namespace: configuration.TargetNamespace, idempotency: livewireadapter.NewIdempotencyStore(), runs: stores.runStore}
 	services, err := app.newBackupServices(options, stores)
 	if err != nil {
 		return nil, err
@@ -160,35 +162,39 @@ func newApplication(ctx context.Context, options *applicationOptions) (*applicat
 // the API calls.
 func (a *application) newBackupServices(options *applicationOptions, stores *providers) (*serviceLayer, error) {
 	var onRunFailed func(job *model.BackupJob, run *model.BackupRun)
+	var err error
 	if options.configuration.SMTPHost != "" { // alert mails are off without SMTP_HOST
-		var err error
 		if a.alerts, err = newAlertService(options.configuration, stores, options.emitter); err != nil {
 			return nil, err
 		}
 		onRunFailed = a.alerts.RunFailed
 	}
-	backupRuns, err := newBackupRunService(options, stores, onRunFailed)
-	if err != nil {
+	if a.backupRuns, err = newBackupRunService(options, stores, onRunFailed); err != nil {
 		return nil, err
 	}
 	a.scheduler, err = service.NewScheduleService(&service.ScheduleServiceOptions{
 		BackupJobs: stores.backupJob,
-		Runner:     backupRuns,
+		Runner:     a.backupRuns,
 		Emitter:    options.emitter,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("create schedule service: %w", err)
 	}
-	return newServices(options, stores, a.scheduler, backupRuns)
+	return newServices(options, stores, a.scheduler, a.backupRuns)
 }
 
 // start runs the background work until ctx ends: the informers, the schedule and its reconcile, the
-// engine (change feed and ticks), the OIDC discovery, the idempotency sweep and the overdue alerts. The
-// group's Wait returns once all of them stopped; the first error of one cancels the group's context.
+// adoption of the runs a controller before left, the engine (change feed and ticks), the OIDC discovery,
+// the idempotency sweep and the overdue alerts. The group's Wait returns once all of them stopped; the
+// first error of one cancels the group's context.
 func (a *application) start(ctx context.Context) (*errgroup.Group, context.Context) {
 	group, groupContext := errgroup.WithContext(ctx)
 	a.watches.Start(groupContext)
 	a.scheduler.Start()
+	group.Go(server.Recovering(func() error {
+		a.backupRuns.Recover(groupContext, a.namespace)
+		return nil
+	}))
 	group.Go(server.Recovering(func() error {
 		if a.watches.WaitForSync(groupContext) {
 			a.scheduler.Run(groupContext)
@@ -295,6 +301,7 @@ func newBackupRunService(options *applicationOptions, stores *providers, onRunFa
 		return nil, fmt.Errorf("create workload client: %w", err)
 	}
 	backupRuns, err := service.NewBackupRunService(&service.BackupRunServiceOptions{
+		BackupJobs:          stores.backupJob,
 		Repositories:        stores.repository,
 		Runs:                stores.runStore,
 		Workloads:           workloads,

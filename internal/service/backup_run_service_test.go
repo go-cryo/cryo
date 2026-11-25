@@ -4,7 +4,9 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -19,6 +21,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
@@ -227,6 +230,15 @@ type runFixture struct {
 	failedRuns   []*model.BackupRun
 	activeDuring *model.BackupRun // the active run seen when the worker Job was created
 	jobMessage   string           // the final condition's message; empty is BackoffLimitExceeded
+	snapshots    *dynamicfake.FakeDynamicClient
+	mutex        sync.Mutex // guards failedRuns, which adopted runs append to from their goroutines
+}
+
+// failed returns the runs OnRunFailed got.
+func (f *runFixture) failed() []*model.BackupRun {
+	f.mutex.Lock()
+	defer f.mutex.Unlock()
+	return slices.Clone(f.failedRuns)
 }
 
 func newRunFixture(t *testing.T, finalCondition batchv1.JobConditionType) *runFixture {
@@ -243,22 +255,45 @@ func newRunFixture(t *testing.T, finalCondition batchv1.JobConditionType) *runFi
 		}
 		return false, nil, nil
 	})
+	// The fake's tracker has no delete-collection; the run deletes its pods with one.
+	repositories.clientSet.PrependReactor("delete-collection", "pods", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		selector := action.(k8stesting.DeleteCollectionAction).GetListRestrictions().Labels
+		pods, err := repositories.clientSet.Tracker().List(corev1.SchemeGroupVersion.WithResource("pods"), corev1.SchemeGroupVersion.WithKind("Pod"), action.GetNamespace())
+		if err != nil {
+			return true, nil, err
+		}
+		for _, pod := range pods.(*corev1.PodList).Items {
+			if selector.Matches(labels.Set(pod.Labels)) {
+				if err := repositories.clientSet.Tracker().Delete(corev1.SchemeGroupVersion.WithResource("pods"), pod.Namespace, pod.Name); err != nil {
+					return true, nil, err
+				}
+			}
+		}
+		return true, nil, nil
+	})
+	fixture.snapshots = dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
+		map[schema.GroupVersionResource]string{{Group: "snapshot.storage.k8s.io", Version: "v1", Resource: "volumesnapshots"}: "VolumeSnapshotList"})
 	workloads, err := workload.New(&workload.Options{
 		ClientSet:       repositories.clientSet,
-		DynamicClient:   dynamicfake.NewSimpleDynamicClient(runtime.NewScheme()),
+		DynamicClient:   fixture.snapshots,
 		JobPollInterval: time.Millisecond,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	fixture.service, err = NewBackupRunService(&BackupRunServiceOptions{
+		BackupJobs:        repositories.backupJobs,
 		Repositories:      repositories.resticRepositories,
 		Runs:              runs,
 		Workloads:         workloads,
 		Emitter:           fixture.events,
 		MetricsRegisterer: fixture.registry,
 		S3BackupImage:     "s3:test",
-		OnRunFailed:       func(_ *model.BackupJob, run *model.BackupRun) { fixture.failedRuns = append(fixture.failedRuns, run) },
+		OnRunFailed: func(_ *model.BackupJob, run *model.BackupRun) {
+			fixture.mutex.Lock()
+			defer fixture.mutex.Unlock()
+			fixture.failedRuns = append(fixture.failedRuns, run)
+		},
 	})
 	if err != nil {
 		t.Fatal(err)

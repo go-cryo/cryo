@@ -1,0 +1,84 @@
+package workload
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	cryokubernetes "github.com/go-cryo/cryo/internal/kubernetes"
+	batchv1 "k8s.io/api/batch/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+)
+
+// LeftRun is the worker Job of a run no controller saw through to its end: it is still running, or it
+// finished while the controller was down.
+type LeftRun struct {
+	Namespace     string
+	Name          string // the run name
+	BackupJobName string
+	StartTime     time.Time
+	Running       bool // the Job has no final condition yet
+	// HasDeadline is false for the Jobs of versions before 1.0: Kubernetes never stops them.
+	HasDeadline bool
+}
+
+// LeftRuns lists the worker Jobs of namespace (empty is every namespace) whose run no controller saw
+// through: the ones without a final condition, and the finished ones whose pods still exist (seeing a
+// run through deletes them) or that failed under a deadline without the run error on them.
+//
+// shortcut: a Job the controller could not annotate (RBAC without patch) reads as left on every
+// start and alerts again; the run error annotation is required anyway.
+func (c *Client) LeftRuns(ctx context.Context, namespace string) ([]LeftRun, error) {
+	jobs, err := c.clientSet.BatchV1().Jobs(namespace).List(ctx, metav1.ListOptions{LabelSelector: cryokubernetes.LabelBackupJob})
+	if err != nil {
+		return nil, fmt.Errorf("listing the worker jobs: %w", err)
+	}
+	withPods, err := c.jobsWithPods(ctx, jobs.Items)
+	if err != nil {
+		return nil, err
+	}
+	var left []LeftRun
+	for index := range jobs.Items {
+		job := &jobs.Items[index]
+		finished, failure := jobFinished(job)
+		hasDeadline := job.Spec.ActiveDeadlineSeconds != nil
+		unrecorded := failure != nil && hasDeadline && job.Annotations[cryokubernetes.AnnotationRunError] == ""
+		if finished && !withPods[job.Namespace+"/"+job.Name] && !unrecorded {
+			continue
+		}
+		started := job.CreationTimestamp.Time
+		if job.Status.StartTime != nil {
+			started = job.Status.StartTime.Time
+		}
+		left = append(left, LeftRun{
+			Namespace:     job.Namespace,
+			Name:          job.Name,
+			BackupJobName: job.Labels[cryokubernetes.LabelBackupJob],
+			StartTime:     started,
+			Running:       !finished,
+			HasDeadline:   hasDeadline,
+		})
+	}
+	return left, nil
+}
+
+// jobsWithPods answers which of jobs still have pods, by namespace/name, with one pod list per namespace.
+func (c *Client) jobsWithPods(ctx context.Context, jobs []batchv1.Job) (map[string]bool, error) {
+	withPods := map[string]bool{}
+	listed := map[string]bool{}
+	for index := range jobs {
+		namespace := jobs[index].Namespace
+		if listed[namespace] {
+			continue
+		}
+		listed[namespace] = true
+		pods, err := c.clientSet.CoreV1().Pods(namespace).List(ctx, metav1.ListOptions{LabelSelector: "job-name"})
+		if err != nil {
+			return nil, fmt.Errorf("listing the job pods of namespace %s: %w", namespace, err)
+		}
+		for _, pod := range pods.Items {
+			withPods[namespace+"/"+pod.Labels["job-name"]] = true
+		}
+	}
+	return withPods, nil
+}

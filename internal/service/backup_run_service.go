@@ -25,6 +25,7 @@ const (
 
 // BackupRunServiceOptions configures a BackupRunService.
 type BackupRunServiceOptions struct {
+	BackupJobs          backupJobReader        // required, for the runs Recover adopts
 	Repositories        resticRepositoryReader // required
 	Runs                activeRuns             // required
 	Workloads           workloads              // required
@@ -41,6 +42,7 @@ type BackupRunServiceOptions struct {
 // BackupRunService executes one backup of a job: it decides what the worker needs per backup type and
 // has the workload client run it.
 type BackupRunService struct {
+	backupJobs          backupJobReader
 	repositories        resticRepositoryReader
 	runs                activeRuns
 	workloads           workloads
@@ -55,15 +57,16 @@ type BackupRunService struct {
 
 // NewBackupRunService builds the service from options and registers its metrics.
 func NewBackupRunService(options *BackupRunServiceOptions) (*BackupRunService, error) {
-	if options == nil || options.Repositories == nil || options.Runs == nil || options.Workloads == nil ||
+	if options == nil || options.BackupJobs == nil || options.Repositories == nil || options.Runs == nil || options.Workloads == nil ||
 		options.Emitter == nil || options.MetricsRegisterer == nil {
-		return nil, errors.New("backup run service: Repositories, Runs, Workloads, Emitter and MetricsRegisterer are required")
+		return nil, errors.New("backup run service: BackupJobs, Repositories, Runs, Workloads, Emitter and MetricsRegisterer are required")
 	}
 	metrics, err := newBackupRunMetrics(options.MetricsRegisterer)
 	if err != nil {
 		return nil, err
 	}
 	return &BackupRunService{
+		backupJobs:          options.BackupJobs,
 		repositories:        options.Repositories,
 		runs:                options.Runs,
 		workloads:           options.Workloads,
@@ -89,42 +92,74 @@ func RunName(job *model.BackupJob, started time.Time) string {
 // the run becomes its error (CON-001).
 func (s *BackupRunService) Execute(ctx context.Context, job *model.BackupJob, runName string) (run *model.BackupRun, err error) {
 	started := time.Now()
-	event := wideevent.Begin(s.emitter, "backup.run").
-		String("backup.job", job.Namespace+"/"+job.Name).
-		String("backup.type", string(job.Type)).
-		String("backup.run", runName)
+	event := s.beginRun(job.Namespace, job.Name, runName).String("backup.type", string(job.Type))
 	defer event.Emit()
-	active := false // the run holds its job's active slot, until ClearActive
-	defer func() {
-		// A panic after the backup (recording its failure, the metrics, the failure hook) must neither take
-		// the controller and every schedule down nor keep the job active, which would skip its runs for good.
-		if recovered := recover(); recovered != nil {
-			if active {
-				s.runs.ClearActive(job.Namespace, job.Name)
-			}
-			err = fmt.Errorf("backup run panicked: %v", recovered)
-			event.Failure(err)
-		}
-	}()
+	defer s.recoverRun(event, job.Namespace, job.Name, runName, &err)
+	ctx = wideevent.NewContext(ctx, event)
 
 	// The active run is never changed after SetActive: readers may hold it while the run goes on. One run
 	// per job at a time, as the CronJob's concurrencyPolicy Forbid that cryo replaces: a schedule that
-	// fires while the previous run goes on skips. The skip is a decision, not a failure (LOG-011): no
-	// failure outcome, no mail. A stuck active run fails at its worker deadline and alerts then.
-	if !s.runs.SetActive(&model.BackupRun{
-		JobName: job.Name, Namespace: job.Namespace, Name: runName, Status: model.BackupRunStatusRunning, StartTime: &started,
-	}) {
+	// fires while the previous run goes on skips, also beside the worker Job of a run a controller before a
+	// restart started. The skip is a decision, not a failure (LOG-011): no failure outcome, no mail. A
+	// stuck active run fails at its worker deadline and alerts then.
+	active := &model.BackupRun{JobName: job.Name, Namespace: job.Namespace, Name: runName, Status: model.BackupRunStatusRunning, StartTime: &started}
+	if !s.runs.SetActive(active) {
 		event.String("backup.skipped", "run_in_progress").Success()
 		return nil, fmt.Errorf("backup job %s/%s has a run in progress: %w", job.Namespace, job.Name, model.ErrInProgress)
 	}
-	active = true
-	runContext := wideevent.NewContext(ctx, event)
-	resticRepository, err := s.resolveRepository(runContext, job)
-	if err == nil {
-		err = s.execute(runContext, job, runName, resticRepository)
+	if live := s.liveWorkerJob(ctx, job, runName); live != "" {
+		s.runs.ClearActive(job.Namespace, job.Name, runName)
+		event.String("backup.skipped", "run_in_progress").String("backup.live_run", live).Success()
+		return nil, fmt.Errorf("backup job %s/%s has the run %s in progress: %w", job.Namespace, job.Name, live, model.ErrInProgress)
 	}
+	resticRepository, err := s.resolveRepository(ctx, job)
+	if err == nil {
+		err = s.execute(ctx, job, runName, resticRepository)
+	}
+	return s.finish(ctx, job, active, err, credentials(resticRepository))
+}
+
+// beginRun starts the backup.run event of one run.
+func (s *BackupRunService) beginRun(namespace, jobName, runName string) *wideevent.Event {
+	return wideevent.Begin(s.emitter, "backup.run").String("backup.job", namespace+"/"+jobName).String("backup.run", runName)
+}
+
+// recoverRun turns a panic of a run's unit of work into its error and frees the job's active slot when
+// the run holds it: a panic must neither take the controller and every schedule down nor skip the job's
+// runs for good (CON-001). Defer it directly.
+func (s *BackupRunService) recoverRun(event *wideevent.Event, namespace, jobName, runName string, err *error) {
+	if recovered := recover(); recovered != nil {
+		s.runs.ClearActive(namespace, jobName, runName)
+		*err = fmt.Errorf("backup run panicked: %v", recovered)
+		event.Failure(*err)
+	}
+}
+
+// liveWorkerJob names a run of the job other than runName whose worker Job is still within its deadline,
+// such as one a controller before a restart started and nothing adopted yet; empty when there is none. A
+// failed list is recorded and names none: the run goes ahead rather than being lost.
+func (s *BackupRunService) liveWorkerJob(ctx context.Context, job *model.BackupJob, runName string) string {
+	runs, err := s.runs.List(ctx, job.Namespace, job.Name)
+	if err != nil {
+		wideevent.FromContext(ctx).Err("backup.run_list_error", err)
+		return ""
+	}
+	settings, now := s.currentSettings(ctx), time.Now()
+	for _, run := range runs {
+		if run.Name != runName && liveRun(run, job, settings, now) {
+			return run.Name
+		}
+	}
+	return ""
+}
+
+// finish records the outcome of the active run that ended with err: a failure goes onto the run's
+// worker Job (or into memory without one), the job's active slot is freed, the run is counted and a
+// failure alerted. credentials are what restic ran with, redacted from the message.
+func (s *BackupRunService) finish(ctx context.Context, job *model.BackupJob, active *model.BackupRun, err error, credentials map[string]string) (*model.BackupRun, error) {
 	ended := time.Now()
-	run = &model.BackupRun{
+	runName, started := active.Name, *active.StartTime
+	run := &model.BackupRun{
 		JobName: job.Name, Namespace: job.Namespace, Name: runName, Status: model.BackupRunStatusSucceeded,
 		StartTime: &started, EndTime: &ended,
 	}
@@ -132,18 +167,18 @@ func (s *BackupRunService) Execute(ctx context.Context, job *model.BackupJob, ru
 		run.Status = model.BackupRunStatusFailed
 		// The message goes onto the Job, into the API and into the alert mail; the pod log tail in it can
 		// echo a repository URL with its password.
-		run.Message = redactCredentials(err.Error(), credentials(resticRepository))
+		run.Message = redactCredentials(err.Error(), credentials)
 		// Before the run stops being active: the run history shows an active run's failed Job as running
 		// until its error is on the Job, so it never shows the Job controller's generic reason first. A run
 		// no Job carries is kept in memory, so it stays in the history as Failed.
-		if s.workloads.RecordJobFailure(wideevent.NewContext(ctx, event), job.Namespace, runName, run.Message) != nil {
+		if s.workloads.RecordJobFailure(ctx, job.Namespace, runName, run.Message) != nil {
 			s.runs.KeepFailed(run)
 		}
 	}
-	s.runs.ClearActive(job.Namespace, job.Name)
-	active = false
+	s.runs.ClearActive(job.Namespace, job.Name, runName)
 
 	s.metrics.observe(job.Type, err, ended.Sub(started))
+	event := wideevent.FromContext(ctx)
 	if err != nil {
 		event.Failure(errors.New(run.Message)).Int("backup.message_bytes", len(run.Message))
 		if s.onRunFailed != nil {
@@ -476,11 +511,14 @@ func (m *backupRunMetrics) observe(backupType model.BackupJobType, err error, du
 	m.duration.WithLabelValues(string(backupType)).Observe(duration.Seconds())
 }
 
-// activeRuns tracks the run each backup job is executing, and keeps the failed runs no Job carries.
+// activeRuns tracks the run each backup job is executing, keeps the failed runs no Job carries and lists
+// a job's runs.
 type activeRuns interface {
+	backupRunLister
 	SetActive(run *model.BackupRun) bool
+	GetActive(namespace, jobName string) *model.BackupRun
 	KeepFailed(run *model.BackupRun)
-	ClearActive(namespace, jobName string)
+	ClearActive(namespace, jobName, runName string)
 }
 
 // workloads runs the Kubernetes side of a backup.
@@ -494,4 +532,7 @@ type workloads interface {
 	PruneVolumeSnapshots(ctx context.Context, namespace, backupJobName string, keep int)
 	RunWorkerJob(ctx context.Context, worker *workload.WorkerJob) error
 	RecordJobFailure(ctx context.Context, namespace, name, message string) error
+	LeftRuns(ctx context.Context, namespace string) ([]workload.LeftRun, error)
+	AwaitWorkerJob(ctx context.Context, namespace, name, sizeLimitedVolume string) error
+	LimitWorkerJob(ctx context.Context, namespace, name string, deadlineSeconds int64)
 }

@@ -56,7 +56,11 @@ func TestBackupRunRepositoryClearActive(t *testing.T) {
 	}
 
 	backupRuns.SetActive(run)
-	backupRuns.ClearActive("default", "my-backup")
+	backupRuns.ClearActive("default", "my-backup", "my-backup-00000")
+	if got := backupRuns.GetActive("default", "my-backup"); got != run {
+		t.Errorf("ClearActive of another run cleared %v", run)
+	}
+	backupRuns.ClearActive("default", "my-backup", "my-backup-12345")
 
 	got := backupRuns.GetActive("default", "my-backup")
 	if got != nil {
@@ -68,7 +72,7 @@ func TestBackupRunRepositoryClearActiveNonexistent(t *testing.T) {
 	backupRuns := newTestBackupRuns(t)
 
 	// Should not panic
-	backupRuns.ClearActive("default", "nonexistent")
+	backupRuns.ClearActive("default", "nonexistent", "nonexistent-1")
 }
 
 func TestBackupRunRepositorySetActiveRefusesASecondRun(t *testing.T) {
@@ -89,7 +93,7 @@ func TestBackupRunRepositorySetActiveRefusesASecondRun(t *testing.T) {
 	if backupRuns.SetActive(&again) {
 		t.Error("SetActive of the same run name while it executes = true")
 	}
-	backupRuns.ClearActive("default", "my-backup")
+	backupRuns.ClearActive("default", "my-backup", first.Name)
 	if !backupRuns.SetActive(second) {
 		t.Error("SetActive after the first run ended = false")
 	}
@@ -273,8 +277,8 @@ func TestBackupRunRepositoryReportsActiveRunChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	runs.SetActive(&model.BackupRun{JobName: "nightly", Namespace: "ops", Name: "cryo-pvc-nightly-1"})
-	runs.ClearActive("ops", "nightly")
-	runs.ClearActive("ops", "nightly") // nothing active: nothing to report
+	runs.ClearActive("ops", "nightly", "cryo-pvc-nightly-1")
+	runs.ClearActive("ops", "nightly", "cryo-pvc-nightly-1") // nothing active: nothing to report
 	if want := []string{"ops/cryo-pvc-nightly-1", "ops/cryo-pvc-nightly-1"}; !slices.Equal(reported, want) {
 		t.Errorf("reported %v, want %v", reported, want)
 	}
@@ -316,7 +320,7 @@ func TestBackupRunRepositoryHoldsAFailedRunUntilItsErrorIsRecorded(t *testing.T)
 	if got, message := status(); got != model.BackupRunStatusFailed || message != "pg_dump: connection refused" {
 		t.Errorf("with its error recorded = %s %q, want Failed with the error", got, message)
 	}
-	runs.ClearActive("ops", "nightly")
+	runs.ClearActive("ops", "nightly", "cryo-s3-nightly-1")
 	failed.Annotations = nil
 	if _, err := clientSet.BatchV1().Jobs("ops").Update(ctx, failed, metav1.UpdateOptions{}); err != nil {
 		t.Fatal(err)

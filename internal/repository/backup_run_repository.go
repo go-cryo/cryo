@@ -79,16 +79,20 @@ func (r *BackupRunRepository) SetActive(run *model.BackupRun) bool {
 	return true
 }
 
-// ClearActive forgets the run in progress of a job.
-func (r *BackupRunRepository) ClearActive(namespace, jobName string) {
+// ClearActive forgets the run runName of a job when it is the job's active run; another run, such as the
+// one a trigger claimed while a left-over run was adopted, stays active.
+func (r *BackupRunRepository) ClearActive(namespace, jobName, runName string) {
+	key := namespace + "/" + jobName
 	r.mutex.Lock()
-	run := r.active[namespace+"/"+jobName]
-	delete(r.active, namespace+"/"+jobName)
-	delete(r.claimed, namespace+"/"+jobName)
-	r.mutex.Unlock()
-	if run != nil {
-		r.onActiveChange(namespace, run.Name)
+	run := r.active[key]
+	if run == nil || run.Name != runName {
+		r.mutex.Unlock()
+		return
 	}
+	delete(r.active, key)
+	delete(r.claimed, key)
+	r.mutex.Unlock()
+	r.onActiveChange(namespace, run.Name)
 }
 
 // KeepFailed records a failed run whose worker Job does not carry the outcome: the Job never existed (a

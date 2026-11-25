@@ -106,7 +106,15 @@ func TestDeleteClaimIsBestEffort(t *testing.T) {
 		t.Errorf("event %v records an error for a clean delete", fields)
 	}
 
-	client.DeleteClaim(ctx, "ops", "run-staging") // already gone
+	client.DeleteClaim(ctx, "ops", "run-staging") // already gone, as for a run seen through after a restart
+	if fields := workloadFields(event); fields["claim_cleanup_error"] != nil {
+		t.Errorf("event %v records an error for a PVC that is gone", fields)
+	}
+
+	clientSet.PrependReactor("delete", "persistentvolumeclaims", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, errors.New("etcd timeout")
+	})
+	client.DeleteClaim(ctx, "ops", "run-staging")
 	if fields := workloadFields(event); fields["claim_cleanup_error"] == nil {
 		t.Errorf("event %v, want the failed cleanup recorded", fields)
 	}

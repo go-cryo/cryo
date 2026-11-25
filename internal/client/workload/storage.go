@@ -9,6 +9,7 @@ import (
 	cryokubernetes "github.com/go-cryo/cryo/internal/kubernetes"
 	wideevent "github.com/govengers/wide-event-logger"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -50,10 +51,10 @@ func (c *Client) CreateStagingClaim(ctx context.Context, claim *StagingClaim) er
 	return nil
 }
 
-// DeleteClaim removes a PVC the run created. It is best effort: a failure is recorded on the wide
-// event, the run's outcome does not depend on it.
+// DeleteClaim removes a PVC the run created; one that is gone already is no failure. It is best effort:
+// a failure is recorded on the wide event, the run's outcome does not depend on it.
 func (c *Client) DeleteClaim(ctx context.Context, namespace, name string) {
-	if err := c.clientSet.CoreV1().PersistentVolumeClaims(namespace).Delete(ctx, name, metav1.DeleteOptions{}); err != nil {
+	if err := c.clientSet.CoreV1().PersistentVolumeClaims(namespace).Delete(ctx, name, metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
 		wideevent.FromContext(ctx).Err("workload.claim_cleanup_error", err)
 	}
 }
