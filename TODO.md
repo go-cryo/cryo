@@ -12,14 +12,16 @@ Tech debt and follow-ups. None block the current functionality.
   write per login, refresh and logout.
 - **Idempotency keys in memory.** A client retry after a restart may repeat a create (then 409)
   or a trigger (a second run).
-- **Two triggers of one job in the same second** share a run name (`service.RunName` has second
-  precision): the second Job create conflicts and that run fails.
-- **`backup.run` carries no attempts count** of the worker pod.
 - **A backup job ConfigMap that turns invalid keeps its previous schedule**; `schedule.sync`
-  records the failure, nothing else tells the operator.
+  records the failure, nothing else tells the operator, and the UI shows the job as not
+  scheduled while the old entry still fires. Keeping the old schedule is deliberate (a typo in
+  GitOps never stops backups); surfacing the stale state needs a status the API can answer.
+- **Failed runs without a worker Job live in memory**: a pvc run that failed in its snapshot
+  phase, or a run whose Job the controller may not patch, is kept per backup job (the newest
+  only) and is gone after a restart; the failure mail went out. An object of their own (an
+  annotated ConfigMap or Event) would keep their history.
 - **Repository initialization is sequential per informer**: one unreachable host delays the
   probe of the repositories after it by up to 30 s each.
-- **A missing static asset answers `index.html`** instead of 404 (`internal/web`).
 - **Upstream candidates**: a livewire message hook for `validate` failures (then move the
   `check:"..."` rules back to `validate`), `livewire.Conflict` with fields (the 409 of a
   referenced host could list the repositories again), `Removes` effects for `{namespace}/{name}`
@@ -27,6 +29,15 @@ Tech debt and follow-ups. None block the current functionality.
   auth tag (replaces the ported cases in `internal/repository/user_repository_test.go`).
 - **Not built (nobody asked yet)**: a Go client or `cryo` CLI for triggers, a per-job
   `last_success` gauge.
+
+## UI
+
+- **No stale Banner on hosts.edit and settings.general** when the object changes under an open
+  form; it needs a live source on those pages (backupjobs.edit has one).
+- **hosts.create** keeps the focus on Submit after field errors and shows its failure Banner
+  outside the Card.
+- **Nav "Home" vs page title "Overview"** and the wording of `errors.notFound` wait for the
+  owner's choice.
 
 ## Tests
 
