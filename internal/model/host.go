@@ -22,10 +22,12 @@ type CreateHostInput struct {
 	AWSDefaultRegion   string `json:"awsDefaultRegion,omitempty"`
 }
 
-// UpdateHostInput changes a host; empty values keep the current ones.
+// UpdateHostInput changes a host; empty values keep the current ones, ClearAWSDefaultRegion removes the
+// region.
 type UpdateHostInput struct {
-	BaseURL            string `json:"baseUrl"`
-	AWSAccessKeyID     string `json:"awsAccessKeyId,omitempty"`
-	AWSSecretAccessKey string `json:"awsSecretAccessKey,omitempty"`
-	AWSDefaultRegion   string `json:"awsDefaultRegion,omitempty"`
+	BaseURL               string `json:"baseUrl"`
+	AWSAccessKeyID        string `json:"awsAccessKeyId,omitempty"`
+	AWSSecretAccessKey    string `json:"awsSecretAccessKey,omitempty"`
+	AWSDefaultRegion      string `json:"awsDefaultRegion,omitempty"`
+	ClearAWSDefaultRegion bool   `json:"clearAwsDefaultRegion,omitempty"`
 }

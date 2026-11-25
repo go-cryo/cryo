@@ -129,7 +129,8 @@ type CreateBackupJobInput struct {
 	PVC             *PVCConfig       `json:"pvc,omitempty"`
 }
 
-// UpdateBackupJobInput changes a backup job; empty and nil values keep the current ones.
+// UpdateBackupJobInput changes a backup job; empty and nil values keep the current ones, the Clear flags
+// remove an override so the default applies again.
 type UpdateBackupJobInput struct {
 	Schedule        string           `json:"schedule,omitempty"`
 	Suspend         *bool            `json:"suspend,omitempty"`
@@ -140,6 +141,30 @@ type UpdateBackupJobInput struct {
 	Postgres        *PostgresConfig  `json:"psql,omitempty"`
 	S3              *S3Config        `json:"s3,omitempty"`
 	PVC             *PVCConfig       `json:"pvc,omitempty"`
+	// ClearImage, ClearRetention and ClearDeadlineSeconds remove the job's image, retention and
+	// deadline overrides; each excludes a value for its field.
+	ClearImage           bool `json:"clearImage,omitempty"`
+	ClearRetention       bool `json:"clearRetention,omitempty"`
+	ClearDeadlineSeconds bool `json:"clearDeadlineSeconds,omitempty"`
+}
+
+// ValidateClears refuses a field given a value and cleared at once; every problem is a *FieldError.
+func (i *UpdateBackupJobInput) ValidateClears() error {
+	var problems []error
+	for _, clear := range []struct {
+		field   string
+		cleared bool
+		given   bool
+	}{
+		{"clearImage", i.ClearImage, i.Image != ""},
+		{"clearRetention", i.ClearRetention, i.Retention != nil},
+		{"clearDeadlineSeconds", i.ClearDeadlineSeconds, i.DeadlineSeconds != nil},
+	} {
+		if clear.cleared && clear.given {
+			problems = append(problems, &FieldError{Field: clear.field, Reason: "cannot be combined with a value for the same field"})
+		}
+	}
+	return errors.Join(problems...)
 }
 
 // Validate checks the rules of the job's fields that the YAML structure cannot express: the deadline

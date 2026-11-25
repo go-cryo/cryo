@@ -113,6 +113,9 @@ func (r *HostRepository) Update(ctx context.Context, namespace, name string, inp
 	setIfNotEmpty(secret.Data, keyAWSAccessKeyID, input.AWSAccessKeyID)
 	setIfNotEmpty(secret.Data, keyAWSSecretAccessKey, input.AWSSecretAccessKey)
 	setIfNotEmpty(secret.Data, keyAWSDefaultRegion, input.AWSDefaultRegion)
+	if input.ClearAWSDefaultRegion {
+		delete(secret.Data, keyAWSDefaultRegion)
+	}
 
 	updated, err := r.clientSet.CoreV1().Secrets(namespace).Update(ctx, secret, metav1.UpdateOptions{})
 	if err != nil {

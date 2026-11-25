@@ -103,7 +103,7 @@ func (s *BackupJobService) Update(ctx context.Context, namespace, name string, i
 		invalidSchedule = scheduleError(input.Schedule)
 	}
 	jobErrors := (&model.BackupJob{DeadlineSeconds: input.DeadlineSeconds, Postgres: input.Postgres, S3: input.S3}).Validate()
-	if err := errors.Join(invalidSchedule, jobErrors); err != nil {
+	if err := errors.Join(invalidSchedule, jobErrors, input.ValidateClears()); err != nil {
 		return nil, err
 	}
 	job, err := s.backupJobs.Update(ctx, namespace, name, input)

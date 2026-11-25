@@ -224,6 +224,9 @@ export interface UpdateBackupJobPayload {
   psql?: PostgresConfigPayload
   s3?: S3ConfigPayload
   pvc?: PVCConfig
+  clearImage?: boolean
+  clearRetention?: boolean
+  clearDeadlineSeconds?: boolean
 }
 
 /** github.com/go-cryo/cryo/internal/controller.UpdateHostPayload */
@@ -232,6 +235,7 @@ export interface UpdateHostPayload {
   awsAccessKeyId?: string
   awsSecretAccessKey?: string
   awsDefaultRegion?: string
+  clearAwsDefaultRegion?: boolean
 }
 
 /** github.com/go-cryo/cryo/internal/controller.UpdateResticRepositoryPayload */

@@ -108,3 +108,23 @@ func TestNewHostServiceRequiresStores(t *testing.T) {
 		t.Error("NewHostService without stores succeeded")
 	}
 }
+
+func TestHostServiceUpdateClearsTheRegion(t *testing.T) {
+	repositories := newTestRepositories(t)
+	hosts := newTestHostService(t, repositories)
+	ctx := context.Background()
+	if _, err := hosts.Create(ctx, &model.CreateHostInput{Name: "storage", Namespace: "ops", BaseURL: "s3:http://storage:9000", AWSDefaultRegion: "eu-central-1"}); err != nil {
+		t.Fatal(err)
+	}
+	var fieldError *model.FieldError
+	if _, err := hosts.Update(ctx, "ops", "storage", &model.UpdateHostInput{AWSDefaultRegion: "us-east-1", ClearAWSDefaultRegion: true}); !errors.As(err, &fieldError) || fieldError.Field != "clearAwsDefaultRegion" {
+		t.Fatalf("a region and its clear flag = %v, want a FieldError on clearAwsDefaultRegion", err)
+	}
+	cleared, err := hosts.Update(ctx, "ops", "storage", &model.UpdateHostInput{ClearAWSDefaultRegion: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cleared.AWSDefaultRegion != "" || cleared.BaseURL != "s3:http://storage:9000" {
+		t.Errorf("after clearing: %+v, want no region and the base URL kept", cleared)
+	}
+}

@@ -89,4 +89,13 @@ func (c *backupJobConfig) apply(input *model.UpdateBackupJobInput) {
 	if input.PVC != nil {
 		c.PVC = input.PVC
 	}
+	if input.ClearImage {
+		c.Image = ""
+	}
+	if input.ClearRetention {
+		c.Retention = nil
+	}
+	if input.ClearDeadlineSeconds {
+		c.DeadlineSeconds = nil
+	}
 }

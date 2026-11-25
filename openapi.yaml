@@ -1027,6 +1027,15 @@
       },
       "UpdateBackupJobPayload": {
         "properties": {
+          "clearDeadlineSeconds": {
+            "type": "boolean"
+          },
+          "clearImage": {
+            "type": "boolean"
+          },
+          "clearRetention": {
+            "type": "boolean"
+          },
           "deadlineSeconds": {
             "format": "int64",
             "type": "integer"
@@ -1071,6 +1080,9 @@
           },
           "baseUrl": {
             "type": "string"
+          },
+          "clearAwsDefaultRegion": {
+            "type": "boolean"
           }
         },
         "type": "object"
@@ -1361,7 +1373,7 @@
         }
       },
       "put": {
-        "description": "Changes the values of a backup job that the body carries and reschedules it.",
+        "description": "Changes the values of a backup job that the body carries and reschedules it; an absent or empty value keeps the current one, clearImage, clearRetention and clearDeadlineSeconds remove that override.",
         "operationId": "updateBackupJob",
         "parameters": [
           {
@@ -2011,7 +2023,7 @@
         }
       },
       "put": {
-        "description": "Changes the values of a repository host that the body carries.",
+        "description": "Changes the values of a repository host that the body carries; an absent or empty value keeps the current one, clearAwsDefaultRegion removes the region.",
         "operationId": "updateHost",
         "parameters": [
           {

@@ -140,17 +140,22 @@ type CreateBackupJobPayload struct {
 }
 
 // UpdateBackupJobPayload changes a backup job; an absent or empty value keeps the current one, a given
-// config block replaces the stored one.
+// config block replaces the stored one. clearImage, clearRetention and clearDeadlineSeconds remove the
+// job's override, so the controller's default image, the settings' retention or jobDeadlineSeconds
+// apply again; a clear flag and a value for the same field are refused.
 type UpdateBackupJobPayload struct {
-	Schedule        string                 `json:"schedule,omitempty"`
-	Suspend         *bool                  `json:"suspend,omitempty"`
-	RepositoryRef   string                 `json:"repositoryRef,omitempty"`
-	Image           string                 `json:"image,omitempty"`
-	Retention       *Retention             `json:"retention,omitempty"`
-	DeadlineSeconds *int64                 `json:"deadlineSeconds,omitempty"`
-	Postgres        *PostgresConfigPayload `json:"psql,omitempty"`
-	S3              *S3ConfigPayload       `json:"s3,omitempty"`
-	PVC             *PVCConfig             `json:"pvc,omitempty"`
+	Schedule             string                 `json:"schedule,omitempty"`
+	Suspend              *bool                  `json:"suspend,omitempty"`
+	RepositoryRef        string                 `json:"repositoryRef,omitempty"`
+	Image                string                 `json:"image,omitempty"`
+	Retention            *Retention             `json:"retention,omitempty"`
+	DeadlineSeconds      *int64                 `json:"deadlineSeconds,omitempty"`
+	Postgres             *PostgresConfigPayload `json:"psql,omitempty"`
+	S3                   *S3ConfigPayload       `json:"s3,omitempty"`
+	PVC                  *PVCConfig             `json:"pvc,omitempty"`
+	ClearImage           bool                   `json:"clearImage,omitempty"`
+	ClearRetention       bool                   `json:"clearRetention,omitempty"`
+	ClearDeadlineSeconds bool                   `json:"clearDeadlineSeconds,omitempty"`
 }
 
 // BackupRunItem is one run of a backup job, backed by its worker Job; Name is the worker Job's name
@@ -193,7 +198,7 @@ func (c *backupJobController) declarations() []livewire.Declaration {
 			Handle: validated(c.create),
 		}),
 		livewire.NewMutation("updateBackupJob", http.MethodPut, "/backupjobs/{namespace}/{name}", &livewire.MutationOptions[ObjectParameters, UpdateBackupJobPayload, BackupJobItem]{
-			Description: "Changes the values of a backup job that the body carries and reschedules it.",
+			Description: "Changes the values of a backup job that the body carries and reschedules it; an absent or empty value keeps the current one, clearImage, clearRetention and clearDeadlineSeconds remove that override.",
 			Check:       authorization.IsUser(), Effect: livewire.Upserts("backupJobs"),
 			Handle: validated(c.update),
 		}),
@@ -257,15 +262,18 @@ func (c *backupJobController) create(ctx context.Context, _ *livewire.NoParamete
 
 func (c *backupJobController) update(ctx context.Context, parameters *ObjectParameters, body *UpdateBackupJobPayload) (*BackupJobItem, error) {
 	job, err := c.backupJobs.Update(ctx, parameters.Namespace, parameters.Name, &model.UpdateBackupJobInput{
-		Schedule:        body.Schedule,
-		Suspend:         body.Suspend,
-		RepositoryRef:   body.RepositoryRef,
-		Image:           body.Image,
-		Retention:       toRetentionPolicy(body.Retention),
-		DeadlineSeconds: body.DeadlineSeconds,
-		Postgres:        toPostgresConfig(body.Postgres),
-		S3:              toS3Config(body.S3),
-		PVC:             toPVCConfig(body.PVC),
+		Schedule:             body.Schedule,
+		Suspend:              body.Suspend,
+		RepositoryRef:        body.RepositoryRef,
+		Image:                body.Image,
+		Retention:            toRetentionPolicy(body.Retention),
+		DeadlineSeconds:      body.DeadlineSeconds,
+		Postgres:             toPostgresConfig(body.Postgres),
+		S3:                   toS3Config(body.S3),
+		PVC:                  toPVCConfig(body.PVC),
+		ClearImage:           body.ClearImage,
+		ClearRetention:       body.ClearRetention,
+		ClearDeadlineSeconds: body.ClearDeadlineSeconds,
 	})
 	if err != nil {
 		return nil, responseError(err)

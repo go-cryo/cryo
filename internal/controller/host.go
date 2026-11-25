@@ -40,12 +40,14 @@ type CreateHostPayload struct {
 	AWSDefaultRegion   string `json:"awsDefaultRegion,omitempty"`
 }
 
-// UpdateHostPayload changes a host; an absent or empty value keeps the current one.
+// UpdateHostPayload changes a host; an absent or empty value keeps the current one, and
+// clearAwsDefaultRegion removes the region (not together with a new one).
 type UpdateHostPayload struct {
-	BaseURL            string `json:"baseUrl,omitempty"`
-	AWSAccessKeyID     string `json:"awsAccessKeyId,omitempty"`
-	AWSSecretAccessKey string `json:"awsSecretAccessKey,omitempty"`
-	AWSDefaultRegion   string `json:"awsDefaultRegion,omitempty"`
+	BaseURL               string `json:"baseUrl,omitempty"`
+	AWSAccessKeyID        string `json:"awsAccessKeyId,omitempty"`
+	AWSSecretAccessKey    string `json:"awsSecretAccessKey,omitempty"`
+	AWSDefaultRegion      string `json:"awsDefaultRegion,omitempty"`
+	ClearAWSDefaultRegion bool   `json:"clearAwsDefaultRegion,omitempty"`
 }
 
 // hostController translates the host declarations into HostService calls.
@@ -69,7 +71,7 @@ func (c *hostController) declarations() []livewire.Declaration {
 			Handle: validated(c.create),
 		}),
 		livewire.NewMutation("updateHost", http.MethodPut, "/hosts/{namespace}/{name}", &livewire.MutationOptions[ObjectParameters, UpdateHostPayload, HostItem]{
-			Description: "Changes the values of a repository host that the body carries.",
+			Description: "Changes the values of a repository host that the body carries; an absent or empty value keeps the current one, clearAwsDefaultRegion removes the region.",
 			Check:       authorization.IsUser(), Effect: livewire.Upserts("hosts"),
 			Handle: validated(c.update),
 		}),
@@ -114,10 +116,11 @@ func (c *hostController) create(ctx context.Context, _ *livewire.NoParameters, b
 
 func (c *hostController) update(ctx context.Context, parameters *ObjectParameters, body *UpdateHostPayload) (*HostItem, error) {
 	host, err := c.hosts.Update(ctx, parameters.Namespace, parameters.Name, &model.UpdateHostInput{
-		BaseURL:            body.BaseURL,
-		AWSAccessKeyID:     body.AWSAccessKeyID,
-		AWSSecretAccessKey: body.AWSSecretAccessKey,
-		AWSDefaultRegion:   body.AWSDefaultRegion,
+		BaseURL:               body.BaseURL,
+		AWSAccessKeyID:        body.AWSAccessKeyID,
+		AWSSecretAccessKey:    body.AWSSecretAccessKey,
+		AWSDefaultRegion:      body.AWSDefaultRegion,
+		ClearAWSDefaultRegion: body.ClearAWSDefaultRegion,
 	})
 	if err != nil {
 		return nil, responseError(err)

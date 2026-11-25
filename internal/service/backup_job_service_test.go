@@ -219,3 +219,29 @@ func TestBackupJobServiceNextRunComesFromTheStoredSchedule(t *testing.T) {
 		t.Errorf("NextRun of a suspended job = %v, want none", suspended.NextRun)
 	}
 }
+
+func TestBackupJobServiceUpdateClearsOverrides(t *testing.T) {
+	backupJobs := newTestBackupJobService(t, newTestRepositories(t), &fakeSchedule{}, &fakeRunner{})
+	ctx := context.Background()
+	input := *testJobInput
+	deadline := int64(3600)
+	input.Image, input.DeadlineSeconds, input.Retention = "registry.example.com/s3:custom", &deadline, &model.RetentionPolicy{KeepDaily: 7}
+	if _, err := backupJobs.Create(ctx, &input); err != nil {
+		t.Fatal(err)
+	}
+
+	var fieldError *model.FieldError
+	if _, err := backupJobs.Update(ctx, "ops", "bucket", &model.UpdateBackupJobInput{Image: "other", ClearImage: true}); !errors.As(err, &fieldError) || fieldError.Field != "clearImage" {
+		t.Fatalf("a value and its clear flag = %v, want a FieldError on clearImage", err)
+	}
+	cleared, err := backupJobs.Update(ctx, "ops", "bucket", &model.UpdateBackupJobInput{ClearImage: true, ClearDeadlineSeconds: true, ClearRetention: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cleared.Image != "" || cleared.DeadlineSeconds != nil || cleared.Retention != nil {
+		t.Errorf("after clearing: image %q, deadline %v, retention %v; want none", cleared.Image, cleared.DeadlineSeconds, cleared.Retention)
+	}
+	if cleared.Schedule != testJobInput.Schedule {
+		t.Errorf("schedule %q changed by a clear", cleared.Schedule)
+	}
+}
