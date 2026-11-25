@@ -169,10 +169,30 @@ data:
     s3: { ... }
 ```
 
-### 10. RBAC
+### 10. RBAC: grant `patch` on batch/jobs
 
-The controller now updates its worker Jobs (the run's error annotation, and stopping a Job whose
-staging volume overflowed) and lists user Secrets by label. The Role needs these verbs:
+The controller now merge-patches its worker Jobs: it writes a failed run's error, log tail included,
+into the annotation `go-cryo.github.com/run-error`, and it stops a Job whose emptyDir staging overflowed
+by cutting its `activeDeadlineSeconds`. v0 Roles grant no `patch` on jobs.
+
+**Change:** add `patch` to the controller Role's jobs rule:
+
+```yaml
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["get", "list", "watch", "create", "patch"]
+```
+
+**Without it** the controller keeps running and backups still run, but every patch is refused (recorded
+on the run's wide event as `workload.run_error_record_error` or `workload.job_stop_error`):
+
+- a failed run shows the Job controller's reason (e.g. `Job has reached the specified backoff limit`)
+  instead of cryo's error with the worker's log tail in the runs list (the alert mail still carries
+  the full error);
+- a run whose emptyDir staging overflowed is not stopped: its retry pod stages the same data and fails
+  the same way.
+
+The full set of rules the controller needs:
 
 ```yaml
 rules:
@@ -196,12 +216,9 @@ rules:
     verbs: ["get", "list", "create", "delete"]
 ```
 
-`patch` on `jobs` is new. Without it a failed run shows the Job controller's reason instead of cryo's
-error with the log tail, and a run whose emptyDir staging overflowed gets a pointless retry pod. An empty
+`list` on secrets (the password login looks users up by label) and `pods` `list` plus `pods/log` `get`
+(the failure log tail) were already needed in v0; check them while you are there. An empty
 `TARGET_NAMESPACE` watches every namespace and needs the same rules in a ClusterRole.
-
-**Change:** add `patch` to the jobs rule; check `pods` (`list`, `deletecollection`) and `pods/log`
-(`get`), which the failure log tail already needed in v0.
 
 ### 11. Controller image: distroless, uid 65532
 
