@@ -140,8 +140,8 @@ func TestRecoverReportsARunThatFailedWhileNoControllerWatched(t *testing.T) {
 	if err != nil || worker.Annotations["go-cryo.github.com/run-error"] != message {
 		t.Errorf("run error on the Job = %v, %v; want the mailed error", worker.Annotations, err)
 	}
-	if pods, _ := fixture.clientSet.CoreV1().Pods("ops").List(ctx, metav1.ListOptions{}); len(pods.Items) != 0 {
-		t.Errorf("%d pods left, want the failed run's pods deleted", len(pods.Items))
+	if pods, err := fixture.clientSet.CoreV1().Pods("ops").List(ctx, metav1.ListOptions{}); err != nil || len(pods.Items) != 0 {
+		t.Errorf("pods left (%v), want the failed run's pods deleted", err)
 	}
 
 	// Seen through, the run is no left run on the next start: no second mail.

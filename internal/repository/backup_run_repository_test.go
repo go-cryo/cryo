@@ -349,20 +349,20 @@ func TestBackupRunRepositoryShowsKeptFailedRunsNoJobCarries(t *testing.T) {
 	if err != nil || len(listed) != 1 || listed[0].Status != model.BackupRunStatusFailed || listed[0].Message != "snapshot not ready" {
 		t.Errorf("List of the jobless run = %+v, %v", listed, err)
 	}
-	if listed, _ := runs.List(ctx, "ops", "nightly"); len(listed) != 1 || listed[0].Name != "cryo-s3-nightly-2" {
-		t.Errorf("List of another job = %+v, want only its own Job", listed)
+	if listed, err := runs.List(ctx, "ops", "nightly"); err != nil || len(listed) != 1 || listed[0].Name != "cryo-s3-nightly-2" {
+		t.Errorf("List of another job = %+v, %v, want only its own Job", listed, err)
 	}
-	if listed, _ := runs.ListNamespace(ctx, "ops"); len(listed) != 2 {
-		t.Errorf("ListNamespace = %+v, want the Job and the kept run", listed)
+	if listed, err := runs.ListNamespace(ctx, "ops"); err != nil || len(listed) != 2 {
+		t.Errorf("ListNamespace = %+v, %v, want the Job and the kept run", listed, err)
 	}
-	if listed, _ := runs.ListNamespace(ctx, "other"); len(listed) != 0 {
-		t.Errorf("ListNamespace of another namespace = %+v, want none", listed)
+	if listed, err := runs.ListNamespace(ctx, "other"); err != nil || len(listed) != 0 {
+		t.Errorf("ListNamespace of another namespace = %+v, %v, want none", listed, err)
 	}
 
 	// A Job the controller could not annotate keeps running in Kubernetes; the kept run wins
 	runs.KeepFailed(&model.BackupRun{JobName: "nightly", Namespace: "ops", Name: "cryo-s3-nightly-2", Status: model.BackupRunStatusFailed, Message: "staging volume exceeded sizeLimit 1Gi"})
-	listed, _ = runs.List(ctx, "ops", "nightly")
-	if len(listed) != 1 || listed[0].Status != model.BackupRunStatusFailed || listed[0].Message != "staging volume exceeded sizeLimit 1Gi" {
+	listed, err = runs.List(ctx, "ops", "nightly")
+	if err != nil || len(listed) != 1 || listed[0].Status != model.BackupRunStatusFailed || listed[0].Message != "staging volume exceeded sizeLimit 1Gi" {
 		t.Errorf("List with a kept run over its Job = %+v, want the kept run once", listed)
 	}
 }

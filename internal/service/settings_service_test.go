@@ -44,8 +44,8 @@ func TestSettingsService(t *testing.T) {
 	if _, err := settings.Update(ctx, &model.UpdateSettingsInput{JobDeadlineSeconds: &zero}); !errors.As(err, &fieldError) {
 		t.Errorf("Update with a zero deadline = %v, want a FieldError", err)
 	}
-	if current, _ := settings.Get(ctx); current.JobDeadlineSeconds != twoDays {
-		t.Errorf("a refused update changed the deadline to %d", current.JobDeadlineSeconds)
+	if current, err := settings.Get(ctx); err != nil || current.JobDeadlineSeconds != twoDays {
+		t.Errorf("after a refused update the settings are %+v, %v, want the deadline unchanged", current, err)
 	}
 }
 

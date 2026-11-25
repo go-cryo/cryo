@@ -324,8 +324,8 @@ func TestResticRepositoryServiceAFailedInitializationIsReadableAndRedacted(t *te
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	if got, _ := resticRepositories.Get(ctx, "ops", "nightly"); got.Initialization.State != model.InitializationPending {
-		t.Errorf("state before the first attempt = %q, want pending", got.Initialization.State)
+	if got, err := resticRepositories.Get(ctx, "ops", "nightly"); err != nil || got.Initialization.State != model.InitializationPending {
+		t.Fatalf("state before the first attempt = %+v, %v, want pending", got, err)
 	}
 
 	resticRepositories.Initialize(ctx, "ops", "nightly")
@@ -352,8 +352,8 @@ func TestResticRepositoryServiceAFailedInitializationIsReadableAndRedacted(t *te
 	if _, err := resticRepositories.Update(ctx, "ops", "nightly", &model.UpdateResticRepositoryInput{Path: "/moved"}); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := resticRepositories.Get(ctx, "ops", "nightly"); got.Initialization.State != model.InitializationPending {
-		t.Errorf("state after a path change = %q, want pending", got.Initialization.State)
+	if got, err := resticRepositories.Get(ctx, "ops", "nightly"); err != nil || got.Initialization.State != model.InitializationPending {
+		t.Errorf("state after a path change = %+v, %v, want pending", got, err)
 	}
 }
 

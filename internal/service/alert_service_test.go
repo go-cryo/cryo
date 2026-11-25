@@ -27,7 +27,10 @@ func at(moment string) time.Time {
 }
 
 func TestOverdueSince(t *testing.T) {
-	daily, _ := cron.ParseStandard("40 3 * * *")
+	daily, err := cron.ParseStandard("40 3 * * *")
+	if err != nil {
+		t.Fatal(err)
+	}
 	created := at("2026-09-01 00:00")
 	grace := 6 * time.Hour
 

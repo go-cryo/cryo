@@ -161,8 +161,8 @@ func TestBackupJobServiceRefusesInvalidStaging(t *testing.T) {
 	if _, err := backupJobs.Update(context.Background(), "ops", "bucket", &model.UpdateBackupJobInput{S3: input.S3}); !errors.As(err, &fieldError) {
 		t.Fatalf("Update = %v, want a FieldError", err)
 	}
-	if jobs, _ := repositories.backupJobs.List(context.Background()); len(jobs) != 0 || len(schedule.changes) != 0 {
-		t.Errorf("an invalid job was stored (%d) or scheduled (%v)", len(jobs), schedule.changes)
+	if jobs, err := repositories.backupJobs.List(context.Background()); err != nil || len(jobs) != 0 || len(schedule.changes) != 0 {
+		t.Errorf("an invalid job was stored (%d) or scheduled (%v), or the list failed: %v", len(jobs), schedule.changes, err)
 	}
 }
 

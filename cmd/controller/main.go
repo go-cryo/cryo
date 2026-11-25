@@ -227,8 +227,7 @@ func dotEnvReadable() bool {
 	if err != nil {
 		return false
 	}
-	_ = file.Close()
-	return true
+	return file.Close() == nil // a read-only probe: closing can only fail on a broken descriptor
 }
 
 // logLevels maps LOG_LEVEL to zerolog; an unknown value means info.

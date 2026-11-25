@@ -336,7 +336,10 @@ func TestBackupRunServiceExecuteSucceeds(t *testing.T) {
 	if _, err := fixture.clientSet.BatchV1().Jobs("ops").Get(ctx, "cryo-s3-bucket-1", metav1.GetOptions{}); err != nil {
 		t.Errorf("worker Job named after the run: %v", err)
 	}
-	claims, _ := fixture.clientSet.CoreV1().PersistentVolumeClaims("ops").List(ctx, metav1.ListOptions{})
+	claims, err := fixture.clientSet.CoreV1().PersistentVolumeClaims("ops").List(ctx, metav1.ListOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(claims.Items) != 0 {
 		t.Errorf("staging PVCs left behind: %d", len(claims.Items))
 	}
@@ -484,8 +487,8 @@ func TestBackupRunServiceExecuteUnknownRepository(t *testing.T) {
 	if _, err := fixture.service.Execute(context.Background(), &job, "run"); !errors.Is(err, model.ErrNotFound) {
 		t.Fatalf("Execute = %v, want ErrNotFound", err)
 	}
-	if jobs, _ := fixture.clientSet.BatchV1().Jobs("ops").List(context.Background(), metav1.ListOptions{}); len(jobs.Items) != 0 {
-		t.Errorf("a worker Job was created without a repository")
+	if jobs, err := fixture.clientSet.BatchV1().Jobs("ops").List(context.Background(), metav1.ListOptions{}); err != nil || len(jobs.Items) != 0 {
+		t.Errorf("a worker Job was created without a repository, or the list failed: %v", err)
 	}
 	// No Job carries the run, so the run history keeps it from memory and the failure mail goes out.
 	runs, err := fixture.runs.List(context.Background(), "ops", "bucket")
@@ -527,8 +530,8 @@ func TestBackupRunServiceExecuteSkipsWhileAnotherRunIsActive(t *testing.T) {
 	if _, err := fixture.service.Execute(context.Background(), testS3Job, "cryo-s3-bucket-1"); !errors.Is(err, model.ErrInProgress) {
 		t.Fatalf("Execute = %v, want ErrInProgress", err)
 	}
-	if jobs, _ := fixture.clientSet.BatchV1().Jobs("ops").List(context.Background(), metav1.ListOptions{}); len(jobs.Items) != 0 {
-		t.Errorf("a worker Job was created beside the active run")
+	if jobs, err := fixture.clientSet.BatchV1().Jobs("ops").List(context.Background(), metav1.ListOptions{}); err != nil || len(jobs.Items) != 0 {
+		t.Errorf("a worker Job was created beside the active run, or the list failed: %v", err)
 	}
 	if active := fixture.runs.GetActive("ops", "bucket"); active == nil || active.Name != "cryo-s3-bucket-0" {
 		t.Errorf("active run = %+v, want the first run untouched", active)
