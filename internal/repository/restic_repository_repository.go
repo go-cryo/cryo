@@ -45,7 +45,6 @@ type ResticRepositoryRepository struct {
 	hosts     hostReader
 }
 
-// NewResticRepositoryRepository builds the repository from options.
 func NewResticRepositoryRepository(options *ResticRepositoryRepositoryOptions) (*ResticRepositoryRepository, error) {
 	if options == nil || options.ClientSet == nil || options.Hosts == nil {
 		return nil, errors.New("restic repository repository: ClientSet and Hosts are required")

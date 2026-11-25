@@ -36,7 +36,6 @@ type BackupJobRepository struct {
 	namespace string
 }
 
-// NewBackupJobRepository builds the repository from options.
 func NewBackupJobRepository(options *BackupJobRepositoryOptions) (*BackupJobRepository, error) {
 	if options == nil || options.ClientSet == nil {
 		return nil, errors.New("backup job repository: ClientSet is required")

@@ -34,7 +34,6 @@ type HostRepository struct {
 	namespace string
 }
 
-// NewHostRepository builds the repository from options.
 func NewHostRepository(options *HostRepositoryOptions) (*HostRepository, error) {
 	if options == nil || options.ClientSet == nil {
 		return nil, errors.New("host repository: ClientSet is required")

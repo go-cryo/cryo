@@ -20,7 +20,6 @@ type HostService struct {
 	repositories resticRepositoryLister
 }
 
-// NewHostService builds the service from options.
 func NewHostService(options *HostServiceOptions) (*HostService, error) {
 	if options == nil || options.Hosts == nil || options.Repositories == nil {
 		return nil, errors.New("host service: Hosts and Repositories are required")
@@ -28,12 +27,10 @@ func NewHostService(options *HostServiceOptions) (*HostService, error) {
 	return &HostService{hosts: options.Hosts, repositories: options.Repositories}, nil
 }
 
-// List returns every host.
 func (s *HostService) List(ctx context.Context) ([]*model.Host, error) {
 	return s.hosts.List(ctx)
 }
 
-// Get returns one host.
 func (s *HostService) Get(ctx context.Context, namespace, name string) (*model.Host, error) {
 	return s.hosts.Get(ctx, namespace, name)
 }

@@ -128,7 +128,6 @@ func (c *Client) Probe(ctx context.Context, repository *model.ResticRepository) 
 	}
 }
 
-// Init creates the repository.
 func (c *Client) Init(ctx context.Context, repository *model.ResticRepository) error {
 	if _, err := c.run(ctx, repository, "init"); err != nil {
 		return fmt.Errorf("restic init: %w", err)
@@ -145,7 +144,6 @@ func (c *Client) Check(ctx context.Context, repository *model.ResticRepository) 
 	return &model.RepositoryStatus{OK: true}, nil
 }
 
-// Snapshots lists the snapshots of the repository.
 func (c *Client) Snapshots(ctx context.Context, repository *model.ResticRepository) ([]*model.Snapshot, error) {
 	output, err := c.run(ctx, repository, "snapshots", "--json", "--no-lock")
 	if err != nil {

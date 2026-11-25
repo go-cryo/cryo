@@ -42,7 +42,6 @@ type Client struct {
 	snapshotTimeout      time.Duration
 }
 
-// New builds a client from options.
 func New(options *Options) (*Client, error) {
 	if options == nil || options.ClientSet == nil || options.DynamicClient == nil {
 		return nil, errors.New("workload client: ClientSet and DynamicClient are required")

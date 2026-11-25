@@ -17,7 +17,6 @@ type SettingsService struct {
 	settings settingsStore
 }
 
-// NewSettingsService builds the service from options.
 func NewSettingsService(options *SettingsServiceOptions) (*SettingsService, error) {
 	if options == nil || options.Settings == nil {
 		return nil, errors.New("settings service: Settings is required")

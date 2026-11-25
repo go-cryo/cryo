@@ -56,7 +56,6 @@ type UserRepository struct {
 
 var _ password.Storage = (*UserRepository)(nil)
 
-// NewUserRepository builds the repository from options.
 func NewUserRepository(options *UserRepositoryOptions) (*UserRepository, error) {
 	if options == nil || options.ClientSet == nil {
 		return nil, errors.New("user repository: ClientSet is required")

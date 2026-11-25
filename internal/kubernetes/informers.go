@@ -75,7 +75,6 @@ type watch struct {
 	handlers Handlers
 }
 
-// NewInformers builds the informers from options.
 func NewInformers(options *InformersOptions) (*Informers, error) {
 	if options == nil || options.ClientSet == nil || options.Emitter == nil {
 		return nil, errors.New("informers: ClientSet and Emitter are required")

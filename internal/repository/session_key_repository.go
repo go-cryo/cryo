@@ -35,7 +35,6 @@ type SessionKeyRepository struct {
 	secretName string
 }
 
-// NewSessionKeyRepository builds the repository from options.
 func NewSessionKeyRepository(options *SessionKeyRepositoryOptions) (*SessionKeyRepository, error) {
 	if options == nil || options.ClientSet == nil || options.SecretName == "" {
 		return nil, errors.New("session key repository: ClientSet and SecretName are required")

@@ -24,7 +24,6 @@ type StagingClaim struct {
 	StorageClassName string // empty uses the cluster default
 }
 
-// CreateStagingClaim creates the staging PVC.
 func (c *Client) CreateStagingClaim(ctx context.Context, claim *StagingClaim) error {
 	quantity, err := resource.ParseQuantity(claim.Size)
 	if err != nil {
@@ -112,7 +111,6 @@ type VolumeSnapshot struct {
 	BackupJobName string // labels the snapshot, so pruning finds the job's snapshots
 }
 
-// CreateVolumeSnapshot creates the snapshot.
 func (c *Client) CreateVolumeSnapshot(ctx context.Context, snapshot *VolumeSnapshot) error {
 	spec := map[string]any{
 		"source": map[string]any{"persistentVolumeClaimName": snapshot.ClaimName},

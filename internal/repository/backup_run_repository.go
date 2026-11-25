@@ -34,7 +34,6 @@ type BackupRunRepository struct {
 	failed         map[string]*model.BackupRun // namespace/job name -> its newest failed run no Job carries
 }
 
-// NewBackupRunRepository builds the repository from options.
 func NewBackupRunRepository(options *BackupRunRepositoryOptions) (*BackupRunRepository, error) {
 	if options == nil || options.ClientSet == nil {
 		return nil, errors.New("backup run repository: ClientSet is required")

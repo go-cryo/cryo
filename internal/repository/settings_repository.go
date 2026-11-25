@@ -33,7 +33,6 @@ type SettingsRepository struct {
 	namespace string
 }
 
-// NewSettingsRepository builds the repository from options.
 func NewSettingsRepository(options *SettingsRepositoryOptions) (*SettingsRepository, error) {
 	if options == nil || options.ClientSet == nil {
 		return nil, errors.New("settings repository: ClientSet is required")
@@ -41,7 +40,6 @@ func NewSettingsRepository(options *SettingsRepositoryOptions) (*SettingsReposit
 	return &SettingsRepository{clientSet: options.ClientSet, namespace: targetNamespace(options.Namespace, "")}, nil
 }
 
-// Get returns the settings.
 func (r *SettingsRepository) Get(ctx context.Context) (*model.Settings, error) {
 	configMap, err := r.configMap(ctx)
 	if err != nil {

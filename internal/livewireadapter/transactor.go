@@ -17,7 +17,6 @@ import (
 // registered a hook on the transaction's handle, the idempotency reservation of a failed call.
 type Transactor struct{}
 
-// NewTransactor returns the Transactor.
 func NewTransactor() *Transactor {
 	return &Transactor{}
 }
