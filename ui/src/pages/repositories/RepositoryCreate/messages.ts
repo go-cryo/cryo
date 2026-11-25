@@ -16,7 +16,7 @@ export const messages = {
           name: 'Name',
           nameHint: 'The name of the Kubernetes Secret: lowercase letters, digits, "-" and ".".',
           namespace: 'Namespace',
-          namespaceHint: 'Empty: the namespace the controller runs in.',
+          namespaceHint: 'Empty: the namespace the controller watches.',
           host: 'Host',
           hostPlaceholder: 'Choose a host',
           path: 'Path',

@@ -13,8 +13,8 @@ export const messages = {
         subtitle: 'Schedule a PostgreSQL, S3 or PVC backup into a restic repository.',
         back: 'Back to backup jobs',
         card: 'New backup job',
-        nameHint: 'Lower case letters, digits, dots and dashes; the name of its ConfigMap.',
-        namespaceHint: "Empty: the controller's namespace.",
+        nameHint: 'The name of the ConfigMap: lowercase letters, digits, "-" and ".".',
+        namespaceHint: 'Empty: the namespace the controller watches.',
         typeHints: {
           psql: 'Dumps one database with pg_dump.',
           s3: "Copies the bucket's objects.",
