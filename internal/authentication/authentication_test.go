@@ -121,7 +121,9 @@ func (s *testServer) do(t *testing.T, method, path, body string) (int, string) {
 	}
 	defer func() { _ = response.Body.Close() }()
 	var answer bytes.Buffer
-	_, _ = answer.ReadFrom(response.Body)
+	if _, err := answer.ReadFrom(response.Body); err != nil {
+		t.Fatalf("%s %s: reading the answer: %v", method, path, err)
+	}
 	return response.StatusCode, answer.String()
 }
 

@@ -54,7 +54,7 @@ func (s *Server) Run(ctx context.Context) error {
 // withoutWriteDeadline lifts the server's WriteTimeout for a route that runs restic: check and ls on a
 // large repository take minutes. Without support for deadlines the timeout stays.
 func withoutWriteDeadline(ginContext *gin.Context) {
-	_ = http.NewResponseController(ginContext.Writer).SetWriteDeadline(time.Time{})
+	_ = http.NewResponseController(ginContext.Writer).SetWriteDeadline(time.Time{}) // unsupported: the timeout stays, as documented
 	ginContext.Next()
 }
 

@@ -164,7 +164,10 @@ func TestCreateVolumeSnapshot(t *testing.T) {
 	if err := client.CreateVolumeSnapshot(ctx, &VolumeSnapshot{Namespace: "ops", Name: "default-class", ClaimName: "data"}); err != nil {
 		t.Fatal(err)
 	}
-	created, _ = dynamicClient.Resource(volumeSnapshotResource).Namespace("ops").Get(ctx, "default-class", metav1.GetOptions{})
+	created, err = dynamicClient.Resource(volumeSnapshotResource).Namespace("ops").Get(ctx, "default-class", metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if _, found, _ := unstructured.NestedString(created.Object, "spec", "volumeSnapshotClassName"); found {
 		t.Error("a snapshot without a class names one, want the default class to apply")
 	}
