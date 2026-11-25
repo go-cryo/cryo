@@ -17,11 +17,15 @@ var webRoot embed.FS
 // RegisterUI serves the embedded UI for every path no route matched. In development the UI dev server
 // runs in front and proxies the API to this server (DEP-001).
 func RegisterUI(engine *gin.Engine, devMode bool) {
-	sub, err := fs.Sub(webRoot, "html")
+	htmlFiles, err := fs.Sub(webRoot, "html")
 	if err != nil {
 		log.Panic().Err(err).Msg("error getting subdirectory for webRoot")
 	}
-	handler, err := newHandler(sub, !devMode)
+	fileCacheControl := "public, max-age=86400" // the assets' names carry their hash
+	if devMode {
+		fileCacheControl = ""
+	}
+	handler, err := newHandler(htmlFiles, fileCacheControl)
 	if err != nil {
 		log.Panic().Err(err).Msg("error reading index.html")
 	}
@@ -30,8 +34,9 @@ func RegisterUI(engine *gin.Engine, devMode bool) {
 
 // newHandler serves the files of root, the app shell (index.html) for the app's routes and 404 for a
 // missing asset: a path under /assets/ or a top-level path with an extension (DEP-001). The app's routes
-// are extensionless at the top level, deeper segments are object names and may contain dots.
-func newHandler(root fs.FS, cache bool) (gin.HandlerFunc, error) {
+// are extensionless at the top level, deeper segments are object names and may contain dots. A file
+// answers with fileCacheControl as its Cache-Control header; empty sets none.
+func newHandler(root fs.FS, fileCacheControl string) (gin.HandlerFunc, error) {
 	indexFile, err := fs.ReadFile(root, "index.html")
 	if err != nil {
 		return nil, err
@@ -46,9 +51,9 @@ func newHandler(root fs.FS, cache bool) (gin.HandlerFunc, error) {
 			return
 		}
 
-		if info, err := fs.Stat(root, strings.TrimPrefix(requestPath, "/")); err == nil && !info.IsDir() && requestPath != "/index.html" {
-			if cache {
-				ginContext.Header("Cache-Control", "public, max-age=86400")
+		if servesFile(root, requestPath) {
+			if fileCacheControl != "" {
+				ginContext.Header("Cache-Control", fileCacheControl)
 			}
 			fileServer.ServeHTTP(ginContext.Writer, ginContext.Request)
 			ginContext.Abort()
@@ -66,4 +71,14 @@ func newHandler(root fs.FS, cache bool) (gin.HandlerFunc, error) {
 		ginContext.Data(http.StatusOK, "text/html; charset=utf-8", indexFile)
 		ginContext.Abort()
 	}, nil
+}
+
+// servesFile reports whether requestPath is a file of root other than the shell, which every app route
+// answers with.
+func servesFile(root fs.FS, requestPath string) bool {
+	if requestPath == "/index.html" {
+		return false
+	}
+	info, err := fs.Stat(root, strings.TrimPrefix(requestPath, "/"))
+	return err == nil && !info.IsDir()
 }

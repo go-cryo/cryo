@@ -17,7 +17,7 @@ func TestHandlerServesFilesTheShellAndMissingAssetsAs404(t *testing.T) {
 		"assets/app-abc.js": {Data: []byte("js")},
 		"icons/192.png":     {Data: []byte("png")},
 	}
-	handler, err := newHandler(root, true)
+	handler, err := newHandler(root, "public, max-age=86400")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +62,7 @@ func TestHandlerServesFilesTheShellAndMissingAssetsAs404(t *testing.T) {
 
 func TestHandlerWithoutCacheSetsNoCacheHeaderOnFiles(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	handler, err := newHandler(fstest.MapFS{"index.html": {Data: []byte("x")}, "favicon.ico": {Data: []byte("i")}}, false)
+	handler, err := newHandler(fstest.MapFS{"index.html": {Data: []byte("x")}, "favicon.ico": {Data: []byte("i")}}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,7 +76,7 @@ func TestHandlerWithoutCacheSetsNoCacheHeaderOnFiles(t *testing.T) {
 }
 
 func TestNewHandlerWithoutIndexFails(t *testing.T) {
-	if _, err := newHandler(fstest.MapFS{}, true); err == nil {
+	if _, err := newHandler(fstest.MapFS{}, "public, max-age=86400"); err == nil {
 		t.Fatal("want an error without index.html")
 	}
 }
