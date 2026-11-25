@@ -23,8 +23,6 @@ const (
 	// firstSyncRetryDelay is the wait before a job whose read failed is synced again; it doubles up to
 	// reconcileInterval.
 	firstSyncRetryDelay = 5 * time.Second
-	// maximumSyncRetryDoublings keeps the shifted delay from overflowing; reconcileInterval caps it first.
-	maximumSyncRetryDoublings = 10
 )
 
 // ScheduleServiceOptions configures a ScheduleService.
@@ -246,20 +244,15 @@ func (s *ScheduleService) syncJob(ctx context.Context, namespace, name string, a
 // keeps its context's values (CON-003); Stop ends it.
 func (s *ScheduleService) retry(ctx context.Context, namespace, name string, attempt int) time.Duration {
 	detached := context.WithoutCancel(ctx)
-	delay := min(s.retryDelay<<min(attempt-1, maximumSyncRetryDoublings), reconcileInterval)
+	delay := backoff(s.retryDelay, reconcileInterval, attempt)
 	s.mutex.Lock()
 	defer s.mutex.Unlock()
 	key := namespace + "/" + name
 	if pending := s.retries[key]; pending != nil {
 		pending.Stop()
 	}
-	s.retries[key] = time.AfterFunc(delay, func() {
-		defer func() {
-			if recovered := recover(); recovered != nil { // CON-001: a timer's goroutine must not take the controller down
-				wideevent.Begin(s.emitter, "schedule.sync").String("schedule.job", key).Failure(fmt.Errorf("sync panicked: %v", recovered)).Emit()
-			}
-		}()
-		s.syncJob(detached, namespace, name, attempt)
+	s.retries[key] = afterFunc(delay, func() { s.syncJob(detached, namespace, name, attempt) }, func(err error) {
+		wideevent.Begin(s.emitter, "schedule.sync").String("schedule.job", key).Failure(fmt.Errorf("sync %w", err)).Emit()
 	})
 	return delay
 }

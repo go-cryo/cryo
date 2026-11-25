@@ -44,9 +44,6 @@ const (
 	// firstInitializeRetryDelay and maximumInitializeRetryDelay space the retries of a failed initialization.
 	firstInitializeRetryDelay   = time.Minute
 	maximumInitializeRetryDelay = 30 * time.Minute
-	// maximumInitializeRetryDoublings keeps the shifted delay from overflowing; the maximum delay caps it
-	// long before.
-	maximumInitializeRetryDoublings = 5
 )
 
 func NewResticRepositoryService(options *ResticRepositoryServiceOptions) (*ResticRepositoryService, error) {
@@ -338,15 +335,21 @@ func redactError(err error, credentials map[string]string) error {
 // scheduleRetry starts the next attempt under ctx after a delay that doubles with every attempt, and
 // answers the delay.
 func (s *ResticRepositoryService) scheduleRetry(ctx context.Context, namespace, name string, attempt int) time.Duration {
-	delay := s.retryDelay << min(attempt-1, maximumInitializeRetryDoublings)
-	delay = min(delay, maximumInitializeRetryDelay)
+	delay := backoff(s.retryDelay, maximumInitializeRetryDelay, attempt)
 	s.mutex.Lock()
 	defer s.mutex.Unlock()
 	key := namespace + "/" + name
 	if pending := s.retries[key]; pending != nil {
 		pending.Stop()
 	}
-	s.retries[key] = time.AfterFunc(delay, func() { s.initialize(ctx, namespace, name, attempt) })
+	s.retries[key] = afterFunc(delay, func() { s.initialize(ctx, namespace, name, attempt) }, func(err error) {
+		wideevent.Begin(s.emitter, "repository.initialize").
+			String("repository.namespace", namespace).
+			String("repository.name", name).
+			Int("repository.attempt", attempt+1).
+			Failure(fmt.Errorf("initialize %w", err)).
+			Emit()
+	})
 	return delay
 }
 
