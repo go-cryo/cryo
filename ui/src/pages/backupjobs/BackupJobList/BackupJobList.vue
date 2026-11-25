@@ -5,7 +5,7 @@
 // else the newest finished one.
 import { computed, onScopeDispose, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useRouter } from 'vue-router'
+import { useRouter, type RouteLocationRaw } from 'vue-router'
 import { live } from '@/api/api'
 import { ApiError } from '@/api/runtime'
 import type { BackupJobItem } from '@/api/types'
@@ -65,7 +65,10 @@ const columns = computed((): TableColumn[] => [
   { key: 'nextRun', label: t('backupjobs.job.fields.nextRun'), sortable: true },
 ])
 
-const open = (job: BackupJobItem): void => { void router.push({ name: 'backupjob-detail', params: { namespace: job.namespace, name: job.name } }) }
+const detail = (job: BackupJobItem): RouteLocationRaw => ({ name: 'backupjob-detail', params: { namespace: job.namespace, name: job.name } })
+const open = (job: BackupJobItem): void => { void router.push(detail(job)) }
+/** The job's repository, `namespace/name`, as the repository page's route. */
+const repository = (ref: string): RouteLocationRaw => { const [namespace = '', name = ''] = ref.split('/'); return { name: 'repository-detail', params: { namespace, name } } }
 </script>
 
 <template>
@@ -93,7 +96,7 @@ const open = (job: BackupJobItem): void => { void router.push({ name: 'backupjob
         <Input v-model="search" type="search" name="search" :aria-label="t('backupjobs.list.searchLabel')" :placeholder="t('backupjobs.list.searchPlaceholder')" class="search" />
       </div>
       <Table v-model:sort="sort" :columns="columns" :rows="rows" row-key="id" :loading="loading" :caption="t('backupjobs.list.title')" @row-click="open">
-        <template #cell-name="{ row }"><span class="name">{{ row.name }}</span></template>
+        <template #cell-name="{ row }"><RouterLink :to="detail(row)" class="name">{{ row.name }}</RouterLink></template>
         <template #cell-lastRun="{ row }">
           <span v-if="row.lastRun" class="run">
             <Badge :variant="runTone[row.lastRun.status]" dot>{{ t(`backupjobs.job.runStatus.${row.lastRun.status}`) }}</Badge>
@@ -102,6 +105,7 @@ const open = (job: BackupJobItem): void => { void router.push({ name: 'backupjob
           <span v-else class="never">{{ t('backupjobs.list.never') }}</span>
         </template>
         <template #cell-type="{ row }"><Badge>{{ t(`backupjobs.job.types.${row.type}`) }}</Badge></template>
+        <template #cell-repositoryRef="{ row }"><RouterLink :to="repository(row.repositoryRef)">{{ row.repositoryRef }}</RouterLink></template>
         <template #cell-schedule="{ row }"><code>{{ row.schedule }}</code></template>
         <template #cell-nextRun="{ row }">
           <Badge v-if="row.suspend" variant="neutral">{{ t('backupjobs.job.suspended') }}</Badge>
