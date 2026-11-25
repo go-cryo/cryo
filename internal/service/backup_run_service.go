@@ -118,7 +118,11 @@ func (s *BackupRunService) Execute(ctx context.Context, job *model.BackupJob, ru
 		return nil, fmt.Errorf("backup job %s/%s has a run in progress: %w", job.Namespace, job.Name, model.ErrInProgress)
 	}
 	active = true
-	err = s.execute(wideevent.NewContext(ctx, event), job, runName)
+	runContext := wideevent.NewContext(ctx, event)
+	resticRepository, err := s.resolveRepository(runContext, job)
+	if err == nil {
+		err = s.execute(runContext, job, runName, resticRepository)
+	}
 	ended := time.Now()
 	run = &model.BackupRun{
 		JobName: job.Name, Namespace: job.Namespace, Name: runName, Status: model.BackupRunStatusSucceeded,
@@ -126,7 +130,9 @@ func (s *BackupRunService) Execute(ctx context.Context, job *model.BackupJob, ru
 	}
 	if err != nil {
 		run.Status = model.BackupRunStatusFailed
-		run.Message = err.Error()
+		// The message goes onto the Job, into the API and into the alert mail; the pod log tail in it can
+		// echo a repository URL with its password.
+		run.Message = redactCredentials(err.Error(), credentials(resticRepository))
 		// Before the run stops being active: the run history shows an active run's failed Job as running
 		// until its error is on the Job, so it never shows the Job controller's generic reason first. A run
 		// no Job carries is kept in memory, so it stays in the history as Failed.
@@ -139,7 +145,7 @@ func (s *BackupRunService) Execute(ctx context.Context, job *model.BackupJob, ru
 
 	s.metrics.observe(job.Type, err, ended.Sub(started))
 	if err != nil {
-		event.Failure(err).Int("backup.message_bytes", len(run.Message))
+		event.Failure(errors.New(run.Message)).Int("backup.message_bytes", len(run.Message))
 		if s.onRunFailed != nil {
 			s.onRunFailed(job, run)
 		}
@@ -151,7 +157,7 @@ func (s *BackupRunService) Execute(ctx context.Context, job *model.BackupJob, ru
 
 // execute runs the backup of the job's type. A panic becomes the run's error, so the run is recorded
 // and alerted like any other failure (CON-001).
-func (s *BackupRunService) execute(ctx context.Context, job *model.BackupJob, runName string) (err error) {
+func (s *BackupRunService) execute(ctx context.Context, job *model.BackupJob, runName string, resticRepository *model.ResticRepository) (err error) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			err = fmt.Errorf("backup run panicked: %v", recovered)
@@ -159,9 +165,9 @@ func (s *BackupRunService) execute(ctx context.Context, job *model.BackupJob, ru
 	}()
 	switch job.Type {
 	case model.BackupJobTypePostgres, model.BackupJobTypeS3:
-		return s.runStaged(ctx, job, runName)
+		return s.runStaged(ctx, job, runName, resticRepository)
 	case model.BackupJobTypePVC:
-		return s.backupClaim(ctx, job, runName)
+		return s.backupClaim(ctx, job, runName, resticRepository)
 	default:
 		return fmt.Errorf("unknown backup job type: %s", job.Type)
 	}
@@ -169,11 +175,7 @@ func (s *BackupRunService) execute(ctx context.Context, job *model.BackupJob, ru
 
 // runStaged runs the worker on its staging volume. A PVC is created first and deleted whatever the
 // outcome; an emptyDir goes with the worker's pod.
-func (s *BackupRunService) runStaged(ctx context.Context, job *model.BackupJob, runName string) error {
-	resticRepository, err := s.resolveRepository(ctx, job)
-	if err != nil {
-		return err
-	}
+func (s *BackupRunService) runStaged(ctx context.Context, job *model.BackupJob, runName string, resticRepository *model.ResticRepository) error {
 	staged, err := s.stagedWorker(job, resticRepository)
 	if err != nil {
 		return err
@@ -204,6 +206,14 @@ func (s *BackupRunService) stagedWorker(job *model.BackupJob, resticRepository *
 		return postgresWorker(job, resticRepository, cmp.Or(job.Image, s.postgresBackupImage))
 	}
 	return s3Worker(job, resticRepository, cmp.Or(job.Image, s.s3BackupImage))
+}
+
+// credentials is the environment restic runs with for the repository, nil without one.
+func credentials(resticRepository *model.ResticRepository) map[string]string {
+	if resticRepository == nil {
+		return nil
+	}
+	return resticRepository.Credentials
 }
 
 func (s *BackupRunService) resolveRepository(ctx context.Context, job *model.BackupJob) (*model.ResticRepository, error) {

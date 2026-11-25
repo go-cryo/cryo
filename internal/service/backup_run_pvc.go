@@ -14,13 +14,9 @@ import (
 
 // backupClaim snapshots the job's PVC, restores the snapshot into a temporary PVC, has the worker back
 // it up read-only, drops the temporary PVC whatever the outcome and prunes old snapshots on success.
-func (s *BackupRunService) backupClaim(ctx context.Context, job *model.BackupJob, runName string) error {
+func (s *BackupRunService) backupClaim(ctx context.Context, job *model.BackupJob, runName string, resticRepository *model.ResticRepository) error {
 	if job.PVC == nil {
 		return errors.New("pvc config is required for pvc backup job")
-	}
-	resticRepository, err := s.resolveRepository(ctx, job)
-	if err != nil {
-		return err
 	}
 	claimName, err := s.restoreSnapshot(ctx, job, runName)
 	if err != nil {

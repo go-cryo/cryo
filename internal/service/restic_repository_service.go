@@ -242,19 +242,24 @@ const lastErrorMaxBytes = 1 << 10
 // region); every other value counts as a credential.
 var shownSettings = map[string]bool{"RESTIC_REPOSITORY": true, "BASE_URL": true, "AWS_DEFAULT_REGION": true, "HOST_REF": true, "PATH": true}
 
-// redact removes from message what the API must not show: the value of every credential restic ran with
-// and the userinfo of URLs. It keeps at most lastErrorMaxBytes, from the start.
+// redact is redactCredentials keeping at most lastErrorMaxBytes, from the start.
 func redact(message string, credentials map[string]string) string {
+	message = redactCredentials(message, credentials)
+	if len(message) > lastErrorMaxBytes {
+		message = strings.ToValidUTF8(message[:lastErrorMaxBytes], "") + " ..."
+	}
+	return message
+}
+
+// redactCredentials removes from message what the API must not show: the value of every credential
+// restic ran with and the userinfo of URLs.
+func redactCredentials(message string, credentials map[string]string) string {
 	for key, value := range credentials {
 		if !shownSettings[key] && len(value) >= 4 { // shorter values would redact ordinary words
 			message = strings.ReplaceAll(message, value, "[redacted]")
 		}
 	}
-	message = userinfo.ReplaceAllString(message, "${1}[redacted]@")
-	if len(message) > lastErrorMaxBytes {
-		message = strings.ToValidUTF8(message[:lastErrorMaxBytes], "") + " ..."
-	}
-	return message
+	return userinfo.ReplaceAllString(message, "${1}[redacted]@")
 }
 
 // scheduleRetry starts the next attempt after a delay that doubles with every attempt, and answers it.

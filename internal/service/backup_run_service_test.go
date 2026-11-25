@@ -1,6 +1,7 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"strings"
@@ -225,6 +226,7 @@ type runFixture struct {
 	registry     *prometheus.Registry
 	failedRuns   []*model.BackupRun
 	activeDuring *model.BackupRun // the active run seen when the worker Job was created
+	jobMessage   string           // the final condition's message; empty is BackoffLimitExceeded
 }
 
 func newRunFixture(t *testing.T, finalCondition batchv1.JobConditionType) *runFixture {
@@ -237,7 +239,7 @@ func newRunFixture(t *testing.T, finalCondition batchv1.JobConditionType) *runFi
 		job := action.(k8stesting.CreateAction).GetObject().(*batchv1.Job)
 		fixture.activeDuring = runs.GetActive("ops", job.Labels["go-cryo.github.com/backup-job"])
 		if finalCondition != "" {
-			job.Status.Conditions = []batchv1.JobCondition{{Type: finalCondition, Status: corev1.ConditionTrue, Message: "BackoffLimitExceeded"}}
+			job.Status.Conditions = []batchv1.JobCondition{{Type: finalCondition, Status: corev1.ConditionTrue, Message: cmp.Or(fixture.jobMessage, "BackoffLimitExceeded")}}
 		}
 		return false, nil, nil
 	})
@@ -526,5 +528,30 @@ func TestBackupRunServiceExecuteClearsTheActiveRunOnAPanicBeforeItsEnd(t *testin
 	}
 	if active := fixture.runs.GetActive("ops", "bucket"); active != nil {
 		t.Errorf("active run after the panic: %+v, want none", active)
+	}
+}
+
+func TestBackupRunServiceExecuteRedactsTheRunError(t *testing.T) {
+	fixture := newRunFixture(t, batchv1.JobFailed)
+	fixture.jobMessage = "Fatal: unable to open repository at rest:https://backup:hunter22@rest.example:8000/nightly, password secret"
+
+	run, err := fixture.service.Execute(context.Background(), testS3Job, "cryo-s3-bucket-1")
+	if err == nil {
+		t.Fatal("Execute = nil, want the worker's failure")
+	}
+	for name, message := range map[string]string{"run": run.Message, "mail": fixture.failedRuns[0].Message} {
+		if strings.Contains(message, "hunter22") || strings.Contains(message, "password secret") || !strings.Contains(message, "https://[redacted]@rest.example") {
+			t.Errorf("%s message %q, want the URL userinfo and the repository password redacted", name, message)
+		}
+	}
+	worker, err := fixture.clientSet.BatchV1().Jobs("ops").Get(context.Background(), "cryo-s3-bucket-1", metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if annotation := worker.Annotations["go-cryo.github.com/run-error"]; annotation != run.Message {
+		t.Errorf("run error on the Job %q, want the redacted message", annotation)
+	}
+	if logged, _ := fixture.events.only(t)[wideevent.KeyError].(string); strings.Contains(logged, "hunter22") {
+		t.Errorf("event error %q carries the password", logged)
 	}
 }
