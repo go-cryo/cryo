@@ -6,8 +6,9 @@
 // lastRun is the job's newest run as the server reports it; the page counts what it says.
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { useRouter } from 'vue-router'
 import { live } from '@/api/api'
-import type { BackupJobItem, BackupRunStatus } from '@/api/types'
+import type { BackupJobItem } from '@/api/types'
 import { useLiveList } from '@/api/vue'
 import Badge from '@/ui/Badge/Badge.vue'
 import Banner from '@/ui/Banner/Banner.vue'
@@ -19,11 +20,13 @@ import PageHeader from '@/ui/PageHeader/PageHeader.vue'
 import Table, { type TableColumn } from '@/ui/Table/Table.vue'
 import StatusTile from '@/ui/blocks/StatusTile/StatusTile.vue'
 import { formatAge, formatDateTime } from '@/ui/format'
+import { runTone } from '../../backupjobs/backupjobs'
 import { messages } from './messages'
 import { overview } from './overview'
 
 const { t, locale } = useI18n({ useScope: 'global', messages })
 
+const router = useRouter()
 const jobs = useLiveList(live.backupJobs)
 const loading = computed(() => !jobs.error.value && jobs.loading.value)
 const stale = computed(() => jobs.stale.value && !jobs.loading.value && jobs.error.value === undefined)
@@ -55,7 +58,6 @@ const columns = computed<TableColumn[]>(() => [
   { key: 'when', label: t('home.dashboard.table.when') },
   { key: 'nextRun', label: t('home.dashboard.table.nextRun'), hideOnPhone: true },
 ])
-const statusVariant: Record<BackupRunStatus, 'accent' | 'success' | 'danger'> = { Running: 'accent', Succeeded: 'success', Failed: 'danger' }
 const runTime = (job: BackupJobItem): string | undefined => job.lastRun?.endTime ?? job.lastRun?.startTime
 </script>
 
@@ -99,7 +101,8 @@ const runTime = (job: BackupJobItem): string | undefined => job.lastRun?.endTime
       <EmptyState v-if="empty" :title="t('home.dashboard.table.empty')" :description="t('home.dashboard.table.emptyHint')" icon="archive">
         <template #action><Button variant="primary" :to="{ name: 'backupjob-add' }">{{ t('home.dashboard.table.add') }}</Button></template>
       </EmptyState>
-      <Table v-else :columns="columns" :rows="figures.rows" row-key="id" :loading="loading" :caption="t('home.dashboard.table.caption')" frameless>
+      <Table v-else :columns="columns" :rows="figures.rows" row-key="id" :loading="loading" :caption="t('home.dashboard.table.caption')" frameless
+        @row-click="(row: BackupJobItem) => router.push({ name: 'backupjob-detail', params: { namespace: row.namespace, name: row.name } })">
         <template #cell-name="{ row }">
           <span>
             <RouterLink :to="{ name: 'backupjob-detail', params: { namespace: row.namespace, name: row.name } }">{{ row.name }}</RouterLink>
@@ -108,7 +111,7 @@ const runTime = (job: BackupJobItem): string | undefined => job.lastRun?.endTime
         </template>
         <template #cell-type="{ row }"><Badge>{{ t(`home.dashboard.type.${row.type}`) }}</Badge></template>
         <template #cell-lastRun="{ row }">
-          <Badge v-if="row.lastRun" :variant="statusVariant[row.lastRun.status]" dot>{{ t(`home.dashboard.status.${row.lastRun.status}`) }}</Badge>
+          <Badge v-if="row.lastRun" :variant="runTone[row.lastRun.status]" dot>{{ t(`home.dashboard.status.${row.lastRun.status}`) }}</Badge>
           <span v-else class="dashboard__muted">{{ t('home.dashboard.table.noRun') }}</span>
         </template>
         <template #cell-when="{ row }">

@@ -29,14 +29,14 @@ const loading = computed(() => !repositories.error.value && repositories.loading
 const stale = computed(() => status.value !== 'open' && repositories.data.value !== undefined)
 
 const search = ref('')
-const sort = ref<TableSort>({ key: 'namespace', direction: 'asc' })
+const sort = ref<TableSort>({ key: 'name', direction: 'asc' })
 const rows = computed(() => items.value.filter(item => matchesSearch(item, search.value)).sort(compareBy(sort.value, ['namespace', 'name'])))
 
 const columns = computed((): TableColumn[] => [
   { key: 'name', label: t('repositories.list.columns.name'), sortable: true },
   { key: 'namespace', label: t('repositories.list.columns.namespace'), sortable: true },
   { key: 'type', label: t('repositories.list.columns.type'), sortable: true, width: '7rem' },
-  { key: 'hostRef', label: t('repositories.list.columns.host'), sortable: true },
+  { key: 'hostRef', label: t('repositories.list.columns.host'), sortable: true, hideOnPhone: true },
   { key: 'url', label: t('repositories.list.columns.url'), hideOnPhone: true },
 ])
 
