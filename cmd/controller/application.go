@@ -182,13 +182,19 @@ func (a *application) newBackupServices(options *applicationOptions, stores *pro
 	return newServices(options, stores, a.scheduler, backupRuns)
 }
 
-// start runs the background work until ctx ends: the informers, the schedule, the engine (change feed
-// and ticks), the OIDC discovery, the idempotency sweep and the overdue alerts. The group's Wait returns
-// once all of them stopped; the first error of one cancels the group's context.
+// start runs the background work until ctx ends: the informers, the schedule and its reconcile, the
+// engine (change feed and ticks), the OIDC discovery, the idempotency sweep and the overdue alerts. The
+// group's Wait returns once all of them stopped; the first error of one cancels the group's context.
 func (a *application) start(ctx context.Context) (*errgroup.Group, context.Context) {
 	group, groupContext := errgroup.WithContext(ctx)
 	a.watches.Start(groupContext)
 	a.scheduler.Start()
+	group.Go(server.Recovering(func() error {
+		if a.watches.WaitForSync(groupContext) {
+			a.scheduler.Run(groupContext)
+		}
+		return nil
+	}))
 	group.Go(server.Recovering(func() error { return a.engine.Run(groupContext) }))
 	group.Go(server.Recovering(func() error { return a.authentication.Run(groupContext) }))
 	group.Go(server.Recovering(func() error { return a.idempotency.Run(groupContext) }))

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"runtime/debug"
 	"sync"
 	"time"
@@ -12,6 +13,15 @@ import (
 	"github.com/go-cryo/cryo/internal/model"
 	wideevent "github.com/govengers/wide-event-logger"
 	"github.com/robfig/cron/v3"
+)
+
+const (
+	// reconcileInterval is how often Run brings the whole schedule in step with the backup jobs: the
+	// informers report a change once, and a change whose read failed is not reported again.
+	reconcileInterval = 5 * time.Minute
+	// firstSyncRetryDelay is the wait before a job whose read failed is synced again; it doubles up to
+	// reconcileInterval.
+	firstSyncRetryDelay = 5 * time.Second
 )
 
 // ScheduleServiceOptions configures a ScheduleService.
@@ -26,10 +36,18 @@ type ScheduleServiceOptions struct {
 type ScheduleService struct {
 	cron       *cron.Cron
 	mutex      sync.RWMutex
-	entries    map[string]cron.EntryID // namespace/name -> the job's cron entry
+	entries    map[string]cronEntry   // namespace/name -> the job's cron entry
+	retries    map[string]*time.Timer // namespace/name -> the pending sync of a job whose read failed
+	retryDelay time.Duration          // before the first retry; it doubles up to reconcileInterval
 	backupJobs backupJobReader
 	runner     backupRunner
 	emitter    wideevent.Emitter
+}
+
+// cronEntry is a cron entry and the job as it was scheduled.
+type cronEntry struct {
+	id  cron.EntryID
+	job model.BackupJob
 }
 
 // NewScheduleService builds the service from options; Start starts the schedule.
@@ -38,7 +56,9 @@ func NewScheduleService(options *ScheduleServiceOptions) (*ScheduleService, erro
 		return nil, errors.New("schedule service: BackupJobs, Runner and Emitter are required")
 	}
 	schedule := &ScheduleService{
-		entries:    make(map[string]cron.EntryID),
+		entries:    make(map[string]cronEntry),
+		retries:    make(map[string]*time.Timer),
+		retryDelay: firstSyncRetryDelay,
 		backupJobs: options.BackupJobs,
 		runner:     options.Runner,
 		emitter:    options.Emitter,
@@ -65,13 +85,38 @@ func (s *ScheduleService) Start() {
 	s.cron.Start()
 }
 
-// Stop ends the schedule. Runs that already started keep going: their Kubernetes Jobs do not depend on
-// the controller.
+// Stop ends the schedule and its pending retries. Runs that already started keep going: their
+// Kubernetes Jobs do not depend on the controller.
 func (s *ScheduleService) Stop() {
 	s.cron.Stop()
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	for key, retry := range s.retries {
+		retry.Stop()
+		delete(s.retries, key)
+	}
 }
 
-// SyncAll replaces the whole schedule with the backup jobs as they are now.
+// Run reconciles the whole schedule now and then every reconcileInterval until ctx ends. Call it once
+// the informers delivered their first list: it catches every job whose informer event found no entry,
+// for any reason.
+func (s *ScheduleService) Run(ctx context.Context) {
+	ticker := time.NewTicker(reconcileInterval)
+	defer ticker.Stop()
+	for {
+		_ = s.SyncAll(ctx) // recorded on its schedule.sync event; the next tick tries again
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+// SyncAll brings the whole schedule in step with the backup jobs as they are now: a job without its
+// entry gets one, a changed job a new one, an unchanged job keeps its entry (so a reconcile never moves
+// a run that is about to fire), and the entry of a job that is gone, suspended or invalid is removed.
+// It answers the first error, also recorded on its schedule.sync event.
 func (s *ScheduleService) SyncAll(ctx context.Context) error {
 	event := wideevent.Begin(s.emitter, "schedule.sync").String("schedule.scope", "all")
 	defer event.Emit()
@@ -84,46 +129,60 @@ func (s *ScheduleService) SyncAll(ctx context.Context) error {
 	// One lock across removing and adding, so no concurrent sync adds a second entry in between.
 	s.mutex.Lock()
 	defer s.mutex.Unlock()
-	for key, entryID := range s.entries {
-		s.cron.Remove(entryID)
-		delete(s.entries, key)
-	}
-
-	scheduled, suspended, failed, firstError := 0, 0, 0, error(nil)
+	listed := make(map[string]bool, len(jobs))
+	scheduled, suspended, invalid, failed, firstError := 0, 0, 0, 0, error(nil)
 	for _, job := range jobs {
-		if job.ConfigError != "" {
-			failed++
-			firstError = cmp.Or(firstError, errors.New(job.ConfigError))
-			continue
-		}
-		if job.Suspend {
+		key := job.Namespace + "/" + job.Name
+		listed[key] = true
+		switch {
+		case job.ConfigError != "":
+			s.removeLocked(job.Namespace, job.Name)
+			invalid++
+			firstError = cmp.Or(firstError, fmt.Errorf("backup job %s: %s", key, job.ConfigError))
+		case job.Suspend:
+			s.removeLocked(job.Namespace, job.Name)
 			suspended++
-			continue
-		}
-		if err := s.scheduleLocked(job); err != nil {
-			failed++
-			if firstError == nil {
-				firstError = err
+		default:
+			if entry, found := s.entries[key]; found && reflect.DeepEqual(entry.job, *job) {
+				scheduled++
+				continue
 			}
-			continue
+			s.removeLocked(job.Namespace, job.Name)
+			if err := s.scheduleLocked(job); err != nil {
+				failed++
+				firstError = cmp.Or(firstError, err)
+				continue
+			}
+			scheduled++
 		}
-		scheduled++
 	}
-	event.Int("schedule.scheduled", scheduled).Int("schedule.suspended", suspended).Int("schedule.failed", failed)
+	for key, entry := range s.entries {
+		if !listed[key] {
+			s.removeLocked(entry.job.Namespace, entry.job.Name)
+		}
+	}
+	event.Int("schedule.scheduled", scheduled).Int("schedule.suspended", suspended).Int("schedule.invalid", invalid).Int("schedule.failed", failed)
 	if firstError != nil {
 		event.Failure(firstError)
-		return nil
+		return firstError
 	}
 	event.Success()
 	return nil
 }
 
 // SyncJob brings one job's schedule in step with its ConfigMap: scheduled, unscheduled when suspended,
-// invalid or gone. A read error keeps the current schedule: a transient apiserver error must not silently skip
-// nightly backups until the next informer event.
+// invalid or gone. A read error keeps the current schedule, as a transient apiserver error must not skip
+// nightly backups, and syncs the job again after a growing delay: no informer event reports it again.
 func (s *ScheduleService) SyncJob(ctx context.Context, namespace, name string) {
+	s.syncJob(ctx, namespace, name, 0)
+}
+
+func (s *ScheduleService) syncJob(ctx context.Context, namespace, name string, attempt int) {
 	event := wideevent.Begin(s.emitter, "schedule.sync").String("schedule.job", namespace+"/"+name)
 	defer event.Emit()
+	if attempt > 0 {
+		event.Int("schedule.attempt", attempt+1)
+	}
 
 	job, err := s.backupJobs.Get(wideevent.NewContext(ctx, event), namespace, name)
 	if errors.Is(err, model.ErrNotFound) {
@@ -132,7 +191,7 @@ func (s *ScheduleService) SyncJob(ctx context.Context, namespace, name string) {
 		return
 	}
 	if err != nil {
-		event.String("schedule.action", "kept").Failure(err)
+		event.String("schedule.action", "kept").Duration("schedule.retry_in", s.retry(namespace, name, attempt+1)).Failure(err)
 		return
 	}
 
@@ -156,6 +215,27 @@ func (s *ScheduleService) SyncJob(ctx context.Context, namespace, name string) {
 	event.String("schedule.action", "scheduled").String("schedule.cron", job.Schedule).Success()
 }
 
+// retry syncs the job again after a delay that doubles with every attempt up to reconcileInterval, and
+// answers the delay.
+func (s *ScheduleService) retry(namespace, name string, attempt int) time.Duration {
+	delay := min(s.retryDelay<<min(attempt-1, 10), reconcileInterval)
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	key := namespace + "/" + name
+	if pending := s.retries[key]; pending != nil {
+		pending.Stop()
+	}
+	s.retries[key] = time.AfterFunc(delay, func() {
+		defer func() {
+			if recovered := recover(); recovered != nil { // CON-001: a timer's goroutine must not take the controller down
+				wideevent.Begin(s.emitter, "schedule.sync").String("schedule.job", key).Failure(fmt.Errorf("sync panicked: %v", recovered)).Emit()
+			}
+		}()
+		s.syncJob(context.Background(), namespace, name, attempt)
+	})
+	return delay
+}
+
 // RemoveJob unschedules a job whose ConfigMap is gone.
 func (s *ScheduleService) RemoveJob(namespace, name string) {
 	s.remove(namespace, name)
@@ -166,33 +246,22 @@ func (s *ScheduleService) RemoveJob(namespace, name string) {
 		Emit()
 }
 
-// NextRun returns when the job runs next, or nil when it is not scheduled.
-func (s *ScheduleService) NextRun(namespace, name string) *time.Time {
-	s.mutex.RLock()
-	defer s.mutex.RUnlock()
-	entryID, ok := s.entries[namespace+"/"+name]
-	if !ok {
-		return nil
-	}
-	next := s.cron.Entry(entryID).Next
-	if next.IsZero() {
-		return nil
-	}
-	return &next
-}
-
 func (s *ScheduleService) remove(namespace, name string) {
 	s.mutex.Lock()
 	defer s.mutex.Unlock()
 	s.removeLocked(namespace, name)
 }
 
-// removeLocked drops the job's cron entry; the caller holds the lock.
+// removeLocked drops the job's cron entry and its pending retry; the caller holds the lock.
 func (s *ScheduleService) removeLocked(namespace, name string) {
 	key := namespace + "/" + name
-	if entryID, ok := s.entries[key]; ok {
-		s.cron.Remove(entryID)
+	if entry, ok := s.entries[key]; ok {
+		s.cron.Remove(entry.id)
 		delete(s.entries, key)
+	}
+	if pending := s.retries[key]; pending != nil {
+		pending.Stop()
+		delete(s.retries, key)
 	}
 }
 
@@ -207,6 +276,6 @@ func (s *ScheduleService) scheduleLocked(job *model.BackupJob) error {
 	if err != nil {
 		return err
 	}
-	s.entries[job.Namespace+"/"+job.Name] = entryID
+	s.entries[job.Namespace+"/"+job.Name] = cronEntry{id: entryID, job: scheduled}
 	return nil
 }

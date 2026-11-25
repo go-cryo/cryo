@@ -140,3 +140,25 @@ func TestInformersWatchRejectsAnUnknownResource(t *testing.T) {
 		t.Error("Synced() without informers = false, want true")
 	}
 }
+
+func TestInformersWaitForSync(t *testing.T) {
+	informers, _ := startInformers(t, fake.NewClientset(repositorySecret("1")), wideevent.EmitterFunc(func(*wideevent.Event) {}), nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if !informers.WaitForSync(ctx) {
+		t.Error("WaitForSync of started informers = false, want true")
+	}
+
+	unstarted, err := NewInformers(&InformersOptions{ClientSet: fake.NewClientset(), Emitter: wideevent.EmitterFunc(func(*wideevent.Event) {})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := unstarted.Watch(ResourceHosts, Handlers{}); err != nil {
+		t.Fatal(err)
+	}
+	ended, end := context.WithCancel(context.Background())
+	end()
+	if unstarted.WaitForSync(ended) {
+		t.Error("WaitForSync of informers that never started = true after ctx ended, want false")
+	}
+}

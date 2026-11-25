@@ -120,6 +120,18 @@ func (i *Informers) Synced() bool {
 	return true
 }
 
+// WaitForSync blocks until every informer delivered its first list or ctx ends, and reports whether
+// they did.
+func (i *Informers) WaitForSync(ctx context.Context) bool {
+	i.mutex.Lock()
+	synced := make([]cache.InformerSynced, 0, len(i.informers))
+	for _, informer := range i.informers {
+		synced = append(synced, informer.HasSynced)
+	}
+	i.mutex.Unlock()
+	return cache.WaitForCacheSync(ctx.Done(), synced...)
+}
+
 // informer returns the informer of resource, creating its factory on first use.
 func (i *Informers) informer(resource Resource) (cache.SharedIndexInformer, error) {
 	selector, known := labelSelectors[resource]

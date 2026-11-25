@@ -15,9 +15,10 @@ import (
 
 // fakeBackupJobs serves jobs from memory; getError, when set, fails every Get.
 type fakeBackupJobs struct {
-	mutex    sync.Mutex
-	jobs     map[string]*model.BackupJob
-	getError error
+	mutex     sync.Mutex
+	jobs      map[string]*model.BackupJob
+	getError  error
+	listError error
 }
 
 func newFakeBackupJobs(jobs ...*model.BackupJob) *fakeBackupJobs {
@@ -43,11 +44,20 @@ func (f *fakeBackupJobs) remove(namespace, name string) {
 func (f *fakeBackupJobs) List(_ context.Context) ([]*model.BackupJob, error) {
 	f.mutex.Lock()
 	defer f.mutex.Unlock()
+	if f.listError != nil {
+		return nil, f.listError
+	}
 	jobs := make([]*model.BackupJob, 0, len(f.jobs))
 	for _, job := range f.jobs {
 		jobs = append(jobs, job)
 	}
 	return jobs, nil
+}
+
+func (f *fakeBackupJobs) failGets(err error) {
+	f.mutex.Lock()
+	defer f.mutex.Unlock()
+	f.getError = err
 }
 
 func (f *fakeBackupJobs) Get(_ context.Context, namespace, name string) (*model.BackupJob, error) {
@@ -88,11 +98,11 @@ func TestScheduleServiceSyncAll(t *testing.T) {
 	if err := schedule.SyncAll(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if schedule.NextRun("ops", "active") == nil {
+	if !schedule.scheduled("ops", "active") {
 		t.Error("the active job is not scheduled")
 	}
-	if next := schedule.NextRun("ops", "paused"); next != nil {
-		t.Errorf("the suspended job runs next at %v", next)
+	if schedule.scheduled("ops", "paused") {
+		t.Error("the suspended job is scheduled")
 	}
 	fields := events.only(t)
 	if fields["schedule"].(map[string]any)["scheduled"] != 1 || fields["schedule"].(map[string]any)["suspended"] != 1 {
@@ -106,22 +116,22 @@ func TestScheduleServiceSyncJob(t *testing.T) {
 	schedule := newTestScheduleService(t, backupJobs, &eventRecorder{})
 
 	schedule.SyncJob(ctx, "ops", "nightly")
-	if !schedule.NextRun("ops", "nightly").After(time.Now()) {
-		t.Fatal("a synced job does not run in the future")
+	if !schedule.scheduled("ops", "nightly") {
+		t.Fatal("a synced job is not scheduled")
 	}
 
 	backupJobs.put(scheduledJob("nightly", "*/5 * * * *", true))
 	schedule.SyncJob(ctx, "ops", "nightly")
-	if next := schedule.NextRun("ops", "nightly"); next != nil {
-		t.Errorf("a suspended job still runs at %v", next)
+	if schedule.scheduled("ops", "nightly") {
+		t.Error("a suspended job is still scheduled")
 	}
 
 	backupJobs.put(scheduledJob("nightly", "*/15 * * * *", false))
 	schedule.SyncJob(ctx, "ops", "nightly")
 	backupJobs.remove("ops", "nightly")
 	schedule.SyncJob(ctx, "ops", "nightly")
-	if next := schedule.NextRun("ops", "nightly"); next != nil {
-		t.Errorf("a deleted job still runs at %v", next)
+	if schedule.scheduled("ops", "nightly") {
+		t.Error("a deleted job is still scheduled")
 	}
 }
 
@@ -131,10 +141,10 @@ func TestScheduleServiceSyncJobKeepsScheduleOnTransientError(t *testing.T) {
 	schedule := newTestScheduleService(t, backupJobs, events)
 	schedule.SyncJob(context.Background(), "ops", "flaky")
 
-	backupJobs.getError = errors.New("net/http: TLS handshake timeout")
+	backupJobs.failGets(errors.New("net/http: TLS handshake timeout"))
 	schedule.SyncJob(context.Background(), "ops", "flaky")
 
-	if schedule.NextRun("ops", "flaky") == nil {
+	if !schedule.scheduled("ops", "flaky") {
 		t.Error("a transient apiserver error unscheduled the job")
 	}
 	if last := events.last(t); last[wideevent.KeyOutcome] != wideevent.OutcomeFailure {
@@ -148,8 +158,8 @@ func TestScheduleServiceSyncJobWithInvalidSchedule(t *testing.T) {
 
 	schedule.SyncJob(context.Background(), "ops", "broken")
 
-	if next := schedule.NextRun("ops", "broken"); next != nil {
-		t.Errorf("a job with an invalid schedule runs at %v", next)
+	if schedule.scheduled("ops", "broken") {
+		t.Error("a job with an invalid schedule is scheduled")
 	}
 	if fields := events.only(t); fields[wideevent.KeyOutcome] != wideevent.OutcomeFailure {
 		t.Errorf("event %v, want a failure", fields)
@@ -163,8 +173,8 @@ func TestScheduleServiceRemoveJob(t *testing.T) {
 	schedule.RemoveJob("ops", "nightly")
 	schedule.RemoveJob("ops", "unknown")
 
-	if next := schedule.NextRun("ops", "nightly"); next != nil {
-		t.Errorf("a removed job still runs at %v", next)
+	if schedule.scheduled("ops", "nightly") {
+		t.Error("a removed job is still scheduled")
 	}
 }
 
@@ -270,4 +280,73 @@ func (s *ScheduleService) scheduled(namespace, name string) bool {
 	defer s.mutex.RUnlock()
 	_, found := s.entries[namespace+"/"+name]
 	return found
+}
+
+// The informer reports a job once: a first read that fails must not leave it unscheduled for good.
+func TestScheduleServiceSyncJobRetriesAFailedFirstRead(t *testing.T) {
+	backupJobs := newFakeBackupJobs(scheduledJob("nightly", "40 3 * * *", false))
+	events := &eventRecorder{}
+	schedule := newTestScheduleService(t, backupJobs, events)
+	schedule.retryDelay = time.Millisecond
+	backupJobs.failGets(errors.New("net/http: TLS handshake timeout"))
+
+	schedule.SyncJob(context.Background(), "ops", "nightly")
+	if schedule.scheduled("ops", "nightly") {
+		t.Fatal("scheduled from a failed read")
+	}
+	if fields := events.last(t); fields[wideevent.KeyOutcome] != wideevent.OutcomeFailure || fields["schedule"].(map[string]any)["retry_in"] == nil {
+		t.Errorf("event %v, want the failed read with its retry", fields)
+	}
+	backupJobs.failGets(nil)
+
+	deadline := time.Now().Add(5 * time.Second)
+	for !schedule.scheduled("ops", "nightly") {
+		if time.Now().After(deadline) {
+			t.Fatal("the job was never scheduled after its read recovered")
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+func TestScheduleServiceSyncAllReconciles(t *testing.T) {
+	ctx := context.Background()
+	backupJobs := newFakeBackupJobs(scheduledJob("kept", "40 3 * * *", false), scheduledJob("changed", "40 3 * * *", false), scheduledJob("gone", "40 3 * * *", false))
+	schedule := newTestScheduleService(t, backupJobs, &eventRecorder{})
+	for _, name := range []string{"kept", "changed", "gone"} {
+		schedule.SyncJob(ctx, "ops", name)
+	}
+	kept, changed := schedule.entries["ops/kept"].id, schedule.entries["ops/changed"].id
+	backupJobs.put(scheduledJob("changed", "50 3 * * *", false))
+	backupJobs.put(scheduledJob("missed", "40 3 * * *", false)) // its informer event's read failed
+	backupJobs.remove("ops", "gone")
+
+	if err := schedule.SyncAll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if schedule.entries["ops/kept"].id != kept {
+		t.Error("an unchanged job got a new entry; a reconcile must not move a run about to fire")
+	}
+	if entry := schedule.entries["ops/changed"]; entry.id == changed || entry.job.Schedule != "50 3 * * *" {
+		t.Errorf("changed job entry %+v, want a new entry on the new schedule", entry)
+	}
+	if !schedule.scheduled("ops", "missed") || schedule.scheduled("ops", "gone") {
+		t.Error("want the missed job scheduled and the gone job removed")
+	}
+	if entries := len(schedule.cron.Entries()); entries != 3 {
+		t.Errorf("got %d cron entries, want 3", entries)
+	}
+}
+
+func TestScheduleServiceSyncAllAnswersAFailedList(t *testing.T) {
+	backupJobs := newFakeBackupJobs(scheduledJob("nightly", "40 3 * * *", false))
+	schedule := newTestScheduleService(t, backupJobs, &eventRecorder{})
+	schedule.SyncJob(context.Background(), "ops", "nightly")
+	backupJobs.listError = errors.New("net/http: TLS handshake timeout")
+
+	if err := schedule.SyncAll(context.Background()); err == nil {
+		t.Fatal("SyncAll = nil, want the failed list")
+	}
+	if !schedule.scheduled("ops", "nightly") {
+		t.Error("a failed list unscheduled the job")
+	}
 }
