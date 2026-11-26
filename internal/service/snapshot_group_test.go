@@ -49,9 +49,15 @@ func TestSharedSnapshotGroupsFindsAndWarnsTheJobsThatShareAGroup(t *testing.T) {
 // addPSQLConfig stores the psql backup job namespace ops, name, of database into the repository ops/nightly.
 func addPSQLConfig(t *testing.T, repositories *testRepositories, name, database string) {
 	t.Helper()
+	addPSQLConfigInto(t, repositories, name, database, "ops/nightly")
+}
+
+// addPSQLConfigInto stores the psql backup job namespace ops, name, of database into repositoryRef.
+func addPSQLConfigInto(t *testing.T, repositories *testRepositories, name, database, repositoryRef string) {
+	t.Helper()
 	if err := repositories.clientSet.Tracker().Add(&corev1.ConfigMap{
 		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "ops", Labels: map[string]string{"go-cryo.github.com/config": "true"}},
-		Data: map[string]string{"config": "type: psql\nschedule: \"40 3 * * *\"\nrepositoryRef: ops/nightly\npsql:\n  hostname: db\n  username: u\n" +
+		Data: map[string]string{"config": "type: psql\nschedule: \"40 3 * * *\"\nrepositoryRef: " + repositoryRef + "\npsql:\n  hostname: db\n  username: u\n" +
 			"  database: " + database + "\n  credentialSecretRef: s\n"},
 	}); err != nil {
 		t.Fatal(err)
@@ -71,6 +77,25 @@ func TestBackupJobServiceReadsCarryTheSharedGroupWarning(t *testing.T) {
 	job, err := backupJobs.Get(context.Background(), "ops", "app-us")
 	if err != nil || len(job.Warnings) != 1 || strings.Join(job.Warnings[0].Jobs, " ") != "ops/app-eu" {
 		t.Errorf("Get = %+v, %v; want the warning naming ops/app-eu", job, err)
+	}
+}
+
+// A repositoryRef without a namespace names the repository of the watched namespace: the job shares the
+// group of the job that names that repository in full.
+func TestBackupJobServiceWarnsAJobWhoseRefOmitsTheNamespace(t *testing.T) {
+	repositories := newTestRepositories(t) // watches ops
+	addPSQLConfig(t, repositories, "app-eu", "app")
+	addPSQLConfigInto(t, repositories, "app-us", "app", "/nightly")
+	backupJobs := newTestBackupJobService(t, repositories, &fakeSchedule{}, &fakeRunner{names: make(chan string, 1)})
+
+	jobs, err := backupJobs.List(context.Background())
+	if err != nil || len(jobs) != 2 {
+		t.Fatalf("List = %+v, %v; want two jobs", jobs, err)
+	}
+	for _, job := range jobs {
+		if job.RepositoryRef != "ops/nightly" || len(job.Warnings) != 1 {
+			t.Errorf("job %s: repositoryRef %q, warnings %+v; want ops/nightly and the shared group", job.Name, job.RepositoryRef, job.Warnings)
+		}
 	}
 }
 

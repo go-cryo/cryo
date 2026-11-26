@@ -31,7 +31,7 @@ func TestBackupJobExamplesParse(t *testing.T) {
 		if configMap.Labels[cryokubernetes.LabelBackupJobConfig] != "true" {
 			t.Errorf("%s: ConfigMap lacks the label %s=true", configMap.Name, cryokubernetes.LabelBackupJobConfig)
 		}
-		job := toBackupJob(configMap)
+		job := toBackupJob(configMap, "")
 		if job.ConfigError != "" {
 			t.Errorf("%s: %s", configMap.Name, job.ConfigError)
 			continue

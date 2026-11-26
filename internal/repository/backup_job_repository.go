@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 
 	cryokubernetes "github.com/go-cryo/cryo/internal/kubernetes"
 	"github.com/go-cryo/cryo/internal/model"
@@ -53,7 +54,7 @@ func (r *BackupJobRepository) List(ctx context.Context) ([]*model.BackupJob, err
 	jobs := make([]*model.BackupJob, 0, len(configMaps.Items))
 	invalid, firstError := 0, ""
 	for index := range configMaps.Items {
-		job := toBackupJob(&configMaps.Items[index])
+		job := toBackupJob(&configMaps.Items[index], r.namespace)
 		if job.ConfigError != "" {
 			invalid++
 			firstError = cmp.Or(firstError, job.ConfigError)
@@ -73,7 +74,7 @@ func (r *BackupJobRepository) Get(ctx context.Context, namespace, name string) (
 	if err != nil {
 		return nil, fmt.Errorf("getting backup job config map %s/%s: %w", namespace, name, mapError(err))
 	}
-	return toBackupJob(configMap), nil
+	return toBackupJob(configMap, r.namespace), nil
 }
 
 // Create writes the job's ConfigMap, then its credential Secrets: a name that is taken answers its
@@ -117,7 +118,7 @@ func (r *BackupJobRepository) Create(ctx context.Context, input *model.CreateBac
 		}
 		return nil, err
 	}
-	return toBackupJob(created), nil
+	return toBackupJob(created, r.namespace), nil
 }
 
 // Update changes the non-empty values of input, guarded by the read resourceVersion (DAT-008). A stored
@@ -162,7 +163,7 @@ func (r *BackupJobRepository) Update(ctx context.Context, namespace, name string
 	if err := r.writeCredentialSecrets(ctx, secrets); err != nil {
 		return nil, fmt.Errorf("backup job %s/%s saved, its credentials not: %w", namespace, name, err)
 	}
-	return toBackupJob(updated), nil
+	return toBackupJob(updated, r.namespace), nil
 }
 
 // Delete removes the job's ConfigMap. Its credential Secrets stay.
@@ -285,8 +286,9 @@ func (r *BackupJobRepository) writeCredentialSecret(ctx context.Context, secret 
 
 // toBackupJob reads the job from its ConfigMap. A config that does not parse or validate gives the job
 // what parsed and the reason as its ConfigError: the job stays visible to the API and the alerts instead
-// of dropping out of them.
-func toBackupJob(configMap *corev1.ConfigMap) *model.BackupJob {
+// of dropping out of them. A repositoryRef without a namespace gets the one it resolves in (watched, else
+// the fallback): "/archive" and "ops/archive" name one repository, and the ref is its identity.
+func toBackupJob(configMap *corev1.ConfigMap, watched string) *model.BackupJob {
 	job := &model.BackupJob{
 		Name:          configMap.Name,
 		Namespace:     configMap.Namespace,
@@ -309,6 +311,9 @@ func toBackupJob(configMap *corev1.ConfigMap) *model.BackupJob {
 	job.Schedule = config.Schedule
 	job.Suspend = config.Suspend
 	job.RepositoryRef = config.RepositoryRef
+	if name, found := strings.CutPrefix(config.RepositoryRef, "/"); found {
+		job.RepositoryRef = targetNamespace("", watched) + "/" + name
+	}
 	job.Image = config.Image
 	job.Retention = config.Retention
 	job.DeadlineSeconds = config.DeadlineSeconds
