@@ -15,7 +15,7 @@ func psqlJob(namespace, name, repository, database string) *model.BackupJob {
 	return &model.BackupJob{Namespace: namespace, Name: name, RepositoryRef: repository, Type: model.BackupJobTypePostgres, Postgres: &model.PostgresConfig{Database: database}}
 }
 
-func TestSharedSnapshotGroupsWarnsTheJobsThatShareAGroup(t *testing.T) {
+func TestSharedSnapshotGroupsFindsAndWarnsTheJobsThatShareAGroup(t *testing.T) {
 	first := psqlJob("ops", "app-eu", "ops/backups", "app")
 	second := psqlJob("ops", "app-us", "ops/backups", "app")
 	volume := &model.BackupJob{Namespace: "web", Name: "app-files", RepositoryRef: "ops/backups", Type: model.BackupJobTypePVC, PVC: &model.PVCConfig{ClaimName: "app"}}
@@ -24,12 +24,17 @@ func TestSharedSnapshotGroupsWarnsTheJobsThatShareAGroup(t *testing.T) {
 	invalid := psqlJob("ops", "broken", "ops/backups", "app")
 	invalid.ConfigError = "schedule: is required"
 
-	groups := sharedSnapshotGroups([]*model.BackupJob{first, second, volume, otherRepository, otherDatabase, invalid})
+	jobs := []*model.BackupJob{first, second, volume, otherRepository, otherDatabase, invalid}
 
+	groups := sharedSnapshotGroups(jobs)
 	if len(groups) != 1 || groups[0].group != "app-backup" || groups[0].repository != "ops/backups" ||
 		strings.Join(groups[0].jobs, " ") != "ops/app-eu ops/app-us web/app-files" {
 		t.Fatalf("groups %+v, want app-backup of ops/backups shared by the two psql jobs and the pvc job", groups)
 	}
+	if len(first.Warnings) != 0 {
+		t.Fatalf("finding the groups warned ops/app-eu %+v, want the jobs untouched", first.Warnings)
+	}
+	attachSharedGroupWarnings(groups, jobs)
 	if len(first.Warnings) != 1 || first.Warnings[0].Code != model.BackupJobWarningSharedSnapshotGroup ||
 		strings.Join(first.Warnings[0].Jobs, " ") != "ops/app-us web/app-files" || !strings.Contains(first.Warnings[0].Message, "app-backup") {
 		t.Errorf("warnings of ops/app-eu %+v, want the shared group naming the two other jobs", first.Warnings)

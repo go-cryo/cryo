@@ -52,7 +52,7 @@ func (s *BackupJobService) List(ctx context.Context) ([]*model.BackupJob, error)
 	if err != nil {
 		return nil, err
 	}
-	sharedSnapshotGroups(jobs)
+	attachSharedGroupWarnings(sharedSnapshotGroups(jobs), jobs)
 	runs, unlisted := runsByJob(ctx, s.runs, jobs)
 	if err := firstListError(unlisted); err != nil {
 		return nil, err
@@ -226,7 +226,7 @@ func (s *BackupJobService) withWarnings(ctx context.Context, job *model.BackupJo
 	jobs = slices.DeleteFunc(jobs, func(listed *model.BackupJob) bool {
 		return listed.Namespace == job.Namespace && listed.Name == job.Name
 	})
-	sharedSnapshotGroups(append(jobs, job))
+	attachSharedGroupWarnings(sharedSnapshotGroups(append(jobs, job)), []*model.BackupJob{job})
 }
 
 // withRuns fills the job's last run, from its runs, and its next scheduled run.

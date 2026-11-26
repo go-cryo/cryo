@@ -45,8 +45,8 @@ func (g *sharedSnapshotGroup) key() string {
 }
 
 // sharedSnapshotGroups finds the snapshot groups that several valid jobs write into in the same
-// repository, sorted by repository and group, and puts a warning on each of those jobs. A job with an
-// invalid config does not run and counts for none.
+// repository, sorted by repository and group. A job with an invalid config does not run and counts for
+// none.
 func sharedSnapshotGroups(jobs []*model.BackupJob) []*sharedSnapshotGroup {
 	byGroup := map[[2]string][]*model.BackupJob{}
 	for _, job := range jobs {
@@ -67,15 +67,27 @@ func sharedSnapshotGroups(jobs []*model.BackupJob) []*sharedSnapshotGroup {
 			group.jobs = append(group.jobs, job.Namespace+"/"+job.Name)
 		}
 		slices.Sort(group.jobs)
-		for _, job := range members {
-			job.Warnings = append(job.Warnings, sharedGroupWarning(group, job.Namespace+"/"+job.Name))
-		}
 		shared = append(shared, group)
 	}
 	slices.SortFunc(shared, func(first, second *sharedSnapshotGroup) int {
 		return cmp.Or(cmp.Compare(first.repository, second.repository), cmp.Compare(first.group, second.group))
 	})
 	return shared
+}
+
+// attachSharedGroupWarnings puts a warning on each job of jobs that is in one of the groups.
+func attachSharedGroupWarnings(groups []*sharedSnapshotGroup, jobs []*model.BackupJob) {
+	byName := make(map[string]*model.BackupJob, len(jobs))
+	for _, job := range jobs {
+		byName[job.Namespace+"/"+job.Name] = job
+	}
+	for _, group := range groups {
+		for _, member := range group.jobs {
+			if job := byName[member]; job != nil {
+				job.Warnings = append(job.Warnings, sharedGroupWarning(group, member))
+			}
+		}
+	}
 }
 
 // sharedGroupWarning is the warning of the job self in group.
