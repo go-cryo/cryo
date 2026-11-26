@@ -157,6 +157,8 @@ jobs:
         with:
           go-version-file: go.mod
       - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
       - uses: extractions/setup-just@v3
 
       - name: Create KIND cluster
@@ -204,25 +206,22 @@ jobs:
       - name: Run gitleaks
         run: just gitleaks
 
+  # Published only once every gate passed and the images are pushed (manifest needs build, build needs
+  # the gates): a red tag pipeline publishes nothing. GitHub generates the notes from the merged PRs.
   release:
     name: Create release
+    needs: [manifest]
     permissions:
       contents: write
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
-      - name: Changelog
-        uses: scottbrenner/generate-changelog-action@86f1ead6320a57fc5c7b0faf34cd1773572e1537 # master of 09.10.2021, newer than its last tag v1.3.3; a moved branch must not run in the release job
-        id: changelog
-        env:
-          REPO: ${{ github.repository }}
       - name: Create release
         uses: softprops/action-gh-release@v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
-          body: |
-            ${{ steps.changelog.outputs.changelog }}
+          generate_release_notes: true
           draft: false
           prerelease: false
 
