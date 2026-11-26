@@ -223,6 +223,7 @@ func (s *ScheduleService) SyncJob(ctx context.Context, namespace, name string) {
 func (s *ScheduleService) syncJob(ctx context.Context, namespace, name string, attempt int) {
 	we := wideevent.Begin(s.emitter, "schedule.sync").String("schedule.job", namespace+"/"+name)
 	defer we.Emit()
+	defer recoverFailure(we, "sync")
 	if attempt > 0 {
 		we.Int("schedule.attempt", attempt+1)
 	}
@@ -279,9 +280,7 @@ func (s *ScheduleService) retry(ctx context.Context, namespace, name string, att
 	if pending := s.retries[key]; pending != nil {
 		pending.Stop()
 	}
-	s.retries[key] = afterFunc(delay, func() { s.syncJob(detached, namespace, name, attempt) }, func(err error) {
-		wideevent.Begin(s.emitter, "schedule.sync").String("schedule.job", key).Failure(fmt.Errorf("sync %w", err)).Emit()
-	})
+	s.retries[key] = time.AfterFunc(delay, func() { s.syncJob(detached, namespace, name, attempt) })
 	return delay
 }
 

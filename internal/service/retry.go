@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"runtime/debug"
 	"time"
+
+	wideevent "github.com/govengers/wide-event-logger"
 )
 
 // backoff is the wait before retry number attempt (1 is the first retry): base, doubled with every
@@ -19,15 +21,11 @@ func backoff(base, maximum time.Duration, attempt int) time.Duration {
 	return min(delay, maximum)
 }
 
-// afterFunc runs work on a timer's goroutine after delay. A panic in work goes to panicked instead of
-// taking the controller down (CON-001).
-func afterFunc(delay time.Duration, work func(), panicked func(err error)) *time.Timer {
-	return time.AfterFunc(delay, func() {
-		defer func() {
-			if recovered := recover(); recovered != nil {
-				panicked(fmt.Errorf("panicked: %v\n%s", recovered, debug.Stack()))
-			}
-		}()
-		work()
-	})
+// recoverFailure turns a panic of a unit of work into the failure of its event, so the unit emits one
+// event that carries it (LOG-001) and the panic does not take the controller down (CON-001). Defer it
+// directly, after the unit's deferred Emit.
+func recoverFailure(we *wideevent.Event, unit string) {
+	if recovered := recover(); recovered != nil {
+		we.Failure(fmt.Errorf("%s %w: %v\n%s", unit, errPanicked, recovered, debug.Stack()))
+	}
 }

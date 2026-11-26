@@ -249,6 +249,7 @@ func (s *ResticRepositoryService) initialize(ctx context.Context, namespace, nam
 		String("repository.name", name).
 		Int("repository.attempt", attempt+1)
 	defer we.Emit()
+	defer recoverFailure(we, "initialize")
 	s.cancelRetry(namespace, name)
 	if attempt == 0 {
 		s.resetInitialization(namespace, name) // the event may be a URL change; a retry keeps the failed state
@@ -342,14 +343,7 @@ func (s *ResticRepositoryService) scheduleRetry(ctx context.Context, namespace, 
 	if pending := s.retries[key]; pending != nil {
 		pending.Stop()
 	}
-	s.retries[key] = afterFunc(delay, func() { s.initialize(ctx, namespace, name, attempt) }, func(err error) {
-		wideevent.Begin(s.emitter, "repository.initialize").
-			String("repository.namespace", namespace).
-			String("repository.name", name).
-			Int("repository.attempt", attempt+1).
-			Failure(fmt.Errorf("initialize %w", err)).
-			Emit()
-	})
+	s.retries[key] = time.AfterFunc(delay, func() { s.initialize(ctx, namespace, name, attempt) })
 	return delay
 }
 
