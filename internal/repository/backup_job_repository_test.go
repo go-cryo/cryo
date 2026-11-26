@@ -357,19 +357,24 @@ func TestBackupJobRepositoryKeepsAnInvalidJobVisible(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{Name: "broken", Namespace: "test-ns", Labels: map[string]string{"go-cryo.github.com/config": "true"}},
 		Data:       map[string]string{"config": "type: [s3"},
 	}
-	backupJobs := newTestBackupJobs(t, fake.NewClientset(configMap, broken))
+	empty := &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{Name: "empty", Namespace: "test-ns", Labels: map[string]string{"go-cryo.github.com/config": "true"}},
+	}
+	backupJobs := newTestBackupJobs(t, fake.NewClientset(configMap, broken, empty))
 
 	job, err := backupJobs.Get(context.Background(), "test-ns", "bucket")
 	if err != nil || !strings.Contains(job.ConfigError, "s3.stagingStorageClassName") || job.Schedule != "0 3 * * *" || job.ConfigVersion != "7" {
 		t.Fatalf("Get = %+v, %v; want the job as it parsed with the field's error and its version", job, err)
 	}
 	jobs, err := backupJobs.List(context.Background())
-	if err != nil || len(jobs) != 2 {
-		t.Fatalf("List = %v, %v; want both invalid jobs listed", jobs, err)
+	if err != nil || len(jobs) != 3 {
+		t.Fatalf("List = %v, %v; want all three invalid jobs listed", jobs, err)
 	}
+	// Only YAML that does not parse is unparsable: a missing data key or a broken rule an update can fix.
+	wantCodes := map[string]model.ConfigErrorCode{"bucket": model.ConfigErrorInvalid, "broken": model.ConfigErrorUnparsable, "empty": model.ConfigErrorInvalid}
 	for _, job := range jobs {
-		if job.ConfigError == "" {
-			t.Errorf("job %s listed without its ConfigError", job.Name)
+		if job.ConfigError == "" || job.ConfigErrorCode != wantCodes[job.Name] {
+			t.Errorf("job %s listed with ConfigError %q, code %q; want an error with code %q", job.Name, job.ConfigError, job.ConfigErrorCode, wantCodes[job.Name])
 		}
 	}
 }

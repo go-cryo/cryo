@@ -294,9 +294,15 @@ func toBackupJob(configMap *corev1.ConfigMap) *model.BackupJob {
 	data := configMap.Data[backupJobDataKey]
 	if data == "" {
 		job.ConfigError = fmt.Sprintf("config map %s/%s misses the %q data key", configMap.Namespace, configMap.Name, backupJobDataKey)
+		job.ConfigErrorCode = model.ConfigErrorInvalid
 		return job
 	}
-	config, err := parseBackupJobConfig(data)
+	config, err := unmarshalBackupJobConfig(data)
+	if err != nil {
+		job.ConfigError, job.ConfigErrorCode = err.Error(), model.ConfigErrorUnparsable
+		return job
+	}
+	err = config.validated()
 	job.Type = config.Type
 	job.Schedule = config.Schedule
 	job.Suspend = config.Suspend
@@ -311,7 +317,7 @@ func toBackupJob(configMap *corev1.ConfigMap) *model.BackupJob {
 		err = job.Validate()
 	}
 	if err != nil {
-		job.ConfigError = err.Error()
+		job.ConfigError, job.ConfigErrorCode = err.Error(), model.ConfigErrorInvalid
 	}
 	return job
 }

@@ -97,7 +97,7 @@ livewire declarations, base path `/api/v1` (`controller.BasePath`; `API_BASE_URL
 | `snapshots` | `GET /repositories/{namespace}/{name}/snapshots` | not live (restic) |
 | `snapshotEntries` | `GET /repositories/{namespace}/{name}/snapshots/{snapshotId}/browse?path=` | not live (restic) |
 | `createRepository` / `updateRepository` / `deleteRepository` | `POST /repositories`, `PUT`, `DELETE /repositories/{namespace}/{name}` | - |
-| `backupJobs` / `backupJob` | `GET /backupjobs`, `GET /backupjobs/{namespace}/{name}` (with `lastRun`, `nextRun`, `effectiveRetention`; `configError` for an invalid config, `warnings` such as `shared_snapshot_group` for a job that still runs) | backupjobs, backupruns |
+| `backupJobs` / `backupJob` | `GET /backupjobs`, `GET /backupjobs/{namespace}/{name}` (with `lastRun`, `nextRun`, `effectiveRetention`; `configError` and `configErrorCode` (`unparsable` YAML, fixed only in the ConfigMap, or `invalid`) for an invalid config, `warnings` such as `shared_snapshot_group` for a job that still runs) | backupjobs, backupruns |
 | `backupRuns` | `GET /backupjobs/{namespace}/{name}/runs` | backupruns |
 | `createBackupJob` / `updateBackupJob` / `deleteBackupJob` | `POST /backupjobs`, `PUT`, `DELETE /backupjobs/{namespace}/{name}` (an update's optional `type` repairs a stored config without a known type; unparsable YAML is 409) | - |
 | `triggerBackupJob` | `POST /backupjobs/{namespace}/{name}/trigger` (202, the pending run; 409 `in_progress` while one runs) | - |

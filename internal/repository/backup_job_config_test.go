@@ -7,6 +7,17 @@ import (
 	"github.com/go-cryo/cryo/internal/model"
 )
 
+// parseBackupJobConfig reads and validates the YAML of a backup job the way toBackupJob does; a config
+// that fails validation wraps a *model.FieldError (so model.ErrInvalid) and still comes back as far as it
+// parsed.
+func parseBackupJobConfig(data string) (*backupJobConfig, error) {
+	config, err := unmarshalBackupJobConfig(data)
+	if err != nil {
+		return config, err
+	}
+	return config, config.validated()
+}
+
 func TestParseBackupJobConfigValidPSQL(t *testing.T) {
 	data := `
 type: psql

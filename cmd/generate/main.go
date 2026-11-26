@@ -46,6 +46,7 @@ func options(root string) *generate.Options {
 			generate.EnumOf(model.BackendTypeS3, model.BackendTypeLocal, model.BackendTypeSFTP, model.BackendTypeREST),
 			generate.EnumOf(model.BackupJobTypePostgres, model.BackupJobTypeS3, model.BackupJobTypePVC),
 			generate.EnumOf(model.StagingVolumePVC, model.StagingVolumeEmptyDir),
+			generate.EnumOf(model.ConfigErrorUnparsable, model.ConfigErrorInvalid),
 			generate.EnumOf(model.BackupRunStatusRunning, model.BackupRunStatusSucceeded, model.BackupRunStatusFailed),
 			generate.EnumOf(model.InitializationPending, model.InitializationReady, model.InitializationFailed),
 		},

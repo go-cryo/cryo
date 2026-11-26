@@ -205,7 +205,7 @@ Base URL: `/api/v1`. The full contract is [`openapi.yaml`](openapi.yaml); lists 
 | `GET /repositories/{namespace}/{name}/check` | Run `restic check` |
 | `GET /repositories/{namespace}/{name}/snapshots` | List restic snapshots |
 | `GET /repositories/{namespace}/{name}/snapshots/{snapshotId}/browse?path=` | List a folder of a snapshot |
-| `GET/POST /backupjobs` | List/create backup jobs (items carry `lastRun`, `nextRun`, `effectiveRetention`, and when present `configError` and `warnings`) |
+| `GET/POST /backupjobs` | List/create backup jobs (items carry `lastRun`, `nextRun`, `effectiveRetention`, and when present `configError` with `configErrorCode` `unparsable` (fix the ConfigMap; an update answers 409) or `invalid`, and `warnings`) |
 | `GET/PUT/DELETE /backupjobs/{namespace}/{name}` | Manage a backup job; a PUT repairs a GitOps config that misses a required field, `type` included (409 when its YAML does not parse) |
 | `POST /backupjobs/{namespace}/{name}/trigger` | Run a backup now (202 with the started run, 409 while a run of the job goes on) |
 | `GET /backupjobs/{namespace}/{name}/runs` | List backup runs |

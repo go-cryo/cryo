@@ -27,6 +27,7 @@ export interface BackupJobItem {
   lastRun?: BackupRunItem
   nextRun?: string
   configError?: string
+  configErrorCode?: ConfigErrorCode
   warnings?: BackupJobWarning[]
 }
 
@@ -54,6 +55,9 @@ export interface BackupRunItem {
 
 /** github.com/go-cryo/cryo/internal/model.BackupRunStatus */
 export type BackupRunStatus = 'Running' | 'Succeeded' | 'Failed'
+
+/** github.com/go-cryo/cryo/internal/model.ConfigErrorCode */
+export type ConfigErrorCode = 'unparsable' | 'invalid'
 
 /** github.com/go-cryo/cryo/internal/controller.CreateBackupJobPayload */
 export interface CreateBackupJobPayload {

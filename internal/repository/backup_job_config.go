@@ -24,16 +24,6 @@ type backupJobConfig struct {
 	PVC             *model.PVCConfig      `yaml:"pvc,omitempty"`
 }
 
-// parseBackupJobConfig reads and validates the YAML of a backup job; a config that fails validation
-// wraps a *model.FieldError (so model.ErrInvalid) and still comes back as far as it parsed.
-func parseBackupJobConfig(data string) (*backupJobConfig, error) {
-	config, err := unmarshalBackupJobConfig(data)
-	if err != nil {
-		return config, err
-	}
-	return config, config.validated()
-}
-
 // unmarshalBackupJobConfig reads the YAML of a backup job without validating it; YAML that does not
 // parse is model.ErrInvalid and an empty config.
 func unmarshalBackupJobConfig(data string) (*backupJobConfig, error) {

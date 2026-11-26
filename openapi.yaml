@@ -28,6 +28,9 @@
           "configError": {
             "type": "string"
           },
+          "configErrorCode": {
+            "$ref": "#/components/schemas/ConfigErrorCode"
+          },
           "createdAt": {
             "format": "date-time",
             "type": "string"
@@ -279,6 +282,13 @@
           "insert",
           "update",
           "delete"
+        ],
+        "type": "string"
+      },
+      "ConfigErrorCode": {
+        "enum": [
+          "unparsable",
+          "invalid"
         ],
         "type": "string"
       },

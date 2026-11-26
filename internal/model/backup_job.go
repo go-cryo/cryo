@@ -30,6 +30,17 @@ const (
 	StagingVolumeEmptyDir StagingVolume = "emptyDir"
 )
 
+// ConfigErrorCode tells how a backup job's stored config is broken, and so how it can be fixed. The
+// values are the wire format.
+type ConfigErrorCode string
+
+const (
+	// ConfigErrorUnparsable is YAML that does not parse: only an edit of the ConfigMap fixes it.
+	ConfigErrorUnparsable ConfigErrorCode = "unparsable"
+	// ConfigErrorInvalid is a config that parses but breaks a rule: an update through the API can fix it.
+	ConfigErrorInvalid ConfigErrorCode = "invalid"
+)
+
 // OrDefault is the volume, with absent meaning StagingVolumePVC.
 func (v StagingVolume) OrDefault() StagingVolume {
 	if v == "" {
@@ -44,6 +55,8 @@ type BackupJob struct {
 	// ConfigError, when set, says why the stored config is invalid; such a job holds what of its config
 	// parsed, is not scheduled and cannot be triggered until its config is fixed.
 	ConfigError string `json:"configError,omitempty"`
+	// ConfigErrorCode classifies ConfigError; set exactly when ConfigError is.
+	ConfigErrorCode ConfigErrorCode `json:"configErrorCode,omitempty"`
 	// ConfigVersion is the stored config's version (the ConfigMap's resourceVersion).
 	ConfigVersion string           `json:"-"`
 	Name          string           `json:"name"`

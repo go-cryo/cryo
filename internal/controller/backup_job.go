@@ -50,6 +50,9 @@ type BackupJobItem struct {
 	// other fields hold what of it parsed. Such a job is not scheduled, cannot be triggered and is alerted
 	// until its config is fixed. Absent on a valid job.
 	ConfigError string `json:"configError,omitempty"`
+	// ConfigErrorCode classifies configError: unparsable YAML is fixed only by editing the ConfigMap (an
+	// update answers 409), an invalid config also by an update. Absent on a valid job.
+	ConfigErrorCode model.ConfigErrorCode `json:"configErrorCode,omitempty"`
 	// Warnings are problems of a job that still runs, such as a snapshot group it shares with other jobs.
 	Warnings []BackupJobWarning `json:"warnings,omitempty"`
 }
@@ -336,6 +339,7 @@ func toBackupJobItem(job *model.BackupJob) BackupJobItem {
 		CreatedAt:       job.CreatedAt,
 		NextRun:         job.NextRun,
 		ConfigError:     job.ConfigError,
+		ConfigErrorCode: job.ConfigErrorCode,
 	}
 	for _, warning := range job.Warnings {
 		item.Warnings = append(item.Warnings, BackupJobWarning{Code: warning.Code, Message: warning.Message, Jobs: warning.Jobs})
