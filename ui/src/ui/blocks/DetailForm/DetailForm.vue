@@ -22,6 +22,8 @@ const props = defineProps<{
   action: string
   cancelLabel?: string | undefined
   saveLabel?: string | undefined
+  /** The record cannot be saved here (the page says why): the fields and Save are disabled. */
+  readonly?: boolean | undefined
 }>()
 
 const emit = defineEmits<{ saved: []; cancelled: [] }>()
@@ -36,7 +38,7 @@ const element = ref<HTMLFormElement>()
 // Nothing touched: no call and no `saved`. Controls disabled while saving lose the focus: give it
 // back, or to the first refused field.
 async function submit(): Promise<void> {
-  if (!props.form.dirty.value) return
+  if (props.readonly || !props.form.dirty.value) return
   const focused = document.activeElement
   const saved = await props.form.save()
   await nextTick()
@@ -73,7 +75,7 @@ function cancel(): void {
           </div>
         </template>
         <template v-else-if="form.item.value !== undefined">
-          <slot :fields="form.fields" :errors="form.errors" :conflicts="form.conflicts.value" :disabled="form.saving.value" />
+          <slot :fields="form.fields" :errors="form.errors" :conflicts="form.conflicts.value" :disabled="form.saving.value || readonly" />
           <Banner v-if="form.saveError.value" variant="danger">
             {{ form.saveError.value.name === 'ApiError' ? form.saveError.value.message : t('ui.saveFailed') }}
           </Banner>
@@ -88,7 +90,7 @@ function cancel(): void {
         <span v-else-if="form.dirty.value" class="ui-detail-form__hint">{{ t('ui.unsavedChanges') }}</span>
       </template>
       <Button @click="cancel">{{ cancelLabel ?? t('ui.cancel') }}</Button>
-      <Button type="submit" variant="primary" :data-action="action" :loading="form.saving.value">{{ saveLabel ?? t('ui.save') }}</Button>
+      <Button type="submit" variant="primary" :data-action="action" :loading="form.saving.value" :disabled="readonly">{{ saveLabel ?? t('ui.save') }}</Button>
     </ActionBar>
   </form>
 </template>

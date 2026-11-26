@@ -3,7 +3,8 @@
 // overrides over useLiveForm, so Save sends only the touched fields and a push from elsewhere
 // refills the untouched ones. Name, namespace and type are fixed (the ConfigMap's identity and
 // its block); only a GitOps config that names no known type gets a type choice, to repair it.
-// YAML that does not parse cannot be edited here: the banner sends the operator to the ConfigMap.
+// YAML that does not parse cannot be edited here: the form is read-only and the banner sends the
+// operator to the ConfigMap.
 // Saved or cancelled, it goes back to the job.
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -46,11 +47,11 @@ const status = useLiveStatus()
 const stale = computed(() => status.value !== 'open' && job.value !== undefined)
 /** The job as saved, for the Remove override buttons. */
 const stored = computed(() => (job.value ? jobFields(job.value) : undefined))
-/** A stored config without a known type: the form offers the type, so a save can repair it. */
-const typeMissing = computed(() => job.value !== undefined && !knownType(job.value.type))
+/** YAML that does not parse: the form shows what is known read-only, only the ConfigMap can be fixed. */
+const unreadable = computed(() => job.value?.configErrorCode === 'unparsable')
+/** A readable stored config without a known type: the form offers the type, so a save can repair it. */
+const typeMissing = computed(() => job.value !== undefined && !unreadable.value && !knownType(job.value.type))
 const typeOptions = jobTypes.map(value => ({ value, label: t(`backupjobs.job.types.${value}`) }))
-// shortcut: told apart by the server's message prefix (repository/backup_job_config.go); an error code on the item would be sturdier.
-const unreadable = computed(() => job.value?.configError?.startsWith('parsing backup job config:') ?? false)
 
 // A job that names a Secret edits that reference; new keys replace it with <job>-s3-credentials.
 const credentials = ref<S3Credentials>('secret')
@@ -81,7 +82,7 @@ useAgentAction(updateBackupJob, async (params) => {
         {{ unreadable ? t('backupjobs.edit.unreadableConfig') : t('backupjobs.edit.invalidConfig') }}
         <pre class="config-error">{{ job.configError }}</pre>
       </Banner>
-      <DetailForm :form="form" :title="t('backupjobs.edit.card')" action="updateBackupJob" @saved="saved" @cancelled="router.push(detailRoute)">
+      <DetailForm :form="form" :title="t('backupjobs.edit.card')" action="updateBackupJob" :readonly="unreadable" @saved="saved" @cancelled="router.push(detailRoute)">
         <template #default="{ fields, errors, disabled }">
           <BackupJobFields v-if="job" v-model:credentials="credentials" :fields="fields" :type="fields.type" :errors="errors" :disabled="disabled" :stored="stored" editing>
             <template v-if="typeMissing" #identity>

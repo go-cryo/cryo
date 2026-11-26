@@ -97,7 +97,8 @@ test('a config missing its schedule or type is repaired through the edit form', 
   })
 })
 
-// YAML that does not parse cannot be read by the form: the edit page says to fix the ConfigMap itself.
+// YAML that does not parse cannot be read by the form: the edit page says to fix the ConfigMap itself and
+// stays read-only, since a save could only answer 409.
 test('an unparsable config sends the operator to the ConfigMap', async ({ page, api, cleanup }) => {
   const { repository } = await seedRepository(api, cleanup)
   const job = uniqueName('ui-yaml')
@@ -109,5 +110,9 @@ test('an unparsable config sends the operator to the ConfigMap', async ({ page, 
   applyConfig(job, 'type: [s3\n')
   await signIn(page)
   await page.goto(`/backupjobs/${NAMESPACE}/${job}/edit`)
-  await expect(page.locator('[data-page="backupjobs.edit"] [data-config-error]')).toContainText('Fix the ConfigMap directly')
+  const edit = page.locator('[data-page="backupjobs.edit"]')
+  await expect(edit.locator('[data-config-error]')).toContainText('Fix the ConfigMap directly')
+  await expect(page.getByRole('textbox', { name: 'Schedule' })).toBeDisabled()
+  await expect(edit.getByRole('radio')).toHaveCount(0)
+  await expect(page.locator('[data-action=updateBackupJob]')).toBeDisabled()
 })

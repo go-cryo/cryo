@@ -96,6 +96,7 @@ doherty-threshold, jakobs-law, serial-position-effect, mental-model (`docs/ui/kn
 | Table | a row that holds a link is not a tab stop of its own (the link is); the row stays a pointer target | two tab stops per row on every list; upstream candidate |
 | LiveForm | a refusal of a nested field (`psql.stagingVolume`) counts as explained by its top-level field: it shows at the Field only, not also in DetailForm's Banner, and clears when that value changes (`fieldPath.ts`) | the same refusal showed twice; upstream candidate |
 | base | link underlines recede to 45 % of the link colour at rest and take its full colour on hover; `::selection` uses the accent's soft pair | the underline stays the link's cue next to body text without striping every table; the browser's selection blue clashed with the ice accent |
+| DetailForm | `readonly` prop: the slot's `disabled` and the Save button are disabled and submit does nothing | a backup job whose ConfigMap YAML does not parse can be shown but not saved (the server answers 409); upstream candidate |
 | SettingsPage (settings.general) | no tabs, profile, notifications or danger zone: one form for the backup job defaults and an Appearance card with the theme | the settings are four values of one record; two forms stacked two sticky save bars |
 
 ## Decisions
