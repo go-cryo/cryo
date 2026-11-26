@@ -384,14 +384,18 @@ func newPausedScheduleService(t *testing.T, backupJobs *fakeBackupJobs) (*Schedu
 	return schedule, newPausingReads(backupJobs)
 }
 
-// syncAllPaused starts a reconcile through paused and answers once its list read; done closes when it returns.
-func syncAllPaused(schedule *ScheduleService, paused *pausingReads) (done chan struct{}) {
+// syncAllPaused starts a reconcile through paused and answers once its list read; done closes when it
+// returns, a failed reconcile fails the test.
+func syncAllPaused(t *testing.T, schedule *ScheduleService, paused *pausingReads) (done chan struct{}) {
+	t.Helper()
 	done = make(chan struct{})
 	direct := schedule.backupJobs
 	schedule.backupJobs = paused
 	go func() {
 		defer close(done)
-		_ = schedule.SyncAll(context.Background())
+		if err := schedule.SyncAll(context.Background()); err != nil {
+			t.Errorf("paused SyncAll: %v", err)
+		}
 	}()
 	<-paused.read
 	schedule.backupJobs = direct // the single-job syncs read directly
@@ -401,7 +405,7 @@ func syncAllPaused(schedule *ScheduleService, paused *pausingReads) (done chan s
 func TestScheduleServiceSyncAllKeepsAJobCreatedWhileItListed(t *testing.T) {
 	backupJobs := newFakeBackupJobs()
 	schedule, paused := newPausedScheduleService(t, backupJobs)
-	done := syncAllPaused(schedule, paused)
+	done := syncAllPaused(t, schedule, paused)
 
 	backupJobs.put(scheduledJob("new", "40 3 * * *", false))
 	schedule.SyncJob(context.Background(), "ops", "new") // the informer's add
@@ -415,7 +419,7 @@ func TestScheduleServiceSyncAllKeepsAJobCreatedWhileItListed(t *testing.T) {
 func TestScheduleServiceSyncAllKeepsAJobRemovedWhileItListed(t *testing.T) {
 	backupJobs := newFakeBackupJobs(scheduledJob("gone", "40 3 * * *", false))
 	schedule, paused := newPausedScheduleService(t, backupJobs)
-	done := syncAllPaused(schedule, paused)
+	done := syncAllPaused(t, schedule, paused)
 
 	backupJobs.remove("ops", "gone")
 	schedule.RemoveJob("ops", "gone") // the informer's delete
@@ -430,7 +434,7 @@ func TestScheduleServiceSyncAllKeepsAnEditMadeWhileItListed(t *testing.T) {
 	backupJobs := newFakeBackupJobs(scheduledJob("edited", "40 3 * * *", false))
 	schedule, paused := newPausedScheduleService(t, backupJobs)
 	schedule.SyncJob(context.Background(), "ops", "edited")
-	done := syncAllPaused(schedule, paused)
+	done := syncAllPaused(t, schedule, paused)
 
 	backupJobs.put(scheduledJob("edited", "50 4 * * *", false))
 	schedule.SyncJob(context.Background(), "ops", "edited") // the informer's update
