@@ -78,7 +78,7 @@ func (r *BackupJobRepository) Get(ctx context.Context, namespace, name string) (
 
 // Create writes the job's ConfigMap, then its credential Secrets: a name that is taken answers its
 // conflict before any Secret is touched, so a refused create never changes the credentials of the job
-// that holds the name. A failed Secret write removes the new ConfigMap again.
+// that holds the name. A failed Secret write removes the new ConfigMap again, that one only.
 func (r *BackupJobRepository) Create(ctx context.Context, input *model.CreateBackupJobInput) (*model.BackupJob, error) {
 	namespace := targetNamespace(input.Namespace, r.namespace)
 	config := &backupJobConfig{
@@ -110,7 +110,9 @@ func (r *BackupJobRepository) Create(ctx context.Context, input *model.CreateBac
 		return nil, fmt.Errorf("creating backup job config map %s/%s: %w", namespace, input.Name, mapError(err))
 	}
 	if err := r.writeCredentialSecrets(ctx, secrets); err != nil {
-		if deleteError := configMaps.Delete(ctx, input.Name, metav1.DeleteOptions{}); deleteError != nil {
+		// The UID keeps the rollback off a job of the same name that replaced this one meanwhile.
+		rollback := metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &created.UID}}
+		if deleteError := configMaps.Delete(ctx, input.Name, rollback); deleteError != nil {
 			wideevent.FromContext(ctx).Err("kubernetes.rollback_error", deleteError)
 		}
 		return nil, err

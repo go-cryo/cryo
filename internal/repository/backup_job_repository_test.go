@@ -449,12 +449,21 @@ func TestBackupJobRepositoryRefusedUpdateKeepsTheCredentials(t *testing.T) {
 	}
 }
 
-// A create whose Secret write fails leaves no job behind.
+// A create whose Secret write fails leaves no job behind, and removes only the ConfigMap it created.
 func TestBackupJobRepositoryCreateRemovesTheConfigWhenItsSecretFails(t *testing.T) {
 	clientset := fake.NewClientset()
 	backupJobs := newTestBackupJobs(t, clientset)
+	clientset.PrependReactor("create", "configmaps", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		action.(k8stesting.CreateAction).GetObject().(*corev1.ConfigMap).UID = "created-uid" // the fake assigns none
+		return false, nil, nil
+	})
 	clientset.PrependReactor("create", "secrets", func(k8stesting.Action) (bool, runtime.Object, error) {
 		return true, nil, apierrors.NewForbidden(schema.GroupResource{Resource: "secrets"}, "db-psql-credentials", errors.New("RBAC"))
+	})
+	var precondition *metav1.Preconditions
+	clientset.PrependReactor("delete", "configmaps", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		precondition = action.(k8stesting.DeleteAction).GetDeleteOptions().Preconditions
+		return false, nil, nil
 	})
 
 	if _, err := backupJobs.Create(context.Background(), psqlJobInput("live.db", "live-password")); err == nil {
@@ -462,6 +471,9 @@ func TestBackupJobRepositoryCreateRemovesTheConfigWhenItsSecretFails(t *testing.
 	}
 	if _, err := backupJobs.Get(context.Background(), "test-ns", "db"); !errors.Is(err, model.ErrNotFound) {
 		t.Errorf("Get after the failed create = %v, want ErrNotFound", err)
+	}
+	if precondition == nil || precondition.UID == nil || *precondition.UID != "created-uid" {
+		t.Errorf("rollback precondition %+v, want the created ConfigMap's UID", precondition)
 	}
 }
 
