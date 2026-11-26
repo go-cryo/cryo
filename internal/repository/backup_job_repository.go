@@ -138,10 +138,10 @@ func (r *BackupJobRepository) Update(ctx context.Context, namespace, name string
 		return nil, &model.FieldError{Field: "type", Reason: "cannot be changed"}
 	}
 	config.apply(input)
-	if err := config.validated(); err != nil {
+	secrets := credentialBlocks(types.NamespacedName{Namespace: namespace, Name: name}, config, input.Postgres, input.S3)
+	if err := config.validated(); err != nil { // after the blocks are in: an input may supply a missing one
 		return nil, err
 	}
-	secrets := credentialBlocks(types.NamespacedName{Namespace: namespace, Name: name}, config, input.Postgres, input.S3)
 	data, err := yaml.Marshal(config)
 	if err != nil {
 		return nil, fmt.Errorf("marshaling backup job config: %w", err)

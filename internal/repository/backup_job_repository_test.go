@@ -495,6 +495,31 @@ func TestBackupJobRepositoryUpdateRepairsAMissingField(t *testing.T) {
 	}
 }
 
+// A stored config that misses its psql or s3 block is repaired by an update that supplies the block, also
+// together with the missing type.
+func TestBackupJobRepositoryUpdateRepairsAMissingBlock(t *testing.T) {
+	backupJobs := newTestBackupJobs(t, fake.NewClientset(
+		storedConfig("nopsql", "type: psql\nschedule: \"0 2 * * *\"\nrepositoryRef: test-ns/my-repo\n"),
+		storedConfig("nos3", "type: s3\nschedule: \"0 2 * * *\"\nrepositoryRef: test-ns/my-repo\n"),
+		storedConfig("nothing", "schedule: \"0 2 * * *\"\nrepositoryRef: test-ns/my-repo\n"),
+	))
+	ctx := context.Background()
+	postgres := func() *model.PostgresConfig {
+		return &model.PostgresConfig{Hostname: "db", Username: "admin", Database: "app", Password: "secret"}
+	}
+
+	for name, input := range map[string]*model.UpdateBackupJobInput{
+		"nopsql":  {Postgres: postgres()},
+		"nos3":    {S3: &model.S3Config{Endpoint: "s3", Bucket: "data", AccessKey: "AKID", SecretKey: "SECRET"}},
+		"nothing": {Type: model.BackupJobTypePostgres, Postgres: postgres()},
+	} {
+		job, err := backupJobs.Update(ctx, "test-ns", name, input)
+		if err != nil || job.ConfigError != "" || (job.Postgres == nil && job.S3 == nil) {
+			t.Errorf("Update of %s supplying the block = %+v, %v; want a valid job", name, job, err)
+		}
+	}
+}
+
 // An update that leaves a required field missing is refused naming it; stored YAML that does not parse
 // is a conflict only the ConfigMap fixes.
 func TestBackupJobRepositoryUpdateRefusesWhatItCannotRepair(t *testing.T) {

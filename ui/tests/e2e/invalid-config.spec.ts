@@ -60,8 +60,9 @@ test('an invalid GitOps config is shown and fixed through the edit form', async 
 })
 
 // A GitOps config that misses a required field cannot run; the edit form supplies it. A missing schedule
-// is typed in, a missing type is chosen (the s3 block is still stored), and each save makes the job valid.
-test('a config missing its schedule or type is repaired through the edit form', async ({ page, api, cleanup }) => {
+// is typed in, a missing type is chosen (the s3 block is still stored), a missing s3 block is filled in,
+// and each save makes the job valid.
+test('a config missing its schedule, type or block is repaired through the edit form', async ({ page, api, cleanup }) => {
   const { repository } = await seedRepository(api, cleanup)
   const job = uniqueName('ui-repair')
   cleanup(`/backupjobs/${NAMESPACE}/${job}`)
@@ -94,6 +95,21 @@ test('a config missing its schedule or type is repaired through the edit form', 
     await expect(page).toHaveURL(`/backupjobs/${NAMESPACE}/${job}`)
     await expect(page.locator('[data-config-error]')).toHaveCount(0)
     expect(configOf(job)).toMatch(/^type: s3$/m)
+  })
+
+  await test.step('a missing s3 block is filled in', async () => {
+    applyConfig(job, configOf(job).replace(/^s3:\n(?: +.*\n)*/m, ''))
+    await page.goto(`/backupjobs/${NAMESPACE}/${job}/edit`)
+    await expect(edit.locator('[data-config-error]')).toContainText('s3: is required')
+    await page.getByRole('textbox', { name: 'Endpoint' }).fill(RUSTFS.endpoint)
+    await page.getByRole('textbox', { name: 'Bucket' }).fill(RUSTFS.bucket)
+    await page.getByRole('textbox', { name: 'Access key' }).fill(RUSTFS.key)
+    await page.getByRole('textbox', { name: 'Secret key' }).fill(RUSTFS.key)
+    await page.getByRole('combobox', { name: 'Staging volume' }).selectOption('emptyDir')
+    await save.click()
+    await expect(page).toHaveURL(`/backupjobs/${NAMESPACE}/${job}`)
+    await expect(page.locator('[data-config-error]')).toHaveCount(0)
+    expect(configOf(job)).toMatch(/^s3:$/m)
   })
 })
 
