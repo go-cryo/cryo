@@ -30,7 +30,7 @@ RUN apk add --no-cache curl bzip2 && \
     install -m 0755 "restic_${RESTIC_VERSION}_linux_${TARGETARCH}" /usr/local/bin/restic
 
 
-FROM golang:1.26 AS build
+FROM golang:1.26.11 AS build
 
 ARG VERSION=development
 
