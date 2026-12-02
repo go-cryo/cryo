@@ -10,7 +10,8 @@ Cryo has three test layers, all runnable locally against a KIND cluster.
 
 ## Prerequisites
 
-`docker` or `podman`, `kind`, `kubectl`, `helm`, `go`, and `bun`. The container runtime needs a few GB
+`docker` or `podman`, `kind`, `kubectl`, `helm`, `go`, `bun`, and `restic` (the Go E2E suite runs the
+controller binary on the host, and the controller shells out to restic). The container runtime needs a few GB
 of free disk for the cluster, RustFS, and backup-job images. `hack/container-runtime.sh` picks docker
 when it is installed, podman otherwise (`CONTAINER_RUNTIME=podman` forces it); it also documents the
 podman socket workaround for macOS.

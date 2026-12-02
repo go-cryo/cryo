@@ -129,6 +129,19 @@ jobs:
       - name: Apply storage classes
         run: kubectl apply -f hack/storage-class.yml
 
+      # The controller binary shells out to restic, as in its image; same version as docker/controller.Dockerfile
+      - name: Install restic
+        env:
+          RESTIC_VERSION: 0.18.1
+        run: |
+          cd /tmp
+          curl -fLO "https://github.com/restic/restic/releases/download/v${RESTIC_VERSION}/restic_${RESTIC_VERSION}_linux_amd64.bz2"
+          curl -fLO "https://github.com/restic/restic/releases/download/v${RESTIC_VERSION}/SHA256SUMS"
+          grep " restic_${RESTIC_VERSION}_linux_amd64.bz2\$" SHA256SUMS | sha256sum -c -
+          bunzip2 "restic_${RESTIC_VERSION}_linux_amd64.bz2"
+          sudo install -m 0755 "restic_${RESTIC_VERSION}_linux_amd64" /usr/local/bin/restic
+          restic version
+
       - uses: extractions/setup-just@v3
       # The same recipe as locally (TCH-005): builds the controller with coverage, runs the suite against it
       - name: Run E2E tests
