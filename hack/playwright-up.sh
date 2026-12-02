@@ -98,7 +98,7 @@ kubectl create namespace "${ANONYMOUS_NAMESPACE}" >/dev/null
 sed -e "s/: cryo-ui$/: ${ANONYMOUS_NAMESPACE}/" -e '/AUTH_BASIC_ENABLED/{n;s/"true"/"false"/;}' \
   "${ROOT_DIR}/test/e2e/manifests/controller.yaml" | kubectl apply -f - >/dev/null
 kubectl create secret generic anonymous-host -n "${ANONYMOUS_NAMESPACE}" \
-  --from-literal=BASE_URL=s3:http://rustfs.${NAMESPACE}:9000/cryo-repo >/dev/null
+  --from-literal="BASE_URL=s3:http://rustfs.${NAMESPACE}:9000/cryo-repo" >/dev/null
 kubectl label secret anonymous-host -n "${ANONYMOUS_NAMESPACE}" go-cryo.github.com/repository-host=true >/dev/null
 kubectl rollout status -n "${ANONYMOUS_NAMESPACE}" deploy/cryo --timeout=180s
 
@@ -119,9 +119,15 @@ fi
 #
 # 5. Port-forward
 #
-if [ -f "${PF_PID_FILE}" ]; then kill "$(cat "${PF_PID_FILE}")" 2>/dev/null || true; sleep 1; fi
+if [ -f "${PF_PID_FILE}" ]; then kill "$(cat "${PF_PID_FILE}")" 2>/dev/null || true; fi
 # kubectl port-forward binds whichever of 127.0.0.1 and ::1 is free, so a busy port would send the suite elsewhere.
-if (exec 3<>"/dev/tcp/127.0.0.1/${PORT}") 2>/dev/null; then
+# The killed previous port-forward may take a moment to release it, so wait up to 15 s.
+port_busy() { (exec 3<>"/dev/tcp/127.0.0.1/${PORT}") 2>/dev/null; }
+for _ in $(seq 1 30); do
+  port_busy || break
+  sleep 0.5
+done
+if port_busy; then
   echo "Port ${PORT} is already in use on 127.0.0.1. Stop that process or run with PORT=<free port>." >&2
   exit 1
 fi
