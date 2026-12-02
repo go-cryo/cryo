@@ -283,6 +283,7 @@ func newRunFixture(t *testing.T, finalCondition batchv1.JobConditionType) *runFi
 	})
 	fixture.snapshots = dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
 		map[schema.GroupVersionResource]string{{Group: "snapshot.storage.k8s.io", Version: "v1", Resource: "volumesnapshots"}: "VolumeSnapshotList"})
+	serveSnapshotAPI(repositories.clientSet, true)
 	workloads, err := workload.New(&workload.Options{
 		ClientSet:       repositories.clientSet,
 		DynamicClient:   fixture.snapshots,

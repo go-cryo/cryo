@@ -32,9 +32,9 @@ func (s *BackupRunService) Run(ctx context.Context, namespace string) {
 	s.Recover(ctx, namespace)
 	ticker := time.NewTicker(cleanupInterval)
 	defer ticker.Stop()
-	cleaned := map[string]bool{} // namespace/run whose temporary PVC was deleted by this process
+	state := &cleanupState{cleaned: map[string]bool{}}
 	for {
-		s.cleanAbandonedClaims(ctx, namespace, cleaned, time.Now())
+		s.cleanAbandonedClaims(ctx, namespace, state, time.Now())
 		select {
 		case <-ctx.Done():
 			return
@@ -43,25 +43,62 @@ func (s *BackupRunService) Run(ctx context.Context, namespace string) {
 	}
 }
 
+// cleanupSkip is why a cleanup pass skips its work, recorded on its backup.cleanup event.
+type cleanupSkip string
+
+const (
+	cleanupSkipNone cleanupSkip = ""
+	// cleanupSkipNoSnapshotAPI: the cluster serves no VolumeSnapshots, so no pvc run left a temporary PVC.
+	cleanupSkipNoSnapshotAPI cleanupSkip = "snapshot_api_not_served"
+	// cleanupSkipSnapshotListForbidden: the cluster serves VolumeSnapshots, the role does not allow listing them.
+	cleanupSkipSnapshotListForbidden cleanupSkip = "snapshot_list_forbidden"
+)
+
+// snapshotListHint is the backup.hint of a pass whose VolumeSnapshot list the role forbids.
+const snapshotListHint = "grant list on volumesnapshots (snapshot.storage.k8s.io) for the pvc cleanup"
+
+// cleanupState is what the cleanup passes of one process keep between them.
+type cleanupState struct {
+	cleaned map[string]bool // namespace/run whose temporary PVC was deleted by this process
+	// snapshotAPIServed is set once discovery found the VolumeSnapshot API; until then each pass asks
+	// again (one discovery request), so installing the snapshot CRDs needs no restart.
+	snapshotAPIServed bool
+	skipped           cleanupSkip // why the previous pass skipped, so each skip is recorded once
+}
+
 // cleanAbandonedClaims is the unit of work backup.cleanup: it deletes the temporary PVC of every pvc run
 // that took its VolumeSnapshot before now minus abandonedAfter but has no worker Job and is not this
 // controller's active run, the PVC a run lost by a restart in its snapshot phase leaves behind; only a PVC
-// restored from that run's snapshot counts as one. Each run is cleaned once per process (cleaned); a
-// failed delete is tried again on the next pass. Its snapshot stays: it is one of the job's kept
-// snapshots, which the next successful run prunes.
-func (s *BackupRunService) cleanAbandonedClaims(ctx context.Context, namespace string, cleaned map[string]bool, now time.Time) {
+// restored from that run's snapshot counts as one. Each run is cleaned once per process (state.cleaned);
+// a failed delete is tried again on the next pass. Its snapshot stays: it is one of the job's kept
+// snapshots, which the next successful run prunes. A pass on a cluster without the VolumeSnapshot API,
+// or whose role may not list VolumeSnapshots, skips; the first pass of such a skip records it (not as
+// a failure), the passes after it emit no event until the skip ends or changes.
+func (s *BackupRunService) cleanAbandonedClaims(ctx context.Context, namespace string, state *cleanupState, now time.Time) {
 	we := wideevent.Begin(s.emitter, "backup.cleanup").String("backup.namespace", namespace)
-	defer we.Emit()
 	ctx = wideevent.NewContext(ctx, we)
-	abandoned, err := s.workloads.AbandonedSnapshotRuns(ctx, namespace, now.Add(-abandonedAfter))
+	abandoned, skip, err := s.abandonedSnapshotRuns(ctx, namespace, state, now)
+	if err == nil && skip != cleanupSkipNone && skip == state.skipped {
+		return // recorded by an earlier pass; the event is dropped
+	}
+	defer we.Emit()
 	if err != nil {
 		we.Failure(err)
+		return
+	}
+	state.skipped = skip
+	if skip != cleanupSkipNone {
+		we.String("backup.cleanup_skipped", string(skip))
+		if skip == cleanupSkipSnapshotListForbidden {
+			we.String("backup.hint", snapshotListHint)
+		}
+		we.Success()
 		return
 	}
 	deleted, failed, firstError := 0, 0, error(nil)
 	for _, run := range abandoned {
 		key := run.Namespace + "/" + run.Name
-		if active := s.runs.GetActive(run.Namespace, run.BackupJobName); cleaned[key] || (active != nil && active.Name == run.Name) {
+		if active := s.runs.GetActive(run.Namespace, run.BackupJobName); state.cleaned[key] || (active != nil && active.Name == run.Name) {
 			continue
 		}
 		claimDeleted, err := s.workloads.DeleteSnapshotClaim(ctx, run.Namespace, run.Name+"-tmp", run.Name+"-snap")
@@ -70,7 +107,7 @@ func (s *BackupRunService) cleanAbandonedClaims(ctx context.Context, namespace s
 			firstError = cmp.Or(firstError, err)
 			continue
 		}
-		cleaned[key] = true
+		state.cleaned[key] = true
 		if claimDeleted {
 			deleted++
 		}
@@ -81,6 +118,27 @@ func (s *BackupRunService) cleanAbandonedClaims(ctx context.Context, namespace s
 		return
 	}
 	we.Success()
+}
+
+// abandonedSnapshotRuns lists the pvc runs whose temporary PVC the pass deletes (AbandonedSnapshotRuns),
+// or answers why the pass skips: the cluster does not serve the VolumeSnapshot API, or the role does not
+// allow listing VolumeSnapshots.
+func (s *BackupRunService) abandonedSnapshotRuns(ctx context.Context, namespace string, state *cleanupState, now time.Time) ([]workload.SnapshotRun, cleanupSkip, error) {
+	if !state.snapshotAPIServed {
+		served, err := s.workloads.SnapshotAPIServed()
+		if err != nil {
+			return nil, cleanupSkipNone, err
+		}
+		if !served {
+			return nil, cleanupSkipNoSnapshotAPI, nil
+		}
+		state.snapshotAPIServed = true
+	}
+	abandoned, err := s.workloads.AbandonedSnapshotRuns(ctx, namespace, now.Add(-abandonedAfter))
+	if errors.Is(err, workload.ErrSnapshotListForbidden) {
+		return nil, cleanupSkipSnapshotListForbidden, nil
+	}
+	return abandoned, cleanupSkipNone, err
 }
 
 // Recover adopts the runs a controller left behind in namespace (empty is every namespace) when it

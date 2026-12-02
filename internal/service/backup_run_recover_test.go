@@ -16,6 +16,8 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	fakediscovery "k8s.io/client-go/discovery/fake"
+	"k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
 )
 
@@ -286,10 +288,10 @@ func TestCleanupDeletesTheTemporaryPVCOfARunLostInItsSnapshotPhase(t *testing.T)
 	for _, run := range runs {
 		fixture.add(t, restoredClaim(run))
 	}
-	cleaned := map[string]bool{}
+	state := &cleanupState{cleaned: map[string]bool{}}
 
-	fixture.service.cleanAbandonedClaims(ctx, "ops", cleaned, now)
-	fixture.service.cleanAbandonedClaims(ctx, "ops", cleaned, now)
+	fixture.service.cleanAbandonedClaims(ctx, "ops", state, now)
+	fixture.service.cleanAbandonedClaims(ctx, "ops", state, now)
 
 	for run, want := range map[string]bool{"lost": false, "done": true, "fresh": true, "active": true} {
 		if got := claimExists(t, fixture, runs[run]+"-tmp"); got != want {
@@ -319,7 +321,7 @@ func TestCleanupKeepsAPVCThatIsNotARunsTemporaryPVC(t *testing.T) {
 		Spec:       corev1.PersistentVolumeClaimSpec{DataSource: &corev1.TypedLocalObjectReference{Kind: "VolumeSnapshot", Name: "app-golden"}},
 	})
 
-	fixture.service.cleanAbandonedClaims(ctx, "ops", map[string]bool{}, now)
+	fixture.service.cleanAbandonedClaims(ctx, "ops", &cleanupState{cleaned: map[string]bool{}}, now)
 
 	if !claimExists(t, fixture, "production-tmp") || !claimExists(t, fixture, replaced+"-tmp") {
 		t.Error("the janitor deleted a PVC cryo did not create")
@@ -345,15 +347,154 @@ func TestCleanupRetriesAFailedDelete(t *testing.T) {
 		}
 		return false, nil, nil
 	})
-	cleaned := map[string]bool{}
+	state := &cleanupState{cleaned: map[string]bool{}}
 
-	fixture.service.cleanAbandonedClaims(ctx, "ops", cleaned, now)
+	fixture.service.cleanAbandonedClaims(ctx, "ops", state, now)
 	if fields := fixture.events.last(t); fields[wideevent.KeyOutcome] != wideevent.OutcomeFailure {
 		t.Errorf("event %v, want the failed delete as the pass's failure", fields)
 	}
-	fixture.service.cleanAbandonedClaims(ctx, "ops", cleaned, now)
+	fixture.service.cleanAbandonedClaims(ctx, "ops", state, now)
 	if claimExists(t, fixture, lost+"-tmp") {
 		t.Error("the second pass did not delete the PVC whose first delete failed")
+	}
+}
+
+// serveSnapshotAPI makes the discovery of clientSet answer snapshot.storage.k8s.io/v1 volumesnapshots as
+// served or not served.
+func serveSnapshotAPI(clientSet *fake.Clientset, served bool) {
+	discovery := clientSet.Discovery().(*fakediscovery.FakeDiscovery)
+	discovery.Resources = nil
+	if served {
+		discovery.Resources = []*metav1.APIResourceList{{
+			GroupVersion: "snapshot.storage.k8s.io/v1",
+			APIResources: []metav1.APIResource{{Name: "volumesnapshots", Namespaced: true, Kind: "VolumeSnapshot"}},
+		}}
+	}
+}
+
+// snapshotLists counts the VolumeSnapshot lists the fixture's dynamic client saw.
+func (f *runFixture) snapshotLists() int {
+	lists := 0
+	for _, action := range f.snapshots.Actions() {
+		if action.GetVerb() == "list" && action.GetResource().Resource == "volumesnapshots" {
+			lists++
+		}
+	}
+	return lists
+}
+
+// cleanupEvents returns the fields of the backup.cleanup events emitted so far.
+func (f *runFixture) cleanupEvents() []map[string]any {
+	f.events.mutex.Lock()
+	defer f.events.mutex.Unlock()
+	var events []map[string]any
+	for _, event := range f.events.events {
+		if fields := event.FieldsMap(); fields[wideevent.KeyName] == "backup.cleanup" {
+			events = append(events, fields)
+		}
+	}
+	return events
+}
+
+// A cluster without the VolumeSnapshot API has no pvc run to clean up: the janitor lists no
+// VolumeSnapshots (a role without a volumesnapshots rule answers that list 403), records the skip once,
+// not as a failure, and picks the cleanup up once the API is installed.
+func TestCleanupSkipsWithoutTheSnapshotAPI(t *testing.T) {
+	fixture := newRunFixture(t, batchv1.JobComplete)
+	serveSnapshotAPI(fixture.clientSet, false)
+	ctx := context.Background()
+	now := time.Now()
+	lost := "cryo-pvc-bucket-20261125-010000"
+	fixture.snapshot(t, lost, now.Add(-2*time.Hour))
+	fixture.add(t, restoredClaim(lost))
+	state := &cleanupState{cleaned: map[string]bool{}}
+
+	fixture.service.cleanAbandonedClaims(ctx, "ops", state, now)
+	fixture.service.cleanAbandonedClaims(ctx, "ops", state, now)
+
+	events := fixture.cleanupEvents()
+	if len(events) != 1 {
+		t.Fatalf("%d backup.cleanup events, want the skip recorded once: %v", len(events), events)
+	}
+	if events[0][wideevent.KeyOutcome] != wideevent.OutcomeSuccess || events[0]["backup"].(map[string]any)["cleanup_skipped"] != "snapshot_api_not_served" {
+		t.Errorf("event %v, want a success that names the missing snapshot API", events[0])
+	}
+	if lists := fixture.snapshotLists(); lists != 0 {
+		t.Errorf("%d VolumeSnapshot lists, want none without the API", lists)
+	}
+
+	serveSnapshotAPI(fixture.clientSet, true)
+	fixture.service.cleanAbandonedClaims(ctx, "ops", state, now)
+	if claimExists(t, fixture, lost+"-tmp") {
+		t.Error("the janitor did not clean up once the snapshot API was served")
+	}
+}
+
+// A served VolumeSnapshot API whose list the role forbids records a hint once instead of a failure on
+// every pass, and the cleanup works once the permission is granted.
+func TestCleanupHintsAtAForbiddenSnapshotList(t *testing.T) {
+	fixture := newRunFixture(t, batchv1.JobComplete)
+	ctx := context.Background()
+	now := time.Now()
+	lost := "cryo-pvc-bucket-20261125-010000"
+	fixture.snapshot(t, lost, now.Add(-2*time.Hour))
+	fixture.add(t, restoredClaim(lost))
+	forbidden := true
+	fixture.snapshots.PrependReactor("list", "volumesnapshots", func(k8stesting.Action) (bool, runtime.Object, error) {
+		if forbidden {
+			return true, nil, apierrors.NewForbidden(schema.GroupResource{Group: "snapshot.storage.k8s.io", Resource: "volumesnapshots"}, "", errors.New("RBAC: access denied"))
+		}
+		return false, nil, nil
+	})
+	state := &cleanupState{cleaned: map[string]bool{}}
+
+	fixture.service.cleanAbandonedClaims(ctx, "ops", state, now)
+	fixture.service.cleanAbandonedClaims(ctx, "ops", state, now)
+
+	events := fixture.cleanupEvents()
+	if len(events) != 1 {
+		t.Fatalf("%d backup.cleanup events, want the hint recorded once: %v", len(events), events)
+	}
+	backup := events[0]["backup"].(map[string]any)
+	if events[0][wideevent.KeyOutcome] != wideevent.OutcomeSuccess || backup["cleanup_skipped"] != "snapshot_list_forbidden" || backup["hint"] != snapshotListHint {
+		t.Errorf("event %v, want a success with the missing permission as its hint", events[0])
+	}
+
+	forbidden = false
+	fixture.service.cleanAbandonedClaims(ctx, "ops", state, now)
+	if claimExists(t, fixture, lost+"-tmp") {
+		t.Error("the janitor did not clean up once the list was allowed")
+	}
+}
+
+// With the API served and the list allowed, every pass records its outcome and asks discovery only once.
+func TestCleanupWithTheSnapshotAPIServedAndAllowed(t *testing.T) {
+	fixture := newRunFixture(t, batchv1.JobComplete)
+	ctx := context.Background()
+	now := time.Now()
+	state := &cleanupState{cleaned: map[string]bool{}}
+
+	fixture.service.cleanAbandonedClaims(ctx, "ops", state, now)
+	fixture.service.cleanAbandonedClaims(ctx, "ops", state, now)
+
+	events := fixture.cleanupEvents()
+	if len(events) != 2 {
+		t.Fatalf("%d backup.cleanup events, want one per pass", len(events))
+	}
+	for _, event := range events {
+		backup := event["backup"].(map[string]any)
+		if _, skipped := backup["cleanup_skipped"]; skipped || event[wideevent.KeyOutcome] != wideevent.OutcomeSuccess || backup["abandoned_claims"] != 0 {
+			t.Errorf("event %v, want a success without a skip", event)
+		}
+	}
+	discoveries := 0
+	for _, action := range fixture.clientSet.Actions() {
+		if action.GetVerb() == "get" && action.GetResource().Resource == "resource" { // the fake discovery's action
+			discoveries++
+		}
+	}
+	if discoveries != 1 || fixture.snapshotLists() != 2 {
+		t.Errorf("%d discoveries and %d VolumeSnapshot lists, want 1 and 2: a served API is not asked again", discoveries, fixture.snapshotLists())
 	}
 }
 

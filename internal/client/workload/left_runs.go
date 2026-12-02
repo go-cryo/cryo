@@ -2,7 +2,9 @@ package workload
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -97,15 +99,37 @@ type SnapshotRun struct {
 	BackupJobName string
 }
 
+// ErrSnapshotListForbidden is the error of a VolumeSnapshot list the controller's role does not allow.
+var ErrSnapshotListForbidden = errors.New("the controller's role lacks list on volumesnapshots")
+
+// SnapshotAPIServed reports whether the cluster serves snapshot.storage.k8s.io/v1 volumesnapshots, by
+// discovery, which every authenticated client may read. A list cannot tell: authorization comes first, so
+// without a volumesnapshots rule in the role a cluster without the API answers it 403, not 404.
+func (c *Client) SnapshotAPIServed() (bool, error) {
+	resources, err := c.clientSet.Discovery().ServerResourcesForGroupVersion(volumeSnapshotResource.GroupVersion().String())
+	if apierrors.IsNotFound(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("discovering the volume snapshot API: %w", err)
+	}
+	return slices.ContainsFunc(resources.APIResources, func(resource metav1.APIResource) bool {
+		return resource.Name == volumeSnapshotResource.Resource
+	}), nil
+}
+
 // AbandonedSnapshotRuns lists the pvc runs of namespace (empty is every namespace) whose VolumeSnapshot
 // was taken before cutoff and that have no worker Job: a controller stopped while the run restored its
 // snapshot, before the worker Job existed, so nothing deletes the run's temporary PVC. The snapshots of
 // runs whose Job the TTL removed are listed too; their temporary PVCs are gone already. A cluster
-// without the VolumeSnapshot API has none.
+// without the VolumeSnapshot API has none; a list the role forbids is ErrSnapshotListForbidden.
 func (c *Client) AbandonedSnapshotRuns(ctx context.Context, namespace string, cutoff time.Time) ([]SnapshotRun, error) {
 	snapshots, err := c.dynamicClient.Resource(volumeSnapshotResource).Namespace(namespace).List(ctx, metav1.ListOptions{LabelSelector: cryokubernetes.LabelBackupJob})
 	if apierrors.IsNotFound(err) {
 		return nil, nil
+	}
+	if apierrors.IsForbidden(err) {
+		return nil, fmt.Errorf("listing the volume snapshots: %w: %w", ErrSnapshotListForbidden, err)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("listing the volume snapshots: %w", err)
