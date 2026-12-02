@@ -1,0 +1,95 @@
+# govengers/standards profile (README "Profiles"). Every exception names the rule and why.
+profile: service
+exceptions:
+  - rule: DAT-002
+    reason: >-
+      cryo has no database: its state is Kubernetes objects (Secrets, ConfigMaps, batch Jobs) that operators manage
+      through GitOps; the repository layer talks to the Kubernetes API, invariants are enforced by Kubernetes
+      (unique names) and by the service layer
+  - rule: DAT-005
+    reason: >-
+      cryo has no database: its state is Kubernetes objects (Secrets, ConfigMaps, batch Jobs) that operators manage
+      through GitOps; the repository layer talks to the Kubernetes API, invariants are enforced by Kubernetes
+      (unique names) and by the service layer
+  - rule: DAT-006
+    reason: >-
+      cryo has no database: its state is Kubernetes objects (Secrets, ConfigMaps, batch Jobs) that operators manage
+      through GitOps; the repository layer talks to the Kubernetes API, invariants are enforced by Kubernetes
+      (unique names) and by the service layer
+  - rule: DAT-007
+    reason: >-
+      cryo has no database: its state is Kubernetes objects (Secrets, ConfigMaps, batch Jobs) that operators manage
+      through GitOps; the repository layer talks to the Kubernetes API, invariants are enforced by Kubernetes
+      (unique names) and by the service layer
+  - rule: DAT-015
+    reason: >-
+      cryo has no database: its state is Kubernetes objects (Secrets, ConfigMaps, batch Jobs) that operators manage
+      through GitOps; the repository layer talks to the Kubernetes API, invariants are enforced by Kubernetes
+      (unique names) and by the service layer
+  - rule: DAT-016
+    reason: >-
+      cryo has no database: its state is Kubernetes objects (Secrets, ConfigMaps, batch Jobs) that operators manage
+      through GitOps; the repository layer talks to the Kubernetes API, invariants are enforced by Kubernetes
+      (unique names) and by the service layer
+  - rule: DAT-009
+    reason: >-
+      lists are label-selected objects of the watched namespace (tens of items); livewire typed lists carry no
+      paging or sort, the UI sorts client side
+  - rule: API-006
+    reason: >-
+      lists are label-selected objects of the watched namespace (tens of items); livewire typed lists carry no
+      paging or sort, the UI sorts client side
+  - rule: API-007
+    reason: >-
+      lists are label-selected objects of the watched namespace (tens of items); livewire typed lists carry no
+      paging or sort, the UI sorts client side
+  - rule: INT-001
+    reason: >-
+      the Kubernetes API has no transactions; every mutation is recorded on its wide event (livewire outcome:
+      mutation, target, actor, status) and in the Kubernetes API audit log
+  - rule: INT-002
+    reason: >-
+      the Kubernetes API has no transactions; every mutation is recorded on its wide event (livewire outcome:
+      mutation, target, actor, status) and in the Kubernetes API audit log
+  - rule: JOB-001
+    reason: >-
+      govengers/jobs needs PostgreSQL; durable backup work runs as Kubernetes Jobs, the recurring schedule is
+      robfig/cron in the single controller replica
+  - rule: JOB-002
+    reason: >-
+      govengers/jobs needs PostgreSQL; durable backup work runs as Kubernetes Jobs, the recurring schedule is
+      robfig/cron in the single controller replica
+  - rule: JOB-009
+    reason: >-
+      govengers/jobs needs PostgreSQL; durable backup work runs as Kubernetes Jobs, the recurring schedule is
+      robfig/cron in the single controller replica
+  - rule: MAIL-001
+    reason: >-
+      (rules/service/mail.md on standards main, released after v1.3.1) alert mails are short plain-text
+      operator notices sent through govengers/mail's SMTP transport, not compiled MJML templates
+  - rule: MAIL-002
+    reason: >-
+      (rules/service/mail.md on standards main, released after v1.3.1) there is no job store to enqueue a
+      mail in (JOB-001 is waived) and no transaction an alert follows; a failed alert send is recorded on
+      its wide event
+  - rule: DEP-003
+    reason: >-
+      the worker images run as root: whether a non-root worker can write its staging PVC depends on the CSI
+      driver applying fsGroup, which some drivers do not, so the worker Job runs them as uid 0 without
+      capabilities (seccomp RuntimeDefault, no privilege escalation, no service account token); the pvc worker
+      keeps only CAP_DAC_OVERRIDE to read the PVC's files of every owner on a read-only mount
+      (CAP_DAC_READ_SEARCH would fit, but Pod Security baseline refuses it); cryo-psql keeps the Ubuntu
+      runtime because only PGDG ships the newest pg_dump, and pg_dump refuses a newer server
+  - rule: TST-002
+    reason: >-
+      the real store is a Kubernetes API: unit tests use client-go's fake clientset, the e2e suite runs against KIND
+  - rule: TST-016
+    reason: >-
+      the real store is a Kubernetes API: unit tests use client-go's fake clientset, the e2e suite runs against KIND
+  - rule: CFG-003
+    reason: >-
+      owner decision (fix round F2.1, 25.11.2026): an invalid OIDC configuration (OIDC_ISSUER, OIDC_CLIENT_ID,
+      OIDC_CLIENT_SECRET, OIDC_REDIRECT_URI and the rest) must not stop the controller, since the backups never
+      depend on the login; with AUTH_OIDC_ENABLED=true the values default to empty, the OIDC login stays off
+      until a restart with a fixed configuration, /auth/info names the variable in oidcDisabledReason and the
+      oidc.discovery event records it, while the password login keeps working

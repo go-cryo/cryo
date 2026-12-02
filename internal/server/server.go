@@ -1,259 +1,158 @@
+// Package server builds cryo's HTTP side: the gin router with its recovery, the request's wide event
+// and metrics, the probes, the version, the login routes, the livewire API behind the authentication,
+// the socket and the embedded UI last; and Run, which serves it until shutdown.
 package server
 
 import (
-	"context"
+	"errors"
 	"fmt"
 	"net/http"
-	"strings"
+	"slices"
 	"time"
 
-	"github.com/gin-contrib/cors"
 	"github.com/gin-gonic/gin"
-	"github.com/go-cryo/cryo/internal/auth"
-	"github.com/go-cryo/cryo/internal/backupjob"
-	"github.com/go-cryo/cryo/internal/event"
-	"github.com/go-cryo/cryo/internal/executor"
-	"github.com/go-cryo/cryo/internal/repository"
-	"github.com/go-cryo/cryo/internal/repositoryhost"
-	"github.com/go-cryo/cryo/internal/restic"
-	"github.com/go-cryo/cryo/internal/scheduler"
-	"github.com/go-cryo/cryo/internal/settings"
+	"github.com/govengers/auth"
+	authginadapter "github.com/govengers/auth/ginadapter"
+	"github.com/govengers/livewire"
+	"github.com/govengers/livewire/ginadapter"
+	telemetrygin "github.com/govengers/telemetry/ginadapter"
+	"github.com/govengers/telemetry/health"
+	wideevent "github.com/govengers/wide-event-logger"
+	wideeventgin "github.com/govengers/wide-event-logger/ginadapter"
+	"github.com/prometheus/client_golang/prometheus"
+
 	"github.com/go-cryo/cryo/internal/web"
-	"github.com/rs/zerolog/log"
 )
 
-type ServerOptions struct {
-	ServiceVersion     string
-	DevMode            bool
-	Port               int
-	ApiBaseUrl         string
-	StaticHosting      bool
-	UiProxyUrl         string
-	AccessLogs         []string
-	HealthEndpoint     string
-	HostProvider       repositoryhost.Provider
-	RepositoryProvider repository.Provider
-	ResticService      *restic.Service
-	BackupJobProvider  backupjob.Provider
-	Scheduler          *scheduler.Scheduler
-	RunStore           *executor.RunStore
-	SettingsProvider   settings.Provider
-	BasicAuthHandler   *auth.BasicAuthHandler
-	OidcHandler        *auth.OIDCHandler
+// socketRoute is the live socket below the API's base path.
+const socketRoute = "/socket"
+
+// longReads are the API routes that run restic, which takes minutes on a large repository: they lift
+// the server's WriteTimeout.
+var longReads = []string{
+	"/repositories/:namespace/:name/check",
+	"/repositories/:namespace/:name/snapshots",
+	"/repositories/:namespace/:name/snapshots/:snapshotId/browse",
 }
 
+// Authentication serves the login routes and guards the API.
+type Authentication interface {
+	// Routes are the plain HTTP routes of the logins, mounted on the root.
+	Routes() []auth.Route
+	// Middleware puts the request's identity into its context or answers 401.
+	Middleware(next http.Handler) http.Handler
+}
+
+// Options configures New.
+type Options struct {
+	ServiceVersion    string
+	DevMode           bool
+	Port              int
+	HealthEndpoint    string                // the legacy liveness alias below the API's base path, e.g. /health
+	Emitter           wideevent.Emitter     // receives the wide event of every request; required
+	LogUIRequests     bool                  // keeps the events of UI asset requests (ACCESS_LOGS=ui)
+	DrainDelay        time.Duration         // between the end of Run's context and the shutdown
+	Health            *health.Health        // liveness and readiness probes; required
+	MetricsRegisterer prometheus.Registerer // receives the request metrics; required
+	Engine            *livewire.Engine      // the API; required
+	Authentication    Authentication        // required
+}
+
+// Server is the router and the HTTP server that serves it.
 type Server struct {
-	Options            *ServerOptions
-	Engine             *gin.Engine
-	HttpServer         *http.Server
-	HostProvider       repositoryhost.Provider
-	RepositoryProvider repository.Provider
-	ResticService      *restic.Service
-	BackupJobProvider  backupjob.Provider
-	Scheduler          *scheduler.Scheduler
-	RunStore           *executor.RunStore
-	SettingsProvider   settings.Provider
-	BasicAuthHandler   *auth.BasicAuthHandler
-	OidcHandler        *auth.OIDCHandler
+	Engine     *gin.Engine
+	httpServer *http.Server
+	health     *health.Health // set draining when Run's context ends
+	drainDelay time.Duration
 }
 
-func NewServer(options *ServerOptions) (*Server, error) {
-	if options == nil {
-		return nil, fmt.Errorf("server options cannot be nil")
+// New builds the router with every route, in this order: the probes (no authentication, no
+// events), the version, the login routes, the API behind the authentication, the socket outside it
+// (its identity comes from the engine, a gone one closes 4401) and the UI for every other path.
+func New(options *Options) (*Server, error) {
+	if options == nil || options.Emitter == nil || options.Health == nil || options.MetricsRegisterer == nil || options.Engine == nil || options.Authentication == nil {
+		return nil, errors.New("server: options with Emitter, Health, MetricsRegisterer, Engine and Authentication are required")
 	}
-
-	server := &Server{
-		Options:            options,
-		HostProvider:       options.HostProvider,
-		RepositoryProvider: options.RepositoryProvider,
-		ResticService:      options.ResticService,
-		BackupJobProvider:  options.BackupJobProvider,
-		Scheduler:          options.Scheduler,
-		RunStore:           options.RunStore,
-		SettingsProvider:   options.SettingsProvider,
-		BasicAuthHandler:   options.BasicAuthHandler,
-		OidcHandler:        options.OidcHandler,
-	}
-
-	if !server.Options.DevMode {
-		log.Info().Msg("Running Gin in production mode")
+	if !options.DevMode {
 		gin.SetMode(gin.ReleaseMode)
 	}
-
-	engine := gin.New()
-
-	server.Engine = engine
-	server.Engine.Use(gin.Recovery(), server.zeroLogger())
-	server.HttpServer = &http.Server{
-		Addr:    fmt.Sprintf(":%d", options.Port),
-		Handler: engine,
+	basePath := options.Engine.Registry().BasePath()
+	wideEvents, err := wideeventgin.NewMiddleware(wideEventOptions(options))
+	if err != nil {
+		return nil, fmt.Errorf("create wide event middleware: %w", err)
+	}
+	requestMetrics, err := telemetrygin.NewMetricsMiddleware(metricsOptions(options))
+	if err != nil {
+		return nil, fmt.Errorf("create request metrics middleware: %w", err)
 	}
 
-	if server.Options.DevMode {
-		log.Info().Msg("Running Gin in development mode")
-		log.Warn().Msg("CORS is enabled for all origins")
-		config := cors.DefaultConfig()
-		config.AllowHeaders = []string{"Authorization", "Content-Type", "X-Requested-With", "X-PINGOTHER", "X-File-Name", "Cache-Control"}
-		config.AllowOrigins = []string{"http://localhost:8080", "http://localhost:9000"}
-		config.AllowCredentials = true
-		server.Engine.Use(cors.New(config))
+	router := gin.New()
+	router.Use(recovery(), securityHeaders, wideEvents, requestMetrics)
+	telemetrygin.RegisterHealthRoutes(router, options.Health)
+	router.GET(legacyHealthRoute(options), func(ginContext *gin.Context) {
+		ginContext.JSON(http.StatusOK, gin.H{"status": "ok"})
+	})
+	router.GET(basePath+"/version", func(ginContext *gin.Context) {
+		ginContext.JSON(http.StatusOK, gin.H{"version": options.ServiceVersion})
+	})
+	authginadapter.RegisterRoutes(router, options.Authentication.Routes())
+
+	api := router.Group("", refuseCrossSite, authginadapter.Middleware(options.Authentication.Middleware), liftWriteDeadline(basePath))
+	if err := ginadapter.RegisterRoutes(api, &ginadapter.Options{Engine: options.Engine}); err != nil {
+		return nil, fmt.Errorf("register API routes: %w", err)
 	}
-
-	return server, nil
-}
-
-func (s *Server) RegisterRoutes() error {
-	// Public routes — always accessible without auth
-	s.registerHealthRoute()
-	s.registerVersionRoute()
-	s.registerAuthInfoRoute()
-
-	// Apply combined auth middleware — protects /api/* routes only
-	s.Engine.Use(s.combinedAuth())
-
-	// Protected API routes
-	apiGroup := s.Engine.Group(s.Options.ApiBaseUrl)
-
-	// Session probe used by the SPA router guard. It sits behind combinedAuth,
-	// so it returns 200 for any valid session (BasicAuth or OIDC) and 401
-	// otherwise — unlike /auth/me, which only the BasicAuth handler serves.
-	s.registerAuthSessionRoute(apiGroup)
-
-	if s.HostProvider != nil {
-		s.registerHostRoutes(apiGroup)
-	}
-	if s.RepositoryProvider != nil {
-		s.registerRepositoryRoutes(apiGroup)
-	}
-	if s.BackupJobProvider != nil {
-		s.registerBackupJobRoutes(apiGroup)
-	}
-	if s.SettingsProvider != nil {
-		s.registerSettingsRoutes(apiGroup)
-	}
-
-	// WebSocket
-	event.RegisterWebsocketManager(&event.WebsocketOptions{
-		ApiBaseUrl: s.Options.ApiBaseUrl,
-		Engine:     s.Engine,
+	socket := ginadapter.SocketHandler(options.Engine)
+	router.GET(basePath+socketRoute, func(ginContext *gin.Context) {
+		// The socket's units of work get events of their own (StartUnit), so nothing writes to the
+		// upgrade's event after it was emitted (LOG-008).
+		ginContext.Request = ginContext.Request.WithContext(wideevent.NewContext(ginContext.Request.Context(), nil))
+		socket(ginContext)
 	})
 
-	// UI hosting — must be last (catch-all, no auth middleware)
-	web.RegisterUI(s.Engine, s.Options.DevMode, s.Options.StaticHosting, s.Options.UiProxyUrl)
-
-	return nil
+	web.RegisterUI(router, options.DevMode)
+	return &Server{Engine: router, httpServer: newHTTPServer(options.Port, router), health: options.Health, drainDelay: options.DrainDelay}, nil
 }
 
-// combinedAuth returns a middleware that protects /api/* routes by checking
-// BasicAuth and OIDC sessions in sequence. Non-API paths (UI) are always
-// allowed through so the SPA can load. Public API endpoints are whitelisted.
-func (s *Server) combinedAuth() gin.HandlerFunc {
-	oidcEnabled := s.OidcHandler != nil
-	basicAuthEnabled := s.BasicAuthHandler != nil
+// contentSecurityPolicy admits only the UI's own files: the built UI has no inline script or style
+// attribute, the socket is same-origin ('self' covers ws and wss), and no other site may frame it.
+const contentSecurityPolicy = "default-src 'self'; base-uri 'self'; object-src 'none'; form-action 'self'; frame-ancestors 'none'"
 
-	if !oidcEnabled && !basicAuthEnabled {
-		return func(c *gin.Context) { c.Next() }
+// securityHeaders sets the browser hardening on every answer, the UI's and the API's.
+func securityHeaders(ginContext *gin.Context) {
+	header := ginContext.Writer.Header()
+	header.Set("Content-Security-Policy", contentSecurityPolicy)
+	header.Set("X-Frame-Options", "DENY") // frame-ancestors for browsers without CSP level 2
+	header.Set("X-Content-Type-Options", "nosniff")
+	header.Set("Referrer-Policy", "same-origin")
+	ginContext.Next()
+}
+
+// refuseCrossSite answers an API request a browser marks as sent by another site with 403: a top-level
+// navigation from a foreign page carries the session cookie (SameSite Lax), and the API's GETs run restic.
+// Clients that are no browser send no Sec-Fetch-Site and pass. The socket checks its Origin itself.
+func refuseCrossSite(ginContext *gin.Context) {
+	if ginContext.GetHeader("Sec-Fetch-Site") == "cross-site" {
+		ginContext.AbortWithStatusJSON(http.StatusForbidden, livewire.ErrorBody{Code: livewire.CodeForbidden, Message: "cross-site requests are refused"})
+		return
 	}
+	ginContext.Next()
+}
 
-	publicPaths := []string{
-		s.Options.HealthEndpoint,
-		s.Options.ApiBaseUrl + s.Options.HealthEndpoint,
-		s.Options.ApiBaseUrl + "/version",
-		s.Options.ApiBaseUrl + "/auth/info",
-		s.Options.ApiBaseUrl + "/auth/login",
-		s.Options.ApiBaseUrl + "/auth/logout",
-		s.Options.ApiBaseUrl + "/auth/me",
+// liftWriteDeadline lifts the WriteTimeout for the long reads; every other route keeps it.
+func liftWriteDeadline(basePath string) gin.HandlerFunc {
+	routes := make([]string, 0, len(longReads))
+	for _, route := range longReads {
+		routes = append(routes, basePath+route)
 	}
-
-	apiPrefix := s.Options.ApiBaseUrl
-
-	return func(c *gin.Context) {
-		path := c.Request.URL.Path
-
-		// Skip non-API paths — UI routes are not protected server-side. Use the
-		// configured API base so a custom API_BASE_URL is still guarded.
-		if path != apiPrefix && !strings.HasPrefix(path, apiPrefix+"/") {
-			c.Next()
+	return func(ginContext *gin.Context) {
+		if slices.Contains(routes, ginContext.FullPath()) {
+			withoutWriteDeadline(ginContext)
 			return
 		}
-
-		// Public API endpoints that don't require authentication
-		for _, p := range publicPaths {
-			if path == p {
-				c.Next()
-				return
-			}
-		}
-
-		// 1. Try BasicAuth session
-		if basicAuthEnabled && s.BasicAuthHandler.CheckSession(c.Request) {
-			c.Next()
-			return
-		}
-
-		// 2. Try OIDC session
-		if oidcEnabled && s.OidcHandler.CheckSession(c.Request) {
-			c.Next()
-			return
-		}
-
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
-		c.Abort()
+		ginContext.Next()
 	}
 }
 
-func (s *Server) Run() error {
-	if err := s.HttpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-		return err
-	}
-	return nil
-}
-
-func (s *Server) Shutdown(ctx context.Context) {
-	s.HttpServer.Shutdown(ctx)
-}
-
-func (s *Server) accessLogEnabled(category string) bool {
-	for _, c := range s.Options.AccessLogs {
-		if strings.TrimSpace(c) == category {
-			return true
-		}
-	}
-	return false
-}
-
-func (s *Server) isAPIRequest(path string) bool {
-	return strings.HasPrefix(path, "/api/") || strings.HasPrefix(path, "/ws")
-}
-
-func (s *Server) zeroLogger() gin.HandlerFunc {
-	logAPI := s.accessLogEnabled("api")
-	logUI := s.accessLogEnabled("ui")
-
-	return func(c *gin.Context) {
-		start := time.Now()
-		path := c.Request.URL.Path
-		method := c.Request.Method
-
-		c.Next()
-
-		isAPI := s.isAPIRequest(path)
-		if isAPI && !logAPI {
-			return
-		}
-		if !isAPI && !logUI {
-			return
-		}
-
-		status := c.Writer.Status()
-		latency := time.Since(start)
-
-		log.Trace().
-			Str("method", method).
-			Str("path", path).
-			Int("status", status).
-			Str("client_ip", c.ClientIP()).
-			Str("latency", latency.String()).
-			Msg("http_request")
-	}
+func legacyHealthRoute(options *Options) string {
+	return options.Engine.Registry().BasePath() + options.HealthEndpoint
 }

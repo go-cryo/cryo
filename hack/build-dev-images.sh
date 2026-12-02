@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+#
+# Builds the backup-job images for amd64 and arm64 and pushes them as :development.
 set -euo pipefail
 
 REGISTRY="ghcr.io/go-cryo"
@@ -6,52 +8,38 @@ TAG="development"
 PLATFORMS="linux/amd64,linux/arm64"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
+# shellcheck source=hack/container-runtime.sh
+source "${SCRIPT_DIR}/container-runtime.sh"
 
-echo "Building development images for ${PLATFORMS}"
+echo "Building development images for ${PLATFORMS} with ${CONTAINER_RUNTIME}"
 echo "Registry: ${REGISTRY}"
 echo "Tag: ${TAG}"
 echo ""
 
-# Ensure buildx builder exists
-if ! docker buildx inspect cryo-builder >/dev/null 2>&1; then
-  echo "Creating buildx builder..."
-  docker buildx create --name cryo-builder --use
-else
-  docker buildx use cryo-builder
+if [ "${CONTAINER_RUNTIME}" = "docker" ]; then
+  if ! docker buildx inspect cryo-builder >/dev/null 2>&1; then
+    echo "Creating buildx builder..."
+    docker buildx create --name cryo-builder --use
+  else
+    docker buildx use cryo-builder
+  fi
 fi
 
-# echo "==> Building controller"
-# docker buildx build \
-#   --platform "${PLATFORMS}" \
-#   --build-arg VERSION="${TAG}" \
-#   -f "${ROOT_DIR}/docker/controller.Dockerfile" \
-#   -t "${REGISTRY}/cryo:${TAG}" \
-#   --push \
-#   "${ROOT_DIR}"
+# build_and_push <dockerfile> <image> <context>
+build_and_push() {
+  if [ "${CONTAINER_RUNTIME}" = "podman" ]; then
+    podman manifest rm "$2" >/dev/null 2>&1 || true
+    podman build --platform "${PLATFORMS}" --manifest "$2" -f "$1" "$3"
+    podman manifest push --all "$2" "docker://$2"
+  else
+    docker buildx build --platform "${PLATFORMS}" -f "$1" -t "$2" --push "$3"
+  fi
+}
 
-echo "==> Building psql"
-docker buildx build \
-  --platform "${PLATFORMS}" \
-  -f "${ROOT_DIR}/docker/psql.Dockerfile" \
-  -t "${REGISTRY}/cryo-psql:${TAG}" \
-  --push \
-  "${ROOT_DIR}/hack/backup"
-
-echo "==> Building s3"
-docker buildx build \
-  --platform "${PLATFORMS}" \
-  -f "${ROOT_DIR}/docker/s3.Dockerfile" \
-  -t "${REGISTRY}/cryo-s3:${TAG}" \
-  --push \
-  "${ROOT_DIR}/hack/backup"
-
-echo "==> Building pvc"
-docker buildx build \
-  --platform "${PLATFORMS}" \
-  -f "${ROOT_DIR}/docker/pvc.Dockerfile" \
-  -t "${REGISTRY}/cryo-pvc:${TAG}" \
-  --push \
-  "${ROOT_DIR}/hack/backup"
+for img in psql s3 pvc; do
+  echo "==> Building ${img}"
+  build_and_push "${ROOT_DIR}/docker/${img}.Dockerfile" "${REGISTRY}/cryo-${img}:${TAG}" "${ROOT_DIR}/hack/backup"
+done
 
 echo ""
 echo "All development images pushed to ${REGISTRY} with tag ${TAG}"

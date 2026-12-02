@@ -2,11 +2,9 @@ package web
 
 import (
 	"embed"
-	"io"
 	"io/fs"
 	"net/http"
-	"net/http/httputil"
-	"net/url"
+	"path"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -16,97 +14,71 @@ import (
 //go:embed all:html
 var webRoot embed.FS
 
-func RegisterUI(engine *gin.Engine, devMode bool, staticHosting bool, uiProxyUrl string) error {
-	if staticHosting {
-		log.Info().Msg("Hosting embedded static files for UI")
-		if !devMode {
-			log.Info().Msg("Setting up cache control middleware")
-			engine.Use(CacheControlMiddleware)
-		}
-		engine.Use(GetEmbeddedFileHandler())
-	} else if uiProxyUrl != "" {
-		log.Info().Msg("Setting up reverse proxy for UI")
-		engine.Use(GetProxyHandler(uiProxyUrl))
-	}
-	return nil
-}
-
-func GetEmbeddedFileHandler() gin.HandlerFunc {
-	sub, err := fs.Sub(webRoot, "html")
+// RegisterUI serves the embedded UI for every path no route matched. In development the UI dev server
+// runs in front and proxies the API to this server (DEP-001).
+func RegisterUI(engine *gin.Engine, devMode bool) {
+	htmlFiles, err := fs.Sub(webRoot, "html")
 	if err != nil {
 		log.Panic().Err(err).Msg("error getting subdirectory for webRoot")
 	}
-
-	readFile := func(path string) ([]byte, error) {
-		path = strings.TrimPrefix(path, "/")
-		file, err := sub.Open(path)
-		if err != nil {
-			return nil, err
-		}
-		data, err := io.ReadAll(file)
-		if err != nil {
-			return nil, err
-		}
-		return data, nil
+	fileCacheControl := "public, max-age=86400" // the assets' names carry their hash
+	if devMode {
+		fileCacheControl = ""
 	}
-
-	indexFileData, err := readFile("index.html")
+	handler, err := newHandler(htmlFiles, fileCacheControl)
 	if err != nil {
 		log.Panic().Err(err).Msg("error reading index.html")
 	}
-
-	return gin.HandlerFunc(func(c *gin.Context) {
-		// Skip API, websocket, and auth routes
-		if strings.HasPrefix(c.Request.URL.Path, "/api/") || strings.HasPrefix(c.Request.URL.Path, "/ws") || strings.HasPrefix(c.Request.URL.Path, "/auth/") {
-			c.Next()
-			return
-		}
-
-		_, err := readFile(c.Request.URL.Path)
-		if err != nil {
-			log.Trace().Msgf("'%s' not found as file, serving '/index.html", c.Request.URL.Path)
-			c.Data(http.StatusOK, "text/html", indexFileData)
-			c.Done()
-			return
-		}
-
-		http.FileServer(http.FS(sub)).ServeHTTP(c.Writer, c.Request)
-		c.Done()
-	})
+	engine.Use(handler)
 }
 
-func GetProxyHandler(uiProxyUrl string) gin.HandlerFunc {
-	proxyUrl, err := url.Parse(uiProxyUrl)
+// newHandler serves the files of root, the app shell (index.html) for the app's routes and 404 for a
+// missing asset: a path under /assets/ or a top-level path with an extension (DEP-001). The app's routes
+// are extensionless at the top level, deeper segments are object names and may contain dots. A file
+// answers with fileCacheControl as its Cache-Control header; empty sets none.
+func newHandler(root fs.FS, fileCacheControl string) (gin.HandlerFunc, error) {
+	indexFile, err := fs.ReadFile(root, "index.html")
 	if err != nil {
-		log.Panic().Err(err).Msgf("unable to parse target url '%s'", uiProxyUrl)
+		return nil, err
 	}
-	proxy := httputil.NewSingleHostReverseProxy(proxyUrl)
+	fileServer := http.FileServer(http.FS(root))
 
-	// Remove Content-Length to avoid mismatch issues with Gin's response writer.
-	// This forces chunked transfer encoding instead.
-	proxy.ModifyResponse = func(resp *http.Response) error {
-		resp.Header.Del("Content-Length")
-		return nil
-	}
-
-	// Custom error handler to prevent Gin from writing error responses
-	// after the proxy has already started writing
-	proxy.ErrorHandler = func(rw http.ResponseWriter, req *http.Request, err error) {
-		log.Debug().Err(err).Str("path", req.URL.Path).Msg("reverse proxy error")
-	}
-
-	return func(c *gin.Context) {
-		// Skip API, websocket, and auth routes
-		if strings.HasPrefix(c.Request.URL.Path, "/api/") || strings.HasPrefix(c.Request.URL.Path, "/ws") || strings.HasPrefix(c.Request.URL.Path, "/auth/") {
-			c.Next()
+	return func(ginContext *gin.Context) {
+		requestPath := ginContext.Request.URL.Path
+		// The API (socket included) and the auth routes answer their own 404
+		if strings.HasPrefix(requestPath, "/api/") || strings.HasPrefix(requestPath, "/auth/") {
+			ginContext.Next()
 			return
 		}
-		proxy.ServeHTTP(c.Writer, c.Request)
-		c.Abort()
-	}
+
+		if servesFile(root, requestPath) {
+			if fileCacheControl != "" {
+				ginContext.Header("Cache-Control", fileCacheControl)
+			}
+			fileServer.ServeHTTP(ginContext.Writer, ginContext.Request)
+			ginContext.Abort()
+			return
+		}
+
+		missingAsset := strings.HasPrefix(requestPath, "/assets/") || (strings.Count(requestPath, "/") == 1 && path.Ext(requestPath) != "")
+		if missingAsset && requestPath != "/index.html" {
+			ginContext.AbortWithStatus(http.StatusNotFound)
+			return
+		}
+
+		// The shell names the hashed assets of the running version: never cached, so an upgrade shows at once
+		ginContext.Header("Cache-Control", "no-cache")
+		ginContext.Data(http.StatusOK, "text/html; charset=utf-8", indexFile)
+		ginContext.Abort()
+	}, nil
 }
 
-func CacheControlMiddleware(c *gin.Context) {
-	c.Writer.Header().Set("Cache-Control", "public, max-age=86400")
-	c.Next()
+// servesFile reports whether requestPath is a file of root other than the shell, which every app route
+// answers with.
+func servesFile(root fs.FS, requestPath string) bool {
+	if requestPath == "/index.html" {
+		return false
+	}
+	info, err := fs.Stat(root, strings.TrimPrefix(requestPath, "/"))
+	return err == nil && !info.IsDir()
 }

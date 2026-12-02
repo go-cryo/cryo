@@ -12,17 +12,64 @@ on:
   workflow_dispatch:
 
 jobs:
-  test:
+  # Each job runs the justfile recipe of the same gate, so `just check` is CI without a cluster.
+  lint:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - name: Run tests
-        run: go test -v -race -count=1 ./...
-      - name: Build controller
-        run: go build ./cmd/controller/
+      - uses: extractions/setup-just@v3
+      - name: Install golangci-lint
+        run: curl -sSfL https://raw.githubusercontent.com/golangci/golangci-lint/v2.15.0/install.sh | sh -s -- -b "$(go env GOPATH)/bin" v2.15.0
+      - name: go vet and golangci-lint
+        run: just lint
+
+  generate-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: extractions/setup-just@v3
+      - name: Generated clients and openapi.yaml are current
+        run: just generate-check
+
+  vulncheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: extractions/setup-just@v3
+      - name: govulncheck
+        run: just vulncheck
+
+  unit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: extractions/setup-just@v3
+      # The Go test cache (kept by setup-go) replays unchanged packages (TST-014); just test-all runs them uncached
+      - name: Unit tests with the coverage gate
+        run: just test
+
+  ui-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - uses: extractions/setup-just@v3
+      - name: Type-check, ui-lint, contrast, unit tests and build
+        run: just ui-check
 
   e2e:
     runs-on: ubuntu-latest
@@ -70,7 +117,7 @@ jobs:
       - name: Install CSI hostpath driver
         run: |
           git clone --branch v1.17.0 --depth 1 https://github.com/kubernetes-csi/csi-driver-host-path.git /tmp/csi-driver
-          DEPLOY_DIR="$(ls -d /tmp/csi-driver/deploy/kubernetes-* | sort | tail -1)"
+          DEPLOY_DIR="$(find /tmp/csi-driver/deploy -maxdepth 1 -name 'kubernetes-*' | sort | tail -1)"
           "${DEPLOY_DIR}/deploy.sh"
 
       - name: Wait for CSI driver ready
@@ -82,15 +129,39 @@ jobs:
       - name: Apply storage classes
         run: kubectl apply -f hack/storage-class.yml
 
+      # The controller binary shells out to restic, as in its image; same version as docker/controller.Dockerfile
+      - name: Install restic
+        env:
+          RESTIC_VERSION: 0.18.1
+        run: |
+          cd /tmp
+          curl -fLO "https://github.com/restic/restic/releases/download/v${RESTIC_VERSION}/restic_${RESTIC_VERSION}_linux_amd64.bz2"
+          curl -fLO "https://github.com/restic/restic/releases/download/v${RESTIC_VERSION}/SHA256SUMS"
+          grep " restic_${RESTIC_VERSION}_linux_amd64.bz2\$" SHA256SUMS | sha256sum -c -
+          bunzip2 "restic_${RESTIC_VERSION}_linux_amd64.bz2"
+          sudo install -m 0755 "restic_${RESTIC_VERSION}_linux_amd64" /usr/local/bin/restic
+          restic version
+
+      - uses: extractions/setup-just@v3
+      # The same recipe as locally (TCH-005): builds the controller with coverage, runs the suite against it
       - name: Run E2E tests
-        run: go test -v -tags=e2e -count=1 -timeout=15m ./test/e2e/...
+        run: just test-e2e
         env:
           CRYO_PSQL_IMAGE: localhost:5001/cryo-psql:test
           CRYO_S3_IMAGE: localhost:5001/cryo-s3:test
           CRYO_PVC_IMAGE: localhost:5001/cryo-pvc:test
 
-  # Playwright UI e2e: deploys the controller in-cluster with BasicAuth and
-  # drives the full backup lifecycle through the browser against RustFS.
+      - name: Upload controller logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-controller-logs
+          path: sandbox/e2e-build/*.log
+          if-no-files-found: ignore
+
+  # Playwright UI e2e: deploys the controller in-cluster with the password login
+  # (and a second one with every login off) and drives the UI journeys through
+  # the browser against RustFS (test/README.md).
   ui-e2e:
     runs-on: ubuntu-latest
     steps:
@@ -99,6 +170,9 @@ jobs:
         with:
           go-version-file: go.mod
       - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - uses: extractions/setup-just@v3
 
       - name: Create KIND cluster
         uses: helm/kind-action@v1.13.0 # pinned: v1.14.0 (kind 0.31/k8s 1.35) kubelet fails to boot on ubuntu-latest
@@ -108,7 +182,7 @@ jobs:
 
       # Registry + backup images (the UI flow only exercises S3, so skip CSI)
       - name: Local registry + backup images
-        run: SKIP_CSI=true ./hack/cluster-up.sh
+        run: SKIP_CSI=true just cluster-up
 
       - name: Install UI deps + browser
         working-directory: ui
@@ -116,18 +190,13 @@ jobs:
           bun install --frozen-lockfile
           ./node_modules/.bin/playwright install --with-deps chromium
 
-      - name: Bring up controller + RustFS
-        run: ./hack/playwright-up.sh
-
+      # The same recipe as locally (TCH-005): brings up the controller and RustFS, runs Playwright
       - name: Run Playwright tests
-        working-directory: ui
-        run: |
-          set -a; source .e2e-env; set +a
-          bun run test:e2e
+        run: just test-ui
 
       - name: Tear down stack
         if: always()
-        run: ./hack/playwright-down.sh
+        run: just test-ui-down
 
       - name: Upload Playwright report
         if: always()
@@ -145,34 +214,32 @@ jobs:
           fetch-depth: 0
       - name: Install gitleaks
         run: |
-          curl -sSfL https://github.com/gitleaks/gitleaks/releases/download/v8.30.0/gitleaks_8.30.0_linux_x64.tar.gz | tar -xz -C /usr/local/bin gitleaks
+          curl -sSfL https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz | tar -xz -C /usr/local/bin gitleaks
+      - uses: extractions/setup-just@v3
       - name: Run gitleaks
-        run: gitleaks detect --source . --verbose
+        run: just gitleaks
 
+  # Published only once every gate passed and the images are pushed (manifest needs build, build needs
+  # the gates): a red tag pipeline publishes nothing. GitHub generates the notes from the merged PRs.
   release:
     name: Create release
+    needs: [manifest]
     permissions:
       contents: write
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
-      - name: Changelog
-        uses: scottbrenner/generate-changelog-action@master
-        id: changelog
-        env:
-          REPO: ${{ github.repository }}
       - name: Create release
         uses: softprops/action-gh-release@v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
-          body: |
-            ${{ steps.changelog.outputs.changelog }}
+          generate_release_notes: true
           draft: false
           prerelease: false
 
   build:
-    needs: [test, e2e, gitleaks]
+    needs: [lint, generate-check, vulncheck, unit, ui-check, e2e, ui-e2e, gitleaks]
     runs-on: ${{ matrix.platform.runner }}
     permissions:
       packages: write
@@ -295,7 +362,8 @@ jobs:
       - name: Create and push multi-arch manifest
         working-directory: /tmp/digests
         run: |
+          mapfile -t sources < <(printf '${{ env.DOCKER_IMAGE_URL }}@sha256:%s\n' *)
           docker buildx imagetools create \
             -t ${{ env.DOCKER_IMAGE_URL }}:${{ github.ref_name }} \
             -t ${{ env.DOCKER_IMAGE_URL }}:latest \
-            $(printf '${{ env.DOCKER_IMAGE_URL }}@sha256:%s ' *)
+            "${sources[@]}"

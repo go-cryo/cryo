@@ -1,6 +1,6 @@
 # MinIO stopped publishing mc: dl.min.io answers 410, docker.io/minio/mc and
 # quay.io/minio/mc are gone (401). Build the pinned release from source instead.
-FROM golang:1.25-alpine AS mc
+FROM golang:1.26.11-alpine AS mc
 ARG MC_VERSION=RELEASE.2025-08-13T08-35-41Z
 RUN CGO_ENABLED=0 go install -trimpath -ldflags "-s -w" github.com/minio/mc@${MC_VERSION}
 

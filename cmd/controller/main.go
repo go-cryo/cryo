@@ -2,268 +2,278 @@ package main
 
 import (
 	"context"
-	"strings"
+	"errors"
+	"fmt"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
 	"time"
 
+	"github.com/govengers/config/v2"
+	"github.com/govengers/telemetry"
+	wideevent "github.com/govengers/wide-event-logger"
+	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
-
-	"github.com/go-cryo/cryo/internal/alert"
-	"github.com/go-cryo/cryo/internal/auth"
-	"github.com/go-cryo/cryo/internal/backupjob"
-	"github.com/go-cryo/cryo/internal/executor"
-	"github.com/go-cryo/cryo/internal/kubernetes"
-	"github.com/go-cryo/cryo/internal/repository"
-	"github.com/go-cryo/cryo/internal/repositoryhost"
-	"github.com/go-cryo/cryo/internal/restic"
-	"github.com/go-cryo/cryo/internal/scheduler"
-	"github.com/go-cryo/cryo/internal/server"
-	"github.com/go-cryo/cryo/internal/settings"
-	"github.com/go-cryo/cryo/internal/util"
-	"github.com/mxcd/go-config/config"
+	"github.com/rs/zerolog/pkgerrors"
 	"k8s.io/client-go/dynamic"
+
+	"github.com/go-cryo/cryo/internal/client/restic"
+	"github.com/go-cryo/cryo/internal/controller"
+	"github.com/go-cryo/cryo/internal/kubernetes"
+	"github.com/go-cryo/cryo/internal/server"
 )
 
 var version = "development"
 
-func main() {
-	ctx := context.Background()
+const (
+	// metricsShutdownTimeout bounds the metrics server's shutdown after the API server drained.
+	metricsShutdownTimeout = 5 * time.Second
+)
 
-	if err := util.InitConfig(version); err != nil {
-		log.Panic().Err(err).Msg("error initializing config")
+// errInvalidConfiguration is a configuration that loaded but breaks a rule validate checks.
+var errInvalidConfiguration = errors.New("invalid configuration")
+
+// Configuration holds every environment value, loaded and validated once at startup (CFG-001, CFG-006).
+type Configuration struct {
+	DeploymentImageTag  string
+	LogLevel            string
+	AccessLogs          []string
+	Port                int
+	MetricsPort         int
+	APIBaseURL          string
+	HealthEndpoint      string
+	DevMode             bool
+	KubeconfigPath      string
+	TargetNamespace     string
+	PostgresBackupImage string
+	S3BackupImage       string
+	PVCBackupImage      string
+	BasicAuthEnabled    bool
+	OIDCEnabled         bool
+	AdminUsername       string
+	AdminSecretName     string
+	OIDCIssuer          string
+	OIDCClientID        string
+	OIDCClientSecret    string
+	OIDCRedirectURI     string
+	OIDCScopes          []string
+	OIDCRole            string
+	OIDCRolePath        string
+	OIDCEmailDomains    []string
+	SessionSecretName   string
+	SMTPHost            string
+	SMTPPort            int
+	SMTPUsername        string
+	SMTPPassword        string
+	AlertEmailFrom      string
+	AlertEmailTo        []string
+	AlertSubjectPrefix  string
+	AlertOverdueHours   int
+	// ResticEnvironment is NAME=value of every variable restic inherits that is set (restic.InheritedVariables).
+	ResticEnvironment []string
+}
+
+func main() {
+	if err := run(); err != nil {
+		log.Fatal().Err(err).Msg("controller stopped")
+	}
+}
+
+func run() error {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	configuration, err := loadConfiguration()
+	if err != nil {
+		return err
 	}
 	config.Print()
+	setupLogging(configuration)
 
-	if err := util.InitLogger(); err != nil {
-		log.Panic().Err(err).Msg("error initializing logger")
-	}
-
-	kubernetesClient, err := kubernetes.NewClient(&kubernetes.ClientOptions{
-		Namespace:      config.Get().String("TARGET_NAMESPACE"),
-		KubeconfigPath: config.Get().String("KUBECONFIG_PATH"),
-	})
+	emitter, err := newEmitter(configuration)
 	if err != nil {
-		log.Panic().Err(err).Msg("error initializing Kubernetes client")
+		return err
 	}
-
-	namespace := config.Get().String("TARGET_NAMESPACE")
-	hostProvider := repositoryhost.NewKubernetesProvider(kubernetesClient.ClientSet, namespace)
-	repoProvider := repository.NewKubernetesProvider(kubernetesClient.ClientSet, namespace, hostProvider)
-	resticService := restic.NewService()
-
-	backupJobProvider := backupjob.NewKubernetesProvider(kubernetesClient.ClientSet, namespace)
-	runStore := executor.NewRunStore(kubernetesClient.ClientSet)
-
+	kubernetesClient, err := kubernetes.NewClient(&kubernetes.ClientOptions{KubeconfigPath: configuration.KubeconfigPath})
+	if err != nil {
+		return fmt.Errorf("create kubernetes client: %w", err)
+	}
 	dynamicClient, err := dynamic.NewForConfig(kubernetesClient.RestConfig)
 	if err != nil {
-		log.Panic().Err(err).Msg("error creating dynamic Kubernetes client")
+		return fmt.Errorf("create dynamic kubernetes client: %w", err)
 	}
-
-	settingsProvider := settings.NewKubernetesProvider(kubernetesClient.ClientSet, namespace)
-
-	pvcOrchestrator := executor.NewPVCOrchestrator(
-		kubernetesClient.ClientSet,
-		dynamicClient,
-		repoProvider,
-		config.Get().String("PVC_BACKUP_IMAGE"),
-		settingsProvider,
-	)
-
-	exec := executor.NewExecutor(
-		kubernetesClient.ClientSet,
-		repoProvider,
-		runStore,
-		pvcOrchestrator,
-		&executor.ExecutorOptions{
-			PSQLBackupImage: config.Get().String("PSQL_BACKUP_IMAGE"),
-			S3BackupImage:   config.Get().String("S3_BACKUP_IMAGE"),
-			PVCBackupImage:  config.Get().String("PVC_BACKUP_IMAGE"),
-		},
-		settingsProvider,
-	)
-
-	sched := scheduler.NewScheduler(backupJobProvider, exec)
-
-	if smtpHost := config.Get().String("SMTP_HOST"); smtpHost != "" {
-		mailer := &alert.Mailer{
-			Host:     smtpHost,
-			Port:     config.Get().Int("SMTP_PORT"),
-			Username: config.Get().String("SMTP_USERNAME"),
-			Password: config.Get().String("SMTP_PASSWORD"),
-			From:     config.Get().String("ALERT_EMAIL_FROM"),
-			To:       config.Get().StringArray("ALERT_EMAIL_TO"),
-		}
-		if mailer.From == "" || len(mailer.To) == 0 {
-			log.Panic().Msg("SMTP_HOST is set but ALERT_EMAIL_FROM or ALERT_EMAIL_TO is empty")
-		}
-		alerter := alert.NewAlerter(
-			mailer,
-			config.Get().String("ALERT_SUBJECT_PREFIX"),
-			backupJobProvider,
-			runStore,
-			time.Duration(config.Get().Int("ALERT_OVERDUE_HOURS"))*time.Hour,
-		)
-		exec.OnRunFailed = alerter.RunFailed
-		go alerter.Run(ctx)
-		log.Info().Strs("to", mailer.To).Msg("alert mails enabled")
-	}
-
-	ensureRepoInitialized := func(ns, name string) {
-		ctx := context.Background()
-		repo, err := repoProvider.Get(ctx, ns, name)
-		if err != nil {
-			log.Error().Err(err).Str("namespace", ns).Str("name", name).Msg("failed to resolve repository")
-			return
-		}
-		status, err := resticService.Check(ctx, repo)
-		if err != nil {
-			log.Error().Err(err).Str("repository", name).Msg("failed to check repository")
-			return
-		}
-		if status.OK {
-			log.Info().Str("namespace", ns).Str("name", name).Msg("repository verified")
-			return
-		}
-		log.Info().Str("namespace", ns).Str("name", name).Msg("repository not initialized, running restic init")
-		if err := resticService.Init(ctx, repo); err != nil {
-			log.Error().Err(err).Str("namespace", ns).Str("name", name).Msg("failed to initialize repository")
-			return
-		}
-		log.Info().Str("namespace", ns).Str("name", name).Msg("repository initialized successfully")
-	}
-
-	err = kubernetesClient.StartNotifier(&kubernetes.NotifierOptions{
-		BackupJob: &kubernetes.WatchCallbacks{
-			OnAdd: func(ns, name string) {
-				sched.SyncJob(context.Background(), ns, name)
-			},
-			OnUpdate: func(ns, name string) {
-				sched.SyncJob(context.Background(), ns, name)
-			},
-			OnDelete: func(ns, name string) {
-				sched.RemoveJob(ns, name)
-			},
-		},
-		Repository: &kubernetes.WatchCallbacks{
-			OnAdd:    ensureRepoInitialized,
-			OnUpdate: ensureRepoInitialized,
-		},
+	registry := telemetry.NewRegistry()
+	metricsServer, err := telemetry.NewMetricsServer(&telemetry.MetricsServerOptions{
+		Registry: registry,
+		Address:  fmt.Sprintf(":%d", configuration.MetricsPort),
 	})
 	if err != nil {
-		log.Panic().Err(err).Msg("error starting kubernetes notifier")
+		return fmt.Errorf("create metrics server: %w", err)
 	}
-
-	if err := sched.SyncAll(ctx); err != nil {
-		log.Error().Err(err).Msg("error syncing backup job schedules")
-	}
-	sched.Start()
-
-	srv := initServer(&InitServerOptions{
-		HostProvider:       hostProvider,
-		RepositoryProvider: repoProvider,
-		ResticService:      resticService,
-		BackupJobProvider:  backupJobProvider,
-		Scheduler:          sched,
-		RunStore:           runStore,
-		SettingsProvider:   settingsProvider,
-		KubernetesClient:   kubernetesClient,
-		Namespace:          namespace,
+	app, err := newApplication(ctx, &applicationOptions{
+		configuration: configuration,
+		emitter:       emitter,
+		registry:      registry,
+		clientSet:     kubernetesClient.ClientSet,
+		dynamicClient: dynamicClient,
+		restic:        restic.New(&restic.Options{Environment: configuration.ResticEnvironment}),
+		ping:          kubernetesClient.Ping,
 	})
-
-	err = srv.Run()
 	if err != nil {
-		log.Panic().Err(err).Msg("error running server")
+		return err
+	}
+	return serveUntilShutdown(ctx, app, metricsServer)
+}
+
+// serveUntilShutdown serves the application and the metrics until SIGTERM, then stops the application
+// and the metrics server. A metrics listener that fails takes the application down with it.
+func serveUntilShutdown(ctx context.Context, app *application, metricsServer *http.Server) error {
+	serveContext, stopServing := context.WithCancel(ctx)
+	defer stopServing()
+	metricsErrors := make(chan error, 1)
+	go func() {
+		metricsErrors <- server.Recovering(metricsServer.ListenAndServe)()
+		stopServing()
+	}()
+
+	log.Info().Msg("controller started")
+	serveError := app.serve(serveContext)
+
+	shutdownContext, cancel := context.WithTimeout(context.WithoutCancel(ctx), metricsShutdownTimeout)
+	defer cancel()
+	shutdownError := metricsServer.Shutdown(shutdownContext)
+	metricsError := <-metricsErrors
+	if errors.Is(metricsError, http.ErrServerClosed) {
+		metricsError = nil
+	}
+	log.Info().Msg("controller stopped")
+	return errors.Join(serveError, shutdownError, metricsError)
+}
+
+func loadConfiguration() (*Configuration, error) {
+	configuration := &Configuration{}
+	// config v2 fails on a .env it cannot read, as in a container whose user cannot search the working directory.
+	options := &config.LoadConfigOptions{DisableDotEnv: !dotEnvReadable()}
+	if err := config.LoadConfigWithOptions(configurationValues(configuration), options); err != nil {
+		return nil, fmt.Errorf("load configuration: %w", err)
+	}
+	configuration.ResticEnvironment = resticEnvironment()
+	if err := configuration.validate(); err != nil {
+		return nil, fmt.Errorf("%w: %w", errInvalidConfiguration, err)
+	}
+	return configuration, nil
+}
+
+func configurationValues(configuration *Configuration) []config.Value {
+	return []config.Value{
+		config.String("DEPLOYMENT_IMAGE_TAG").NotEmpty().Default(version).Into(&configuration.DeploymentImageTag),
+		config.String("LOG_LEVEL").NotEmpty().Default("info").Into(&configuration.LogLevel),
+		config.StringArray("ACCESS_LOGS").Default([]string{}).Into(&configuration.AccessLogs),
+		config.Int("PORT").Default(8080).Into(&configuration.Port),
+		config.Int("METRICS_PORT").Default(9090).Into(&configuration.MetricsPort),
+		config.String("API_BASE_URL").Default(controller.BasePath).Into(&configuration.APIBaseURL),
+		config.String("HEALTH_ENDPOINT").Default("/health").Into(&configuration.HealthEndpoint),
+		config.Bool("DEV").Default(false).Into(&configuration.DevMode),
+		config.String("KUBECONFIG_PATH").Default("").Into(&configuration.KubeconfigPath),
+		config.String("TARGET_NAMESPACE").Default("").Into(&configuration.TargetNamespace),
+		config.String("PSQL_BACKUP_IMAGE").Default("ghcr.io/go-cryo/cryo-psql:" + version).Into(&configuration.PostgresBackupImage),
+		config.String("S3_BACKUP_IMAGE").Default("ghcr.io/go-cryo/cryo-s3:" + version).Into(&configuration.S3BackupImage),
+		config.String("PVC_BACKUP_IMAGE").Default("ghcr.io/go-cryo/cryo-pvc:" + version).Into(&configuration.PVCBackupImage),
+		config.Bool("AUTH_BASIC_ENABLED").Default(false).Into(&configuration.BasicAuthEnabled),
+		config.Bool("AUTH_OIDC_ENABLED").Default(false).Into(&configuration.OIDCEnabled),
+		config.String("AUTH_ADMIN_USERNAME").Default("admin").Into(&configuration.AdminUsername),
+		config.String("AUTH_ADMIN_SECRET_NAME").Default("cryo-admin-credentials").Into(&configuration.AdminSecretName),
+		config.String("OIDC_ISSUER").Default("").Into(&configuration.OIDCIssuer),
+		config.String("OIDC_CLIENT_ID").Default("").Into(&configuration.OIDCClientID),
+		config.String("OIDC_CLIENT_SECRET").Default("").Sensitive().Into(&configuration.OIDCClientSecret),
+		config.String("OIDC_REDIRECT_URI").Default("").Into(&configuration.OIDCRedirectURI),
+		config.StringArray("OIDC_SCOPES").Default([]string{"openid", "profile", "email"}).Into(&configuration.OIDCScopes),
+		config.String("OIDC_ROLE").Default("").Into(&configuration.OIDCRole),
+		config.String("OIDC_ROLE_PATH").Default("realm_access.roles").Into(&configuration.OIDCRolePath),
+		config.StringArray("OIDC_ALLOWED_EMAIL_DOMAINS").Default([]string{}).Into(&configuration.OIDCEmailDomains),
+		config.String("AUTH_SESSION_SECRET_NAME").Default("cryo-session-keys").Into(&configuration.SessionSecretName),
+		// Alert mails, off while SMTP_HOST is empty
+		config.String("SMTP_HOST").Default("").Into(&configuration.SMTPHost),
+		config.Int("SMTP_PORT").Default(587).Into(&configuration.SMTPPort),
+		config.String("SMTP_USERNAME").Default("").Into(&configuration.SMTPUsername),
+		config.String("SMTP_PASSWORD").Default("").Sensitive().Into(&configuration.SMTPPassword),
+		config.String("ALERT_EMAIL_FROM").Default("").Into(&configuration.AlertEmailFrom),
+		config.StringArray("ALERT_EMAIL_TO").Default([]string{}).Into(&configuration.AlertEmailTo),
+		config.String("ALERT_SUBJECT_PREFIX").Default("[cryo]").Into(&configuration.AlertSubjectPrefix),
+		config.Int("ALERT_OVERDUE_HOURS").Default(6).Into(&configuration.AlertOverdueHours),
 	}
 }
 
-type InitServerOptions struct {
-	HostProvider       repositoryhost.Provider
-	RepositoryProvider repository.Provider
-	ResticService      *restic.Service
-	BackupJobProvider  backupjob.Provider
-	Scheduler          *scheduler.Scheduler
-	RunStore           *executor.RunStore
-	SettingsProvider   settings.Provider
-	KubernetesClient   *kubernetes.Client
-	Namespace          string
+// validate checks the rules that span several values or that the builders cannot express.
+func (c *Configuration) validate() error {
+	var problems []error
+	if c.APIBaseURL != controller.BasePath { // the generated client and the UI are built against it
+		problems = append(problems, fmt.Errorf("API_BASE_URL must be %s, the path the UI is built against", controller.BasePath))
+	}
+	alertingWithoutAddresses := c.SMTPHost != "" && (c.AlertEmailFrom == "" || len(c.AlertEmailTo) == 0)
+	if alertingWithoutAddresses {
+		problems = append(problems, errors.New("SMTP_HOST is set but ALERT_EMAIL_FROM or ALERT_EMAIL_TO is empty"))
+	}
+	return errors.Join(problems...)
 }
 
-func initServer(options *InitServerOptions) *server.Server {
-	devMode := config.Get().Bool("DEV")
-	apiBaseUrl := config.Get().String("API_BASE_URL")
+// resticEnvironment is the controller's own value of every variable restic inherits that is set.
+func resticEnvironment() []string {
+	var variables []string
+	for _, name := range restic.InheritedVariables() {
+		if value, found := os.LookupEnv(name); found {
+			variables = append(variables, name+"="+value)
+		}
+	}
+	return variables
+}
 
-	srv, err := server.NewServer(&server.ServerOptions{
-		ServiceVersion:     version,
-		DevMode:            devMode,
-		Port:               config.Get().Int("PORT"),
-		AccessLogs:         config.Get().StringArray("ACCESS_LOGS"),
-		ApiBaseUrl:         apiBaseUrl,
-		HealthEndpoint:     config.Get().String("HEALTH_ENDPOINT"),
-		StaticHosting:      config.Get().Bool("STATIC_HOSTING"),
-		UiProxyUrl:         config.Get().String("UI_PROXY_URL"),
-		HostProvider:       options.HostProvider,
-		RepositoryProvider: options.RepositoryProvider,
-		ResticService:      options.ResticService,
-		BackupJobProvider:  options.BackupJobProvider,
-		Scheduler:          options.Scheduler,
-		RunStore:           options.RunStore,
-		SettingsProvider:   options.SettingsProvider,
-	})
+func dotEnvReadable() bool {
+	file, err := os.Open(".env")
 	if err != nil {
-		log.Panic().Err(err).Msg("error initializing server")
+		return false
 	}
+	return file.Close() == nil // a read-only probe: closing can only fail on a broken descriptor
+}
 
-	// Initialize auth handlers and register routes on the engine
-	basicEnabled := config.Get().Bool("AUTH_BASIC_ENABLED")
-	oidcEnabled := config.Get().Bool("AUTH_OIDC_ENABLED")
+// logLevels maps LOG_LEVEL to zerolog; an unknown value means info.
+var logLevels = map[string]zerolog.Level{
+	"trace":   zerolog.TraceLevel,
+	"debug":   zerolog.DebugLevel,
+	"info":    zerolog.InfoLevel,
+	"warn":    zerolog.WarnLevel,
+	"warning": zerolog.WarnLevel,
+	"err":     zerolog.ErrorLevel,
+	"error":   zerolog.ErrorLevel,
+}
 
-	if basicEnabled || oidcEnabled {
-		sessionKeys, err := auth.EnsureSessionKeys(
-			options.KubernetesClient.ClientSet,
-			options.Namespace,
-			config.Get().String("AUTH_SESSION_SECRET_NAME"),
-		)
-		if err != nil {
-			log.Panic().Err(err).Msg("error ensuring session keys")
-		}
-
-		if oidcEnabled {
-			scopes := strings.Split(config.Get().String("OIDC_SCOPES"), ",")
-			oidcHandler, err := auth.NewOIDCHandler(srv.Engine, &auth.OIDCHandlerOptions{
-				Issuer:       config.Get().String("OIDC_ISSUER"),
-				ClientID:     config.Get().String("OIDC_CLIENT_ID"),
-				ClientSecret: config.Get().String("OIDC_CLIENT_SECRET"),
-				RedirectURI:  config.Get().String("OIDC_REDIRECT_URI"),
-				Scopes:       scopes,
-				Role:         config.Get().String("OIDC_ROLE"),
-				RolePath:     config.Get().String("OIDC_ROLE_PATH"),
-				SessionKeys:  sessionKeys,
-				DevMode:      devMode,
-			})
-			if err != nil {
-				log.Panic().Err(err).Msg("error setting up OIDC auth")
-			}
-			srv.OidcHandler = oidcHandler
-		}
-
-		if basicEnabled {
-			basicAuthHandler, err := auth.NewBasicAuthHandler(srv.Engine, options.KubernetesClient.ClientSet, options.Namespace, &auth.BasicAuthHandlerOptions{
-				AdminUsername:    config.Get().String("AUTH_ADMIN_USERNAME"),
-				AdminSecretName: config.Get().String("AUTH_ADMIN_SECRET_NAME"),
-				SessionKeys:     sessionKeys,
-				DevMode:         devMode,
-				ApiBaseUrl:      apiBaseUrl,
-			})
-			if err != nil {
-				log.Panic().Err(err).Msg("error setting up basic auth")
-			}
-			srv.BasicAuthHandler = basicAuthHandler
-		}
+// setupLogging configures zerolog for the lifecycle lines and the packages that still log with it.
+func setupLogging(configuration *Configuration) {
+	level, known := logLevels[configuration.LogLevel]
+	if !known {
+		level = zerolog.InfoLevel
 	}
+	zerolog.SetGlobalLevel(level)
 
-	err = srv.RegisterRoutes()
+	const timeLayout = "2006-01-02T15:04:05.000Z07:00"
+	zerolog.TimeFieldFormat = timeLayout
+	zerolog.ErrorStackMarshaler = pkgerrors.MarshalStack
+	logger := log.Logger
+	if configuration.DevMode {
+		logger = logger.Output(zerolog.ConsoleWriter{Out: os.Stdout, TimeFormat: timeLayout})
+	}
+	log.Logger = logger.With().Caller().Logger()
+}
+
+// newEmitter writes wide events as JSON lines, or as readable blocks in development (LOG-013).
+func newEmitter(configuration *Configuration) (wideevent.Emitter, error) {
+	if !configuration.DevMode {
+		return wideevent.NewJSONEmitter(nil), nil
+	}
+	devEmitter, err := wideevent.NewDevEmitter(nil)
 	if err != nil {
-		log.Panic().Err(err).Msg("error registering routes")
+		return nil, fmt.Errorf("create dev emitter: %w", err)
 	}
-
-	return srv
+	return devEmitter, nil
 }

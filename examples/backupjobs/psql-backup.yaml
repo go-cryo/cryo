@@ -15,6 +15,7 @@ data:
       port: 5432
       username: app_user
       database: my_application
+      credentialSecretRef: psql-backup-psql-credentials
     retention:
       keepLast: 7
       keepDaily: 30

@@ -1,3 +1,5 @@
+# Ubuntu, not Alpine: PGDG ships the newest pg_dump (19), Alpine 3.23 stops at 18, and pg_dump refuses a
+# server of a newer major version.
 FROM ubuntu:noble-20260113
 
 ARG TARGETARCH

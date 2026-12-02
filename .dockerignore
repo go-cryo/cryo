@@ -1,0 +1,13 @@
+# Build context of docker/controller.Dockerfile (context: repo root). The image copies go.mod, go.sum,
+# cmd/, internal/ and the UI sources; everything else stays out, local dependencies and secrets above all.
+.git
+.env
+**/node_modules
+ui/dist
+ui/playwright-report
+ui/test-results
+ui/.e2e-env
+sandbox
+tmp
+bin
+controller

@@ -21,7 +21,7 @@ rules:
     verbs: ["get", "list", "watch", "create", "update", "delete"]
   - apiGroups: ["batch"]
     resources: ["jobs"]
-    verbs: ["get", "list", "watch", "create", "delete"]
+    verbs: ["get", "list", "watch", "create", "delete", "patch"]
   - apiGroups: [""]
     resources: ["pods"]
     verbs: ["get", "list", "watch", "delete", "deletecollection"]
@@ -76,8 +76,6 @@ spec:
               value: cryo-ui
             - name: AUTH_BASIC_ENABLED
               value: "true"
-            - name: STATIC_HOSTING
-              value: "true"
             - name: DEV
               value: "false"
             - name: LOG_LEVEL
@@ -94,13 +92,13 @@ spec:
             - containerPort: 8080
           readinessProbe:
             httpGet:
-              path: /api/v1/health
+              path: /api/ready
               port: 8080
             initialDelaySeconds: 3
             periodSeconds: 3
           livenessProbe:
             httpGet:
-              path: /api/v1/health
+              path: /api/health
               port: 8080
             initialDelaySeconds: 10
             periodSeconds: 10

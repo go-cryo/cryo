@@ -1,0 +1,33 @@
+#!/bin/sh
+# Fake restic for the client tests. It answers by RESTIC_REPOSITORY with the exit codes of the real
+# restic and writes its arguments to FAKE_RESTIC_ARGUMENTS when that is set.
+if [ -n "$FAKE_RESTIC_ARGUMENTS" ]; then
+  printf '%s\n' "$@" > "$FAKE_RESTIC_ARGUMENTS"
+fi
+case "$RESTIC_REPOSITORY" in
+  missing)
+    echo "Fatal: repository does not exist: unable to open config file" >&2
+    exit 10
+    ;;
+  wrong-password)
+    echo "Fatal: wrong password or no key found" >&2
+    exit 12
+    ;;
+  unknown-snapshot)
+    echo '{"message_type":"exit_error","code":1,"message":"no matching ID found for prefix \"deadbeef\""}' >&2
+    exit 1
+    ;;
+  unknown-full-snapshot)
+    echo '{"message_type":"exit_error","code":1,"message":"failed to load snapshot aaaaaaaa: The specified key does not exist."}' >&2
+    exit 1
+    ;;
+  unloadable-snapshot)
+    echo '{"message_type":"exit_error","code":1,"message":"failed to load snapshot aaaaaaaa: connection refused"}' >&2
+    exit 1
+    ;;
+  unreachable)
+    echo "Fatal: unable to open config file: connection refused" >&2
+    exit 1
+    ;;
+esac
+exit 0

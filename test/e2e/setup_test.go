@@ -5,164 +5,62 @@ package e2e
 import (
 	"context"
 	"fmt"
-	"math/rand"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
-	"github.com/go-cryo/cryo/internal/auth"
-	"github.com/go-cryo/cryo/internal/backupjob"
-	"github.com/go-cryo/cryo/internal/executor"
-	"github.com/go-cryo/cryo/internal/repository"
-	"github.com/go-cryo/cryo/internal/repositoryhost"
-	"github.com/go-cryo/cryo/internal/scheduler"
-	"github.com/go-cryo/cryo/internal/server"
-	"github.com/go-cryo/cryo/internal/settings"
+	"github.com/google/uuid"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/tools/clientcmd"
 )
 
-const (
-	adminSecretName   = "cryo-admin-credentials"
-	sessionSecretName = "cryo-session-keys"
-	adminUsername     = "admin"
-)
+const adminSecretName = "cryo-admin-credentials"
 
 var (
-	testNamespace  string
-	clientSet      kubernetes.Interface
-	dynamicClient  dynamic.Interface
-	hostProvider   repositoryhost.Provider
-	repoProvider   repository.Provider
-	bjProvider     backupjob.Provider
-	settProvider   settings.Provider
-	runStore       *executor.RunStore
-	sched          *scheduler.Scheduler
-	serverURL      string
-	testHTTPServer *httptest.Server
-	// authClient carries the admin session cookie. The e2e suite runs with
-	// BasicAuth enabled, so every protected API call goes through it.
+	testNamespace string
+	clientSet     kubernetes.Interface
+	// controllerUnderTest is the built controller binary with the password login, on testNamespace.
+	controllerUnderTest *controllerProcess
+	serverURL           string
+	// authClient carries the admin session cookie. The e2e suite runs with BasicAuth enabled, so every
+	// protected API call goes through it.
 	authClient *http.Client
 )
 
 func TestMain(m *testing.M) {
-	kubeconfig := os.Getenv("KUBECONFIG")
-	if kubeconfig == "" {
-		home, _ := os.UserHomeDir()
-		kubeconfig = home + "/.kube/config"
-	}
-
-	config, err := clientcmd.BuildConfigFromFlags("", kubeconfig)
+	config, err := clientcmd.BuildConfigFromFlags("", kubeconfigPath())
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Failed to build kubeconfig: %v\n", err)
 		os.Exit(1)
 	}
-
-	cs, err := kubernetes.NewForConfig(config)
+	clientSet, err = kubernetes.NewForConfig(config)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Failed to create clientset: %v\n", err)
 		os.Exit(1)
 	}
-	clientSet = cs
 
-	dynClient, err := dynamic.NewForConfig(config)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "Failed to create dynamic client: %v\n", err)
-		os.Exit(1)
-	}
-	dynamicClient = dynClient
-
-	testNamespace = fmt.Sprintf("cryo-e2e-%d", rand.Intn(10000))
+	testNamespace = "cryo-e2e-" + uuid.NewString()[:8]
 	ctx := context.Background()
-
-	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: testNamespace}}
-	_, err = clientSet.CoreV1().Namespaces().Create(ctx, ns, metav1.CreateOptions{})
-	if err != nil {
+	if err := createNamespace(ctx, testNamespace); err != nil {
 		fmt.Fprintf(os.Stderr, "Failed to create namespace %s: %v\n", testNamespace, err)
 		os.Exit(1)
 	}
 
-	// Deploy test infrastructure (RustFS, PostgreSQL, test PVC)
 	if err := deployTestInfrastructure(ctx); err != nil {
-		fmt.Fprintf(os.Stderr, "Failed to deploy test infrastructure: %v\n", err)
-		clientSet.CoreV1().Namespaces().Delete(ctx, testNamespace, metav1.DeleteOptions{})
-		os.Exit(1)
+		fatal(ctx, "Failed to deploy test infrastructure: %v\n", err)
 	}
 
-	// Create providers
-	hostProvider = repositoryhost.NewKubernetesProvider(cs, testNamespace)
-	repoProvider = repository.NewKubernetesProvider(cs, testNamespace, hostProvider)
-	bjProvider = backupjob.NewKubernetesProvider(cs, testNamespace)
-	settProvider = settings.NewKubernetesProvider(cs, testNamespace)
-
-	// Get backup images from env (set by CI or developer)
-	psqlImage := envOrDefault("CRYO_PSQL_IMAGE", "localhost:5001/cryo-psql:test")
-	s3Image := envOrDefault("CRYO_S3_IMAGE", "localhost:5001/cryo-s3:test")
-	pvcImage := envOrDefault("CRYO_PVC_IMAGE", "localhost:5001/cryo-pvc:test")
-
-	// Create executor components
-	runStore = executor.NewRunStore(cs)
-	pvcOrch := executor.NewPVCOrchestrator(cs, dynClient, repoProvider, pvcImage, settProvider)
-	exec := executor.NewExecutor(cs, repoProvider, runStore, pvcOrch, &executor.ExecutorOptions{
-		PSQLBackupImage: psqlImage,
-		S3BackupImage:   s3Image,
-		PVCBackupImage:  pvcImage,
-	}, settProvider)
-
-	// Create scheduler
-	sched = scheduler.NewScheduler(bjProvider, exec)
-	sched.Start()
-
-	// Create server with all components wired
-	srv, err := server.NewServer(&server.ServerOptions{
-		ServiceVersion:     "test",
-		DevMode:            false,
-		Port:               0,
-		ApiBaseUrl:         "/api/v1",
-		HealthEndpoint:     "/health",
-		StaticHosting:      false,
-		HostProvider:       hostProvider,
-		RepositoryProvider: repoProvider,
-		BackupJobProvider:  bjProvider,
-		Scheduler:          sched,
-		RunStore:           runStore,
-		SettingsProvider:   settProvider,
-	})
+	controllerUnderTest, err = startController(ctx, "password", testNamespace, "AUTH_BASIC_ENABLED=true")
 	if err != nil {
-		fatal(ctx, "Failed to create server: %v\n", err)
+		fatal(ctx, "Failed to start the controller: %v\n", err)
 	}
+	serverURL = controllerUnderTest.url
 
-	// Enable BasicAuth so the suite exercises the auth-protected API surface
-	// exactly as production does. DevMode=true on the handler keeps the session
-	// cookie non-Secure so it survives the plain-HTTP httptest server.
-	sessionKeys, err := auth.EnsureSessionKeys(cs, testNamespace, sessionSecretName)
-	if err != nil {
-		fatal(ctx, "Failed to ensure session keys: %v\n", err)
-	}
-	basicAuthHandler, err := auth.NewBasicAuthHandler(srv.Engine, cs, testNamespace, &auth.BasicAuthHandlerOptions{
-		AdminUsername:   adminUsername,
-		AdminSecretName: adminSecretName,
-		SessionKeys:     sessionKeys,
-		DevMode:         true,
-		ApiBaseUrl:      "/api/v1",
-	})
-	if err != nil {
-		fatal(ctx, "Failed to set up basic auth: %v\n", err)
-	}
-	srv.BasicAuthHandler = basicAuthHandler
-
-	srv.RegisterRoutes()
-
-	testHTTPServer = httptest.NewServer(srv.Engine)
-	serverURL = testHTTPServer.URL
-
-	// Log in as the bootstrapped admin and reuse the session for all tests.
+	// Log in as the admin the controller bootstrapped and reuse the session for all tests.
 	authClient, err = loginAdmin(ctx)
 	if err != nil {
 		fatal(ctx, "Failed to log in admin: %v\n", err)
@@ -170,40 +68,51 @@ func TestMain(m *testing.M) {
 
 	code := m.Run()
 
-	testHTTPServer.Close()
-	sched.Stop()
-	clientSet.CoreV1().Namespaces().Delete(ctx, testNamespace, metav1.DeleteOptions{})
-
+	if err := controllerUnderTest.stop(); err != nil {
+		fmt.Fprintf(os.Stderr, "Stopping the controller: %v\n", err)
+		code = 1
+	}
+	deleteNamespace(ctx, testNamespace)
 	os.Exit(code)
 }
 
-// fatal tears down the test namespace and exits non-zero.
-func fatal(ctx context.Context, format string, args ...any) {
-	fmt.Fprintf(os.Stderr, format, args...)
-	if sched != nil {
-		sched.Stop()
+// fatal stops the controller, tears down the test namespace and exits non-zero.
+func fatal(ctx context.Context, format string, arguments ...any) {
+	fmt.Fprintf(os.Stderr, format, arguments...)
+	if controllerUnderTest != nil {
+		_ = controllerUnderTest.stop() // the suite fails already; stop only frees the port and the namespace
 	}
-	clientSet.CoreV1().Namespaces().Delete(ctx, testNamespace, metav1.DeleteOptions{})
+	deleteNamespace(ctx, testNamespace)
 	os.Exit(1)
+}
+
+func createNamespace(ctx context.Context, name string) error {
+	namespace := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: name}}
+	_, err := clientSet.CoreV1().Namespaces().Create(ctx, namespace, metav1.CreateOptions{})
+	return err
+}
+
+func deleteNamespace(ctx context.Context, name string) {
+	if err := clientSet.CoreV1().Namespaces().Delete(ctx, name, metav1.DeleteOptions{}); err != nil {
+		fmt.Fprintf(os.Stderr, "Deleting namespace %s: %v\n", name, err)
+	}
 }
 
 // deployTestInfrastructure deploys RustFS, PostgreSQL, and a test PVC into the
 // test namespace, waits for them to be ready, and seeds them with test data.
 func deployTestInfrastructure(ctx context.Context) error {
-	mDir := filepath.Join("manifests")
+	manifestsDirectory := "manifests"
 
-	// Apply manifests
-	if err := applyManifest(ctx, filepath.Join(mDir, "rustfs.yaml")); err != nil {
+	if err := applyManifest(ctx, filepath.Join(manifestsDirectory, "rustfs.yaml")); err != nil {
 		return fmt.Errorf("deploying rustfs: %w", err)
 	}
-	if err := applyManifest(ctx, filepath.Join(mDir, "postgres.yaml")); err != nil {
+	if err := applyManifest(ctx, filepath.Join(manifestsDirectory, "postgres.yaml")); err != nil {
 		return fmt.Errorf("deploying postgres: %w", err)
 	}
-	if err := applyManifest(ctx, filepath.Join(mDir, "test-pvc.yaml")); err != nil {
+	if err := applyManifest(ctx, filepath.Join(manifestsDirectory, "test-pvc.yaml")); err != nil {
 		return fmt.Errorf("deploying test pvc: %w", err)
 	}
 
-	// Wait for deployments to be ready
 	fmt.Println("Waiting for RustFS deployment...")
 	if err := waitForDeploymentReady(ctx, "rustfs", 3*time.Minute); err != nil {
 		return fmt.Errorf("waiting for rustfs: %w", err)
@@ -213,19 +122,16 @@ func deployTestInfrastructure(ctx context.Context) error {
 		return fmt.Errorf("waiting for postgres: %w", err)
 	}
 
-	// Seed RustFS: create buckets and upload test data
 	fmt.Println("Seeding RustFS buckets...")
 	if err := seedRustFS(ctx); err != nil {
 		return fmt.Errorf("seeding rustfs: %w", err)
 	}
 
-	// Seed PostgreSQL: create test table and data
 	fmt.Println("Seeding PostgreSQL data...")
 	if err := seedPostgres(ctx); err != nil {
 		return fmt.Errorf("seeding postgres: %w", err)
 	}
 
-	// Seed test PVC with files
 	fmt.Println("Seeding test PVC...")
 	if err := seedTestPVC(ctx); err != nil {
 		return fmt.Errorf("seeding test pvc: %w", err)

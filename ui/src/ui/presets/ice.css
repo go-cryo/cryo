@@ -1,0 +1,52 @@
+/* cryo preset ice, copied from govengers/ui slate @ 9fe8ba1 */
+/*
+ * preset: ice. Slate's dark-first product tool, retuned to the frozen gopher logo: the accent is
+ * the logo's deep ice blue in daylight and its bright ice at night, the soft pair its frost and
+ * navy, the neutrals lean to the same steel hue instead of slate's violet. Elevation is the
+ * hairline border; the resting shadow is a faint lift, not a second edge. Tokens only (D6).
+ */
+:root {
+  --ui-preset: "ice";
+
+  --ui-bg: light-dark(#f2f5f8, #0a0f14);
+  --ui-surface: light-dark(#ffffff, #10171e);
+  --ui-surface-2: light-dark(#e9eef3, #18212a);
+  --ui-sunk: light-dark(#e3e9ef, #060a0e);
+  --ui-chrome: light-dark(#0a1016, #070b0f);
+  --ui-on-chrome: light-dark(#edf3f7, #edf3f7);
+
+  --ui-ink: light-dark(#0f171f, #e8eff4);
+  --ui-ink-2: light-dark(#2e3a46, #bfc9d3);
+  --ui-muted: light-dark(#52606e, #8b98a5);
+  --ui-placeholder: light-dark(#61707e, #808d9a);
+
+  --ui-border: light-dark(#d4dce4, #222c37);
+  --ui-border-strong: light-dark(#7a8794, #66737f);
+  --ui-divider: light-dark(#e1e7ed, #1a232c);
+
+  --ui-accent: light-dark(#0d69a5, #4db3dc);
+  --ui-accent-hover: light-dark(#0a5586, #7ccbea);
+  --ui-on-accent: light-dark(#ffffff, #061017);
+  --ui-accent-soft: light-dark(#dcedf7, #0f2c42);
+  --ui-on-accent-soft: light-dark(#0e2d48, #c4e5f2);
+  --ui-focus: light-dark(#0d69a5, #4db3dc);
+
+  --ui-danger: light-dark(#c8201f, #f08a8e);
+  --ui-on-danger: light-dark(#ffffff, #0a0f14);
+  /* At night the soft state grounds are deep and quiet, the word carries the hue: a column of
+     succeeded runs reads as calm, not as a row of green blocks. */
+  --ui-danger-soft: light-dark(var(--ui-red-100), #3b1517);
+  --ui-on-danger-soft: light-dark(var(--ui-red-900), #f6b5b7);
+  --ui-success-soft: light-dark(var(--ui-green-100), #10281b);
+  --ui-on-success-soft: light-dark(var(--ui-green-900), #9fdfb4);
+  --ui-warning-soft: light-dark(var(--ui-amber-100), #33240c);
+  --ui-on-warning-soft: light-dark(var(--ui-amber-900), #f1cd86);
+
+  --ui-radius-sm: 6px;
+  --ui-radius-control: 8px;
+  --ui-radius-card: 12px;
+
+  --ui-shadow-sm: 0 1px 2px light-dark(rgb(15 23 31 / 0.04), rgb(0 0 0 / 0.3));
+  --ui-shadow-md: 0 6px 16px light-dark(rgb(15 23 31 / 0.08), rgb(0 0 0 / 0.4));
+  --ui-shadow-lg: 0 16px 40px light-dark(rgb(15 23 31 / 0.16), rgb(0 0 0 / 0.55));
+}

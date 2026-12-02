@@ -1,0 +1,3 @@
+[test]
+# Unit tests live next to the code; tests/e2e is the Playwright suite (bun run test:e2e).
+root = "src"

@@ -4,559 +4,296 @@ package e2e
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"testing"
 
-	"github.com/go-cryo/cryo/internal/backupjob"
-	"github.com/go-cryo/cryo/internal/repository"
-	"github.com/go-cryo/cryo/internal/repositoryhost"
-	"github.com/go-cryo/cryo/internal/settings"
+	"github.com/go-cryo/cryo/internal/controller"
+	"github.com/go-cryo/cryo/internal/model"
+	"github.com/govengers/livewire"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
+// objectURL is the API route of one namespaced object of resource in the test namespace.
+func objectURL(resource, name string) string {
+	return fmt.Sprintf("%s/api/v1/%s/%s/%s", serverURL, resource, testNamespace, name)
+}
+
 func TestE2E_HealthAndVersion(t *testing.T) {
 	t.Run("health returns 200", func(t *testing.T) {
-		resp, err := authClient.Get(serverURL + "/api/v1/health")
-		if err != nil {
-			t.Fatalf("GET /health failed: %v", err)
-		}
-		defer resp.Body.Close()
-		if resp.StatusCode != http.StatusOK {
-			t.Fatalf("expected 200, got %d", resp.StatusCode)
-		}
 		var body map[string]string
-		json.NewDecoder(resp.Body).Decode(&body)
+		decodeJSON(t, call(t, http.MethodGet, serverURL+"/api/v1/health", nil, http.StatusOK), &body)
 		if body["status"] != "ok" {
 			t.Fatalf("expected status ok, got %q", body["status"])
 		}
 	})
 
+	t.Run("liveness and readiness answer without a session", func(t *testing.T) {
+		for _, route := range []string{"/api/health", "/api/ready"} {
+			if status, answer := get(t, newClient(nil), serverURL+route); status != http.StatusOK {
+				t.Fatalf("GET %s: expected 200, got %d: %s", route, status, answer)
+			}
+		}
+	})
+
 	t.Run("version returns 200", func(t *testing.T) {
-		resp, err := authClient.Get(serverURL + "/api/v1/version")
-		if err != nil {
-			t.Fatalf("GET /version failed: %v", err)
-		}
-		defer resp.Body.Close()
-		if resp.StatusCode != http.StatusOK {
-			t.Fatalf("expected 200, got %d", resp.StatusCode)
-		}
 		var body map[string]string
-		json.NewDecoder(resp.Body).Decode(&body)
-		if body["version"] != "test" {
-			t.Fatalf("expected version 'test', got %q", body["version"])
+		decodeJSON(t, call(t, http.MethodGet, serverURL+"/api/v1/version", nil, http.StatusOK), &body)
+		if body["version"] == "" {
+			t.Fatal("expected the build's version, got none")
 		}
 	})
 }
 
 func TestE2E_HostCRUD(t *testing.T) {
 	hostName := "e2e-test-host"
+	hostURL := objectURL("hosts", hostName)
 
-	// Create
-	createReq := repositoryhost.CreateHostRequest{
+	var createdHost controller.HostItem
+	decodeJSON(t, call(t, http.MethodPost, serverURL+"/api/v1/hosts", controller.CreateHostPayload{
 		Name:      hostName,
 		Namespace: testNamespace,
 		BaseURL:   "s3:https://s3.example.com/bucket",
-	}
-	body, _ := json.Marshal(createReq)
-	resp, err := authClient.Post(serverURL+"/api/v1/hosts", "application/json", bytes.NewReader(body))
-	if err != nil {
-		t.Fatalf("POST /hosts failed: %v", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusCreated {
-		respBody, _ := io.ReadAll(resp.Body)
-		t.Fatalf("expected 201, got %d: %s", resp.StatusCode, string(respBody))
-	}
-	var createdHost repositoryhost.RepositoryHost
-	json.NewDecoder(resp.Body).Decode(&createdHost)
+	}, http.StatusCreated), &createdHost)
 	if createdHost.Name != hostName {
 		t.Fatalf("expected name %q, got %q", hostName, createdHost.Name)
 	}
-	if createdHost.Type != repositoryhost.HostTypeS3 {
+	if createdHost.Type != model.BackendTypeS3 {
 		t.Fatalf("expected type s3, got %q", createdHost.Type)
 	}
 
-	// List
-	resp, err = authClient.Get(serverURL + "/api/v1/hosts")
-	if err != nil {
-		t.Fatalf("GET /hosts failed: %v", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("expected 200, got %d", resp.StatusCode)
-	}
-	var hosts []*repositoryhost.RepositoryHost
-	json.NewDecoder(resp.Body).Decode(&hosts)
-	found := false
-	for _, h := range hosts {
-		if h.Name == hostName && h.Namespace == testNamespace {
-			found = true
-		}
-	}
-	if !found {
+	var hosts livewire.ListResponse[controller.HostItem]
+	decodeJSON(t, call(t, http.MethodGet, serverURL+"/api/v1/hosts", nil, http.StatusOK), &hosts)
+	if !listed(hosts.Items, func(host controller.HostItem) bool { return host.Name == hostName && host.Namespace == testNamespace }) {
 		t.Fatalf("created host not found in list")
 	}
 
-	// Get
-	resp, err = authClient.Get(fmt.Sprintf("%s/api/v1/hosts/%s/%s", serverURL, testNamespace, hostName))
-	if err != nil {
-		t.Fatalf("GET /hosts/:ns/:name failed: %v", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("expected 200, got %d", resp.StatusCode)
-	}
-	var gotHost repositoryhost.RepositoryHost
-	json.NewDecoder(resp.Body).Decode(&gotHost)
+	var gotHost controller.HostItem
+	decodeJSON(t, call(t, http.MethodGet, hostURL, nil, http.StatusOK), &gotHost)
 	if gotHost.BaseURL != "s3:https://s3.example.com/bucket" {
 		t.Fatalf("expected baseUrl 's3:https://s3.example.com/bucket', got %q", gotHost.BaseURL)
 	}
 
-	// Update
-	updateReq := repositoryhost.UpdateHostRequest{
+	var updatedHost controller.HostItem
+	decodeJSON(t, call(t, http.MethodPut, hostURL, controller.UpdateHostPayload{
 		BaseURL: "s3:https://s3.updated.com/bucket",
-	}
-	body, _ = json.Marshal(updateReq)
-	req, _ := http.NewRequest(http.MethodPut, fmt.Sprintf("%s/api/v1/hosts/%s/%s", serverURL, testNamespace, hostName), bytes.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	resp, err = authClient.Do(req)
-	if err != nil {
-		t.Fatalf("PUT /hosts/:ns/:name failed: %v", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		respBody, _ := io.ReadAll(resp.Body)
-		t.Fatalf("expected 200, got %d: %s", resp.StatusCode, string(respBody))
-	}
-	var updatedHost repositoryhost.RepositoryHost
-	json.NewDecoder(resp.Body).Decode(&updatedHost)
+	}, http.StatusOK), &updatedHost)
 	if updatedHost.BaseURL != "s3:https://s3.updated.com/bucket" {
 		t.Fatalf("expected updated baseUrl, got %q", updatedHost.BaseURL)
 	}
 
-	// Delete
-	req, _ = http.NewRequest(http.MethodDelete, fmt.Sprintf("%s/api/v1/hosts/%s/%s", serverURL, testNamespace, hostName), nil)
-	resp, err = authClient.Do(req)
-	if err != nil {
-		t.Fatalf("DELETE /hosts/:ns/:name failed: %v", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusNoContent {
-		t.Fatalf("expected 204, got %d", resp.StatusCode)
-	}
-
-	// Verify deleted
-	resp, err = authClient.Get(fmt.Sprintf("%s/api/v1/hosts/%s/%s", serverURL, testNamespace, hostName))
-	if err != nil {
-		t.Fatalf("GET after delete failed: %v", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusNotFound {
-		t.Fatalf("expected 404 after delete, got %d", resp.StatusCode)
-	}
+	call(t, http.MethodDelete, hostURL, nil, http.StatusNoContent)
+	call(t, http.MethodGet, hostURL, nil, http.StatusNotFound)
 }
 
 func TestE2E_RepositoryCRUD(t *testing.T) {
 	hostName := "e2e-repo-host"
-	repoName := "e2e-test-repo"
+	repositoryName := "e2e-test-repo"
+	repositoryURL := objectURL("repositories", repositoryName)
 
-	// Create host first
-	createHost := repositoryhost.CreateHostRequest{
+	call(t, http.MethodPost, serverURL+"/api/v1/hosts", controller.CreateHostPayload{
 		Name:      hostName,
 		Namespace: testNamespace,
 		BaseURL:   "s3:https://s3.example.com/bucket",
-	}
-	body, _ := json.Marshal(createHost)
-	resp, err := authClient.Post(serverURL+"/api/v1/hosts", "application/json", bytes.NewReader(body))
-	if err != nil {
-		t.Fatalf("POST /hosts failed: %v", err)
-	}
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusCreated {
-		t.Fatalf("expected 201 for host, got %d", resp.StatusCode)
-	}
+	}, http.StatusCreated)
 
-	// Create repository
-	createRepo := repository.CreateRepositoryRequest{
-		Name:           repoName,
+	var createdRepository controller.ResticRepositoryItem
+	decodeJSON(t, call(t, http.MethodPost, serverURL+"/api/v1/repositories", controller.CreateResticRepositoryPayload{
+		Name:           repositoryName,
 		Namespace:      testNamespace,
 		HostRef:        testNamespace + "/" + hostName,
 		Path:           "backups/test",
 		ResticPassword: "test-password",
-	}
-	body, _ = json.Marshal(createRepo)
-	resp, err = authClient.Post(serverURL+"/api/v1/repositories", "application/json", bytes.NewReader(body))
-	if err != nil {
-		t.Fatalf("POST /repositories failed: %v", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusCreated {
-		respBody, _ := io.ReadAll(resp.Body)
-		t.Fatalf("expected 201, got %d: %s", resp.StatusCode, string(respBody))
-	}
-	var createdRepo repository.Repository
-	json.NewDecoder(resp.Body).Decode(&createdRepo)
-	if createdRepo.Name != repoName {
-		t.Fatalf("expected name %q, got %q", repoName, createdRepo.Name)
+	}, http.StatusCreated), &createdRepository)
+	if createdRepository.Name != repositoryName {
+		t.Fatalf("expected name %q, got %q", repositoryName, createdRepository.Name)
 	}
 	expectedURL := "s3:https://s3.example.com/bucket/backups/test"
-	if createdRepo.URL != expectedURL {
-		t.Fatalf("expected URL %q, got %q", expectedURL, createdRepo.URL)
+	if createdRepository.URL != expectedURL {
+		t.Fatalf("expected URL %q, got %q", expectedURL, createdRepository.URL)
 	}
 
-	// Get
-	resp, err = authClient.Get(fmt.Sprintf("%s/api/v1/repositories/%s/%s", serverURL, testNamespace, repoName))
-	if err != nil {
-		t.Fatalf("GET /repositories/:ns/:name failed: %v", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("expected 200, got %d", resp.StatusCode)
-	}
+	call(t, http.MethodGet, repositoryURL, nil, http.StatusOK)
 
-	// List
-	resp, err = authClient.Get(serverURL + "/api/v1/repositories")
-	if err != nil {
-		t.Fatalf("GET /repositories failed: %v", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("expected 200, got %d", resp.StatusCode)
-	}
-	var repos []*repository.Repository
-	json.NewDecoder(resp.Body).Decode(&repos)
-	found := false
-	for _, r := range repos {
-		if r.Name == repoName && r.Namespace == testNamespace {
-			found = true
-		}
-	}
-	if !found {
+	var repositories livewire.ListResponse[controller.ResticRepositoryItem]
+	decodeJSON(t, call(t, http.MethodGet, serverURL+"/api/v1/repositories", nil, http.StatusOK), &repositories)
+	if !listed(repositories.Items, func(repository controller.ResticRepositoryItem) bool {
+		return repository.Name == repositoryName && repository.Namespace == testNamespace
+	}) {
 		t.Fatalf("created repository not found in list")
 	}
 
-	// Update
-	updateRepo := repository.UpdateRepositoryRequest{
+	var updatedRepository controller.ResticRepositoryItem
+	decodeJSON(t, call(t, http.MethodPut, repositoryURL, controller.UpdateResticRepositoryPayload{
 		Path: "backups/updated",
-	}
-	body, _ = json.Marshal(updateRepo)
-	req, _ := http.NewRequest(http.MethodPut, fmt.Sprintf("%s/api/v1/repositories/%s/%s", serverURL, testNamespace, repoName), bytes.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	resp, err = authClient.Do(req)
-	if err != nil {
-		t.Fatalf("PUT /repositories/:ns/:name failed: %v", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		respBody, _ := io.ReadAll(resp.Body)
-		t.Fatalf("expected 200, got %d: %s", resp.StatusCode, string(respBody))
-	}
-	var updatedRepo repository.Repository
-	json.NewDecoder(resp.Body).Decode(&updatedRepo)
+	}, http.StatusOK), &updatedRepository)
 	expectedURL = "s3:https://s3.example.com/bucket/backups/updated"
-	if updatedRepo.URL != expectedURL {
-		t.Fatalf("expected URL %q after update, got %q", expectedURL, updatedRepo.URL)
+	if updatedRepository.URL != expectedURL {
+		t.Fatalf("expected URL %q after update, got %q", expectedURL, updatedRepository.URL)
 	}
 
-	// Delete repository
-	req, _ = http.NewRequest(http.MethodDelete, fmt.Sprintf("%s/api/v1/repositories/%s/%s", serverURL, testNamespace, repoName), nil)
-	resp, err = authClient.Do(req)
-	if err != nil {
-		t.Fatalf("DELETE /repositories/:ns/:name failed: %v", err)
-	}
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusNoContent {
-		t.Fatalf("expected 204, got %d", resp.StatusCode)
-	}
-
-	// Clean up host
-	req, _ = http.NewRequest(http.MethodDelete, fmt.Sprintf("%s/api/v1/hosts/%s/%s", serverURL, testNamespace, hostName), nil)
-	resp, err = authClient.Do(req)
-	if err != nil {
-		t.Fatalf("DELETE host cleanup failed: %v", err)
-	}
-	resp.Body.Close()
+	call(t, http.MethodDelete, repositoryURL, nil, http.StatusNoContent)
+	deleteResource(t, "hosts", testNamespace, hostName)
 }
 
 func TestE2E_BackupJobCRUD(t *testing.T) {
 	hostName := "e2e-bj-host"
-	repoName := "e2e-bj-repo"
+	repositoryName := "e2e-bj-repo"
 	jobName := "e2e-test-job"
+	jobURL := objectURL("backupjobs", jobName)
 
-	// Create host
-	createHost := repositoryhost.CreateHostRequest{
+	call(t, http.MethodPost, serverURL+"/api/v1/hosts", controller.CreateHostPayload{
 		Name:      hostName,
 		Namespace: testNamespace,
 		BaseURL:   "s3:https://s3.example.com/bucket",
-	}
-	body, _ := json.Marshal(createHost)
-	resp, err := authClient.Post(serverURL+"/api/v1/hosts", "application/json", bytes.NewReader(body))
-	if err != nil {
-		t.Fatalf("POST /hosts failed: %v", err)
-	}
-	resp.Body.Close()
-
-	// Create repository
-	createRepo := repository.CreateRepositoryRequest{
-		Name:           repoName,
+	}, http.StatusCreated)
+	call(t, http.MethodPost, serverURL+"/api/v1/repositories", controller.CreateResticRepositoryPayload{
+		Name:           repositoryName,
 		Namespace:      testNamespace,
 		HostRef:        testNamespace + "/" + hostName,
 		Path:           "backups/bj-test",
 		ResticPassword: "test-password",
-	}
-	body, _ = json.Marshal(createRepo)
-	resp, err = authClient.Post(serverURL+"/api/v1/repositories", "application/json", bytes.NewReader(body))
-	if err != nil {
-		t.Fatalf("POST /repositories failed: %v", err)
-	}
-	resp.Body.Close()
+	}, http.StatusCreated)
+	defer deleteResource(t, "hosts", testNamespace, hostName)
+	defer deleteResource(t, "repositories", testNamespace, repositoryName)
 
-	// Create backup job
-	createJob := backupjob.CreateBackupJobRequest{
+	var createdJob controller.BackupJobItem
+	decodeJSON(t, call(t, http.MethodPost, serverURL+"/api/v1/backupjobs", controller.CreateBackupJobPayload{
 		Name:          jobName,
 		Namespace:     testNamespace,
-		Type:          backupjob.BackupJobTypePSQL,
+		Type:          model.BackupJobTypePostgres,
 		Schedule:      "0 2 * * *",
-		RepositoryRef: testNamespace + "/" + repoName,
-		PSQL: &backupjob.PSQLConfig{
+		RepositoryRef: testNamespace + "/" + repositoryName,
+		Postgres: &controller.PostgresConfigPayload{
 			Hostname: "postgres.default.svc",
 			Port:     5432,
 			Username: "backup_user",
 			Database: "mydb",
 			Password: "secret123",
 		},
-	}
-	body, _ = json.Marshal(createJob)
-	resp, err = authClient.Post(serverURL+"/api/v1/backupjobs", "application/json", bytes.NewReader(body))
-	if err != nil {
-		t.Fatalf("POST /backupjobs failed: %v", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusCreated {
-		respBody, _ := io.ReadAll(resp.Body)
-		t.Fatalf("expected 201, got %d: %s", resp.StatusCode, string(respBody))
-	}
-	var createdJob backupjob.BackupJob
-	json.NewDecoder(resp.Body).Decode(&createdJob)
-	if createdJob.Name != jobName {
-		t.Fatalf("expected name %q, got %q", jobName, createdJob.Name)
-	}
-	if createdJob.Type != backupjob.BackupJobTypePSQL {
-		t.Fatalf("expected type psql, got %q", createdJob.Type)
-	}
-	if createdJob.PSQL == nil {
-		t.Fatal("expected PSQL config to be set")
-	}
-	// Password should be cleared after credential secret is created
-	if createdJob.PSQL.CredentialSecretRef == "" {
-		t.Fatal("expected credentialSecretRef to be set after creation")
-	}
+	}, http.StatusCreated), &createdJob)
+	assertCreatedPostgresJob(t, createdJob, jobName)
 
-	// Verify credential secret was created in Kubernetes
-	secretName := jobName + "-psql-credentials"
-	_, err = clientSet.CoreV1().Secrets(testNamespace).Get(t.Context(), secretName, metav1.GetOptions{})
-	if err != nil {
-		t.Fatalf("expected credential secret %q to exist: %v", secretName, err)
-	}
-
-	// List
-	resp, err = authClient.Get(serverURL + "/api/v1/backupjobs")
-	if err != nil {
-		t.Fatalf("GET /backupjobs failed: %v", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("expected 200, got %d", resp.StatusCode)
-	}
-	var jobs []*backupjob.BackupJob
-	json.NewDecoder(resp.Body).Decode(&jobs)
-	found := false
-	for _, j := range jobs {
-		if j.Name == jobName && j.Namespace == testNamespace {
-			found = true
-		}
-	}
-	if !found {
+	var jobs livewire.ListResponse[controller.BackupJobItem]
+	decodeJSON(t, call(t, http.MethodGet, serverURL+"/api/v1/backupjobs", nil, http.StatusOK), &jobs)
+	if !listed(jobs.Items, func(job controller.BackupJobItem) bool { return job.Name == jobName && job.Namespace == testNamespace }) {
 		t.Fatalf("created backup job not found in list")
 	}
 
-	// Get
-	resp, err = authClient.Get(fmt.Sprintf("%s/api/v1/backupjobs/%s/%s", serverURL, testNamespace, jobName))
-	if err != nil {
-		t.Fatalf("GET /backupjobs/:ns/:name failed: %v", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("expected 200, got %d", resp.StatusCode)
-	}
+	call(t, http.MethodGet, jobURL, nil, http.StatusOK)
 
-	// Update schedule
-	updateJob := backupjob.UpdateBackupJobRequest{
+	var updatedJob controller.BackupJobItem
+	decodeJSON(t, call(t, http.MethodPut, jobURL, controller.UpdateBackupJobPayload{
 		Schedule: "0 3 * * *",
-	}
-	body, _ = json.Marshal(updateJob)
-	req, _ := http.NewRequest(http.MethodPut, fmt.Sprintf("%s/api/v1/backupjobs/%s/%s", serverURL, testNamespace, jobName), bytes.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	resp, err = authClient.Do(req)
-	if err != nil {
-		t.Fatalf("PUT /backupjobs/:ns/:name failed: %v", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		respBody, _ := io.ReadAll(resp.Body)
-		t.Fatalf("expected 200, got %d: %s", resp.StatusCode, string(respBody))
-	}
-	var updatedJob backupjob.BackupJob
-	json.NewDecoder(resp.Body).Decode(&updatedJob)
+	}, http.StatusOK), &updatedJob)
 	if updatedJob.Schedule != "0 3 * * *" {
 		t.Fatalf("expected schedule '0 3 * * *', got %q", updatedJob.Schedule)
 	}
 
-	// Delete
-	req, _ = http.NewRequest(http.MethodDelete, fmt.Sprintf("%s/api/v1/backupjobs/%s/%s", serverURL, testNamespace, jobName), nil)
-	resp, err = authClient.Do(req)
-	if err != nil {
-		t.Fatalf("DELETE /backupjobs/:ns/:name failed: %v", err)
-	}
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusNoContent {
-		t.Fatalf("expected 204, got %d", resp.StatusCode)
-	}
+	call(t, http.MethodDelete, jobURL, nil, http.StatusNoContent)
+}
 
-	// Clean up
-	req, _ = http.NewRequest(http.MethodDelete, fmt.Sprintf("%s/api/v1/repositories/%s/%s", serverURL, testNamespace, repoName), nil)
-	authClient.Do(req)
-	req, _ = http.NewRequest(http.MethodDelete, fmt.Sprintf("%s/api/v1/hosts/%s/%s", serverURL, testNamespace, hostName), nil)
-	authClient.Do(req)
+// assertCreatedPostgresJob checks the created psql job and that its password went into a credential
+// Secret in Kubernetes.
+func assertCreatedPostgresJob(t *testing.T, createdJob controller.BackupJobItem, jobName string) {
+	t.Helper()
+	if createdJob.Name != jobName {
+		t.Fatalf("expected name %q, got %q", jobName, createdJob.Name)
+	}
+	if createdJob.Type != model.BackupJobTypePostgres {
+		t.Fatalf("expected type psql, got %q", createdJob.Type)
+	}
+	if createdJob.Postgres == nil {
+		t.Fatal("expected PSQL config to be set")
+	}
+	// Password should be cleared after credential secret is created
+	if createdJob.Postgres.CredentialSecretRef == "" {
+		t.Fatal("expected credentialSecretRef to be set after creation")
+	}
+	secretName := jobName + "-psql-credentials"
+	if _, err := clientSet.CoreV1().Secrets(testNamespace).Get(t.Context(), secretName, metav1.GetOptions{}); err != nil {
+		t.Fatalf("expected credential secret %q to exist: %v", secretName, err)
+	}
+}
+
+// listed reports whether an item of items matches.
+func listed[Item any](items []Item, matches func(Item) bool) bool {
+	for _, item := range items {
+		if matches(item) {
+			return true
+		}
+	}
+	return false
 }
 
 func TestE2E_HostDeleteBlocked(t *testing.T) {
 	hostName := "e2e-blocked-host"
-	repoName := "e2e-blocked-repo"
+	repositoryName := "e2e-blocked-repo"
+	hostURL := objectURL("hosts", hostName)
 
-	// Create host
-	createHost := repositoryhost.CreateHostRequest{
+	call(t, http.MethodPost, serverURL+"/api/v1/hosts", controller.CreateHostPayload{
 		Name:      hostName,
 		Namespace: testNamespace,
 		BaseURL:   "s3:https://s3.example.com/bucket",
-	}
-	body, _ := json.Marshal(createHost)
-	resp, err := authClient.Post(serverURL+"/api/v1/hosts", "application/json", bytes.NewReader(body))
-	if err != nil {
-		t.Fatalf("POST /hosts failed: %v", err)
-	}
-	resp.Body.Close()
-
-	// Create repository referencing the host
-	createRepo := repository.CreateRepositoryRequest{
-		Name:           repoName,
+	}, http.StatusCreated)
+	call(t, http.MethodPost, serverURL+"/api/v1/repositories", controller.CreateResticRepositoryPayload{
+		Name:           repositoryName,
 		Namespace:      testNamespace,
 		HostRef:        testNamespace + "/" + hostName,
 		Path:           "backups/blocked",
 		ResticPassword: "test-password",
-	}
-	body, _ = json.Marshal(createRepo)
-	resp, err = authClient.Post(serverURL+"/api/v1/repositories", "application/json", bytes.NewReader(body))
-	if err != nil {
-		t.Fatalf("POST /repositories failed: %v", err)
-	}
-	resp.Body.Close()
+	}, http.StatusCreated)
 
-	// Try to delete host - should get 409 Conflict
-	req, _ := http.NewRequest(http.MethodDelete, fmt.Sprintf("%s/api/v1/hosts/%s/%s", serverURL, testNamespace, hostName), nil)
-	resp, err = authClient.Do(req)
-	if err != nil {
-		t.Fatalf("DELETE /hosts/:ns/:name failed: %v", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusConflict {
-		t.Fatalf("expected 409 Conflict, got %d", resp.StatusCode)
-	}
-	var conflictBody map[string]interface{}
-	json.NewDecoder(resp.Body).Decode(&conflictBody)
-	if conflictBody["error"] == nil {
-		t.Fatal("expected error message in conflict response")
+	var conflictBody map[string]any
+	decodeJSON(t, call(t, http.MethodDelete, hostURL, nil, http.StatusConflict), &conflictBody)
+	if conflictBody["code"] != "conflict" {
+		t.Fatal("expected the conflict code in the error body")
 	}
 
-	// Delete repo first
-	req, _ = http.NewRequest(http.MethodDelete, fmt.Sprintf("%s/api/v1/repositories/%s/%s", serverURL, testNamespace, repoName), nil)
-	resp, err = authClient.Do(req)
-	if err != nil {
-		t.Fatalf("DELETE /repositories/:ns/:name failed: %v", err)
-	}
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusNoContent {
-		t.Fatalf("expected 204, got %d", resp.StatusCode)
-	}
-
-	// Now delete host should succeed
-	req, _ = http.NewRequest(http.MethodDelete, fmt.Sprintf("%s/api/v1/hosts/%s/%s", serverURL, testNamespace, hostName), nil)
-	resp, err = authClient.Do(req)
-	if err != nil {
-		t.Fatalf("DELETE /hosts/:ns/:name after repo deletion failed: %v", err)
-	}
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusNoContent {
-		t.Fatalf("expected 204, got %d", resp.StatusCode)
-	}
+	call(t, http.MethodDelete, objectURL("repositories", repositoryName), nil, http.StatusNoContent)
+	call(t, http.MethodDelete, hostURL, nil, http.StatusNoContent)
 }
 
 func TestE2E_SettingsCRUD(t *testing.T) {
-	// Get current settings so we can restore them after the test
-	resp, err := authClient.Get(serverURL + "/api/v1/settings")
-	if err != nil {
-		t.Fatalf("GET /settings failed: %v", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		respBody, _ := io.ReadAll(resp.Body)
-		t.Fatalf("expected 200, got %d: %s", resp.StatusCode, string(respBody))
-	}
-	var original settings.Settings
-	json.NewDecoder(resp.Body).Decode(&original)
+	settingsURL := serverURL + "/api/v1/settings"
 
-	// Restore original settings when done so other tests aren't affected
+	// Get current settings so we can restore them after the test
+	var original controller.SettingsItem
+	decodeJSON(t, call(t, http.MethodGet, settingsURL, nil, http.StatusOK), &original)
+
+	// Restore original settings when done so other tests aren't affected; t's context has ended by then
 	t.Cleanup(func() {
-		restoreTTL := original.JobTTLSeconds
-		restoreClass := original.DefaultStorageClassName
-		restoreReq := settings.UpdateSettingsRequest{
-			DefaultStorageClassName: &restoreClass,
-			JobTTLSeconds:           &restoreTTL,
+		restore := controller.UpdateSettingsPayload{
+			DefaultStorageClassName: &original.DefaultStorageClassName,
+			JobTTLSeconds:           &original.JobTTLSeconds,
 		}
-		body, _ := json.Marshal(restoreReq)
-		req, _ := http.NewRequest(http.MethodPut, serverURL+"/api/v1/settings", bytes.NewReader(body))
-		req.Header.Set("Content-Type", "application/json")
-		authClient.Do(req)
+		body, err := json.Marshal(restore)
+		if err != nil {
+			t.Fatalf("encoding the settings: %v", err)
+		}
+		request, err := http.NewRequestWithContext(context.Background(), http.MethodPut, settingsURL, bytes.NewReader(body))
+		if err != nil {
+			t.Fatalf("restoring the settings: %v", err)
+		}
+		request.Header.Set("Content-Type", "application/json")
+		if status, answer := send(t, authClient, request); status != http.StatusOK {
+			t.Errorf("restoring the settings: status %d: %s", status, answer)
+		}
 	})
 
 	if original.JobTTLSeconds != 604800 {
 		t.Fatalf("expected default jobTTLSeconds 604800, got %d", original.JobTTLSeconds)
 	}
 
-	// Update settings
 	newTTL := int32(3600)
 	newClassName := "fast-storage"
-	updateReq := settings.UpdateSettingsRequest{
+	var updated controller.SettingsItem
+	decodeJSON(t, call(t, http.MethodPut, settingsURL, controller.UpdateSettingsPayload{
 		DefaultStorageClassName: &newClassName,
 		JobTTLSeconds:           &newTTL,
-	}
-	body, _ := json.Marshal(updateReq)
-	req, _ := http.NewRequest(http.MethodPut, serverURL+"/api/v1/settings", bytes.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	resp, err = authClient.Do(req)
-	if err != nil {
-		t.Fatalf("PUT /settings failed: %v", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		respBody, _ := io.ReadAll(resp.Body)
-		t.Fatalf("expected 200, got %d: %s", resp.StatusCode, string(respBody))
-	}
-	var updated settings.Settings
-	json.NewDecoder(resp.Body).Decode(&updated)
+	}, http.StatusOK), &updated)
 	if updated.DefaultStorageClassName != "fast-storage" {
 		t.Fatalf("expected defaultStorageClassName 'fast-storage', got %q", updated.DefaultStorageClassName)
 	}
@@ -564,14 +301,8 @@ func TestE2E_SettingsCRUD(t *testing.T) {
 		t.Fatalf("expected jobTTLSeconds 3600, got %d", updated.JobTTLSeconds)
 	}
 
-	// Verify by re-reading
-	resp, err = authClient.Get(serverURL + "/api/v1/settings")
-	if err != nil {
-		t.Fatalf("GET /settings after update failed: %v", err)
-	}
-	defer resp.Body.Close()
-	var verified settings.Settings
-	json.NewDecoder(resp.Body).Decode(&verified)
+	var verified controller.SettingsItem
+	decodeJSON(t, call(t, http.MethodGet, settingsURL, nil, http.StatusOK), &verified)
 	if verified.DefaultStorageClassName != "fast-storage" {
 		t.Fatalf("expected persisted defaultStorageClassName 'fast-storage', got %q", verified.DefaultStorageClassName)
 	}
