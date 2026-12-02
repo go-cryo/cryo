@@ -477,6 +477,41 @@ func TestBackupJobRepositoryCreateRemovesTheConfigWhenItsSecretFails(t *testing.
 	}
 }
 
+// An update whose Secret write fails restores the previous config, so config and credentials never
+// diverge, and guards the restore with the resourceVersion it wrote.
+func TestBackupJobRepositoryUpdateRestoresTheConfigWhenItsSecretFails(t *testing.T) {
+	clientset := fake.NewClientset()
+	backupJobs := newTestBackupJobs(t, clientset)
+	ctx := context.Background()
+	if _, err := backupJobs.Create(ctx, psqlJobInput("live.db", "live-password")); err != nil {
+		t.Fatal(err)
+	}
+	var written []string
+	clientset.PrependReactor("update", "configmaps", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		configMap := action.(k8stesting.UpdateAction).GetObject().(*corev1.ConfigMap)
+		written = append(written, configMap.ResourceVersion)
+		configMap.ResourceVersion = "written" // the fake assigns none
+		return false, nil, nil
+	})
+	clientset.PrependReactor("update", "secrets", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, apierrors.NewForbidden(schema.GroupResource{Resource: "secrets"}, "db-psql-credentials", errors.New("RBAC"))
+	})
+
+	_, err := backupJobs.Update(ctx, "test-ns", "db", &model.UpdateBackupJobInput{
+		Postgres: &model.PostgresConfig{Hostname: "other.db", Username: "admin", Database: "app", Password: "other-password"},
+	})
+	if err == nil {
+		t.Fatal("Update = nil, want the failed Secret write")
+	}
+	job, err := backupJobs.Get(ctx, "test-ns", "db")
+	if err != nil || job.Postgres == nil || job.Postgres.Hostname != "live.db" {
+		t.Errorf("Get after the failed update = %+v, %v; want the previous config", job, err)
+	}
+	if len(written) != 2 || written[1] != "written" {
+		t.Errorf("ConfigMap updates with resourceVersions %q, want the restore guarded by the written one", written)
+	}
+}
+
 // storedConfig is the backup job ConfigMap test-ns/name holding config as it is, valid or not.
 func storedConfig(name, config string) *corev1.ConfigMap {
 	return &corev1.ConfigMap{

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"strconv"
 	"strings"
 
@@ -126,7 +127,7 @@ func (r *BackupJobRepository) Create(ctx context.Context, input *model.CreateBac
 // validated, not the stored one; a type is accepted only while the stored one is missing or unknown.
 // Stored YAML that does not parse is a model.ErrConflict: only an edit of the ConfigMap fixes it. The
 // ConfigMap is written before the credential Secrets, so an update refused for a conflict leaves the
-// Secrets as they were.
+// Secrets as they were; a failed Secret write restores the previous ConfigMap data.
 func (r *BackupJobRepository) Update(ctx context.Context, namespace, name string, input *model.UpdateBackupJobInput) (*model.BackupJob, error) {
 	namespace = targetNamespace(namespace, r.namespace)
 	configMap, err := r.clientSet.CoreV1().ConfigMaps(namespace).Get(ctx, name, metav1.GetOptions{})
@@ -149,19 +150,25 @@ func (r *BackupJobRepository) Update(ctx context.Context, namespace, name string
 	if err != nil {
 		return nil, fmt.Errorf("marshaling backup job config: %w", err)
 	}
+	previous := maps.Clone(configMap.Data)
 	if configMap.Data == nil {
 		configMap.Data = map[string]string{}
 	}
 	configMap.Data[backupJobDataKey] = string(data)
 
-	updated, err := r.clientSet.CoreV1().ConfigMaps(namespace).Update(ctx, configMap, metav1.UpdateOptions{})
+	configMaps := r.clientSet.CoreV1().ConfigMaps(namespace)
+	updated, err := configMaps.Update(ctx, configMap, metav1.UpdateOptions{})
 	if err != nil {
 		return nil, fmt.Errorf("updating backup job config map %s/%s: %w", namespace, name, mapError(err))
 	}
-	// shortcut: a Secret write that fails now leaves the saved config beside the old credentials and
-	// answers the error, so saving again completes it; roll the ConfigMap back if that ever matters.
 	if err := r.writeCredentialSecrets(ctx, secrets); err != nil {
-		return nil, fmt.Errorf("backup job %s/%s saved, its credentials not: %w", namespace, name, err)
+		// The written resourceVersion keeps the restore off a config that changed meanwhile.
+		restored := updated.DeepCopy()
+		restored.Data = previous
+		if _, restoreError := configMaps.Update(ctx, restored, metav1.UpdateOptions{}); restoreError != nil {
+			wideevent.FromContext(ctx).Err("kubernetes.rollback_error", restoreError)
+		}
+		return nil, err
 	}
 	return toBackupJob(updated, r.namespace), nil
 }
