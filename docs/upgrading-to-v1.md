@@ -223,8 +223,22 @@ on the run's wide event as `workload.run_error_record_error` or `workload.job_st
   because its Job has no run-error annotation, and mails its failure again, until the Job's TTL
   (`jobTTLSeconds`, 7 days by default) removes it.
 
-The set below is the minimum: it drops v0 verbs v1 no longer calls (`delete` on jobs, `get`, `watch`
-and `delete` on pods, `list` on PVCs). Use it for a new Role; an existing v0 Role needs only the patch:
+**VolumeSnapshots.** The patch is not the only verb a v0 Role may lack. Where the cluster serves the
+VolumeSnapshot API (`snapshot.storage.k8s.io/v1`), the controller lists VolumeSnapshots, so the Role
+needs `list` on `volumesnapshots`:
+
+- **pvc jobs** need `get`, `list`, `create` and `delete` on `volumesnapshots`, as in v0.
+- **The leftover cleanup** (after the start and every 5 minutes, see "Controller restarts") lists the
+  VolumeSnapshots of the watched namespace even without pvc jobs, so a Role without pvc rules needs
+  `list` there too. Without it v1.0.1 records `backup.cleanup_skipped: snapshot_list_forbidden` with a
+  `backup.hint` once and skips the cleanup; v1.0.0 logged a failed `backup.cleanup` every 5 minutes.
+- **A cluster without the VolumeSnapshot API** needs nothing extra: v1.0.1 asks discovery, records
+  `backup.cleanup_skipped: snapshot_api_not_served` once and skips the cleanup. v1.0.0 got 403 from such a
+  list (authorization comes before the missing API's 404) and logged a failure every 5 minutes.
+
+The set below is the minimum for every backup type: it drops v0 verbs v1 no longer calls (`delete` on
+jobs, `get`, `watch` and `delete` on pods, `list` on PVCs). Use it for a new Role, and compare an
+existing v0 Role against it; the volumesnapshots rule can go on a cluster without the snapshot API:
 
 ```yaml
 rules:
@@ -410,7 +424,8 @@ condition, a finished one whose pods still exist, or a failed v1 Job without its
 
 A pvc run that was still restoring its VolumeSnapshot (before its worker Job existed) is lost with the
 old process; the next schedule runs the job again. Its `-tmp` PVC (a full volume clone) is deleted once
-its snapshot is older than an hour: the controller checks after the start and every 5 minutes. Only a
+its snapshot is older than an hour: the controller checks after the start and every 5 minutes (it needs
+`list` on volumesnapshots for that, see breaking change 10). Only a
 PVC restored from that run's VolumeSnapshot (`spec.dataSource`) under a run name of the labelled job
 (`cryo-pvc-<job>-<yyyymmdd-hhmmss>`) counts; any other PVC of that name stays. The
 snapshot stays as one of the job's kept snapshots, and the next successful run prunes it.

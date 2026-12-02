@@ -35,7 +35,8 @@ rules:
     resources: ["persistentvolumeclaims"]
     verbs: ["get", "create", "delete"]
 
-  # VolumeSnapshots for PVC backups
+  # VolumeSnapshots for PVC backups (get, list, create, delete) and the leftover cleanup (list, also without
+  # pvc jobs). Not needed on a cluster without the snapshot.storage.k8s.io API.
   - apiGroups: ["snapshot.storage.k8s.io"]
     resources: ["volumesnapshots"]
     verbs: ["get", "list", "create", "delete"]

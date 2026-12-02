@@ -55,9 +55,12 @@ The Role grants the following permissions:
 | `pods` | `""` | list, deletecollection | Log tail of failed worker pods, cleanup of finished ones |
 | `pods/log` | `""` | get | Log tail of failed worker pods |
 | `persistentvolumeclaims` | `""` | get, create, delete | Staging PVCs for backup orchestration |
-| `volumesnapshots` | `snapshot.storage.k8s.io` | get, list, create, delete | PVC backup snapshots |
+| `volumesnapshots` | `snapshot.storage.k8s.io` | get, list, create, delete | PVC backup snapshots; `list` also for the leftover cleanup |
 
-The VolumeSnapshot permissions are only needed if you use PVC backups. The Role is namespace-scoped -- the controller operates within a single namespace.
+The VolumeSnapshot rule is needed where the cluster serves the VolumeSnapshot API: PVC backups use all
+four verbs, and the cleanup of temporary PVCs left by a controller restart lists VolumeSnapshots every 5
+minutes even without PVC backups (without `list` it records a hint once and skips). On a cluster without
+the `snapshot.storage.k8s.io` API the rule can go. The Role is namespace-scoped -- the controller operates within a single namespace.
 
 ## Concepts
 
