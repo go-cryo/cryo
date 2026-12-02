@@ -301,6 +301,47 @@ func TestResticRepositoryServiceInitializeTimesOutAndRetries(t *testing.T) {
 	}
 }
 
+// panickingRestic panics on the first panics probes, then answers ready.
+type panickingRestic struct {
+	fakeRestic
+	mutex  sync.Mutex
+	panics int
+}
+
+func (p *panickingRestic) Probe(context.Context, *model.ResticRepository) (restic.ProbeResult, error) {
+	p.mutex.Lock()
+	panicking := p.panics > 0
+	p.panics--
+	p.mutex.Unlock()
+	if panicking {
+		panic("probe")
+	}
+	return restic.ProbeReady, nil
+}
+
+// A panicking attempt is a failure like any other: the failed state is set and the retry is armed.
+func TestResticRepositoryServiceAPanickingInitializationFailsAndRetries(t *testing.T) {
+	repositories := newTestRepositories(t)
+	repositories.createHostAndRepository(t)
+	events := &eventRecorder{}
+	resticRepositories, err := NewResticRepositoryService(&ResticRepositoryServiceOptions{
+		Repositories: repositories.resticRepositories, Restic: &panickingRestic{panics: 1}, Emitter: events,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resticRepositories.retryDelay = 10 * time.Millisecond
+
+	resticRepositories.Initialize(context.Background(), "ops", "nightly")
+	first := events.last(t)
+	if first[wideevent.KeyOutcome] != wideevent.OutcomeFailure || first["repository"].(map[string]any)["retry_in"] == nil {
+		t.Errorf("panicking attempt %v, want a failure that arms the retry", first)
+	}
+	require.Eventually(t, func() bool {
+		return resticRepositories.storedState("ops", "nightly").State == model.InitializationReady
+	}, 5*time.Second, 5*time.Millisecond, "the retry after the panic never initialized the repository")
+}
+
 func TestResticRepositoryServiceDoesNotRetryAGoneRepository(t *testing.T) {
 	events := &eventRecorder{}
 	resticRepositories := newTestResticRepositoryService(t, newTestRepositories(t), &fakeRestic{probe: restic.ProbeReady}, events)

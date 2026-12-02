@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"time"
@@ -257,7 +258,7 @@ func (s *ResticRepositoryService) initialize(ctx context.Context, namespace, nam
 	started := time.Now()
 	attemptContext, cancel := context.WithTimeout(ctx, s.timeout)
 	defer cancel()
-	resticRepository, err := s.ensureInitialized(wideevent.NewContext(attemptContext, we), namespace, name)
+	resticRepository, err := s.attemptInitialization(wideevent.NewContext(attemptContext, we), namespace, name)
 	url, credentials := "", map[string]string(nil)
 	if resticRepository != nil {
 		url, credentials = resticRepository.URL, resticRepository.Credentials
@@ -286,6 +287,18 @@ func (s *ResticRepositoryService) initialize(ctx context.Context, namespace, nam
 	s.setInitialization(namespace, name, url, model.Initialization{
 		State: model.InitializationFailed, LastError: redact(err.Error(), credentials), LastAttempt: &started, NextAttempt: &next,
 	})
+}
+
+// attemptInitialization is ensureInitialized with a panic answered as its error, so a panicking attempt
+// gets the failed state and the retry of any other failure (CON-001); its stack goes to the event.
+func (s *ResticRepositoryService) attemptInitialization(ctx context.Context, namespace, name string) (resticRepository *model.ResticRepository, err error) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			wideevent.FromContext(ctx).String("repository.panic_stack", string(debug.Stack()))
+			err = fmt.Errorf("initialize %w: %v", errPanicked, recovered)
+		}
+	}()
+	return s.ensureInitialized(ctx, namespace, name)
 }
 
 // userinfo is the user[:password]@ part of a URL.
