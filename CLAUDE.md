@@ -128,7 +128,7 @@ Labels and annotation keys: `internal/kubernetes/labels.go` (storage format, nev
 
 Repository resolution: `HOST_REF` -> fetch host -> build URL from `host.BaseURL + path` -> merge credentials. The backend type follows the base URL scheme (`s3:`, `sftp:`, `rest:`, a path for local).
 
-RBAC the controller needs: secrets and configmaps `get, list, watch, create, update, delete`; batch jobs `get, list, watch, create, patch`; pods `list, deletecollection`; pods/log `get`; persistentvolumeclaims `get, create, delete`; volumesnapshots `get, list, create, delete`.
+RBAC the controller needs: secrets and configmaps `get, list, watch, create, update, delete`; batch jobs `get, list, watch, create, patch`; pods `list, deletecollection`; pods/log `get`; persistentvolumeclaims `get, create, delete`; volumesnapshots `get, list, create, delete` (only where the snapshot API is served; the leftover cleanup checks discovery and skips without it, and records a hint once when `list` is forbidden).
 
 ### Backup Job ConfigMap Format
 

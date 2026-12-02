@@ -2,6 +2,7 @@ package workload
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"testing"
 	"time"
@@ -11,6 +12,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	fakediscovery "k8s.io/client-go/discovery/fake"
 	"k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
 )
@@ -94,5 +96,56 @@ func TestAbandonedSnapshotRunsWithoutTheSnapshotAPI(t *testing.T) {
 	runs, err := client.AbandonedSnapshotRuns(context.Background(), "ops", time.Now())
 	if err != nil || len(runs) != 0 {
 		t.Errorf("AbandonedSnapshotRuns = %v, %v; want none and no error in a cluster without VolumeSnapshots", runs, err)
+	}
+}
+
+func TestAbandonedSnapshotRunsForbidden(t *testing.T) {
+	client, dynamicClient := newStorageClient(t, fake.NewClientset())
+	dynamicClient.PrependReactor("list", "volumesnapshots", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, apierrors.NewForbidden(volumeSnapshotResource.GroupResource(), "", errors.New("RBAC: access denied"))
+	})
+
+	_, err := client.AbandonedSnapshotRuns(context.Background(), "ops", time.Now())
+	if !errors.Is(err, ErrSnapshotListForbidden) {
+		t.Errorf("AbandonedSnapshotRuns error = %v, want ErrSnapshotListForbidden", err)
+	}
+}
+
+func TestSnapshotAPIServed(t *testing.T) {
+	served := &metav1.APIResourceList{
+		GroupVersion: "snapshot.storage.k8s.io/v1",
+		APIResources: []metav1.APIResource{{Name: "volumesnapshotclasses"}, {Name: "volumesnapshots"}},
+	}
+	classesOnly := &metav1.APIResourceList{GroupVersion: "snapshot.storage.k8s.io/v1", APIResources: []metav1.APIResource{{Name: "volumesnapshotclasses"}}}
+	tests := []struct {
+		name      string
+		resources []*metav1.APIResourceList
+		want      bool
+	}{
+		{name: "served", resources: []*metav1.APIResourceList{served}, want: true},
+		{name: "group version not served", resources: nil, want: false},
+		{name: "group version without volumesnapshots", resources: []*metav1.APIResourceList{classesOnly}, want: false},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			clientSet := fake.NewClientset()
+			clientSet.Discovery().(*fakediscovery.FakeDiscovery).Resources = test.resources
+
+			got, err := newTestClient(t, clientSet).SnapshotAPIServed()
+			if err != nil || got != test.want {
+				t.Errorf("SnapshotAPIServed = %v, %v; want %v, nil", got, err, test.want)
+			}
+		})
+	}
+}
+
+func TestSnapshotAPIServedDiscoveryFailure(t *testing.T) {
+	clientSet := fake.NewClientset()
+	clientSet.PrependReactor("get", "resource", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, apierrors.NewServiceUnavailable("apiserver restarting")
+	})
+
+	if served, err := newTestClient(t, clientSet).SnapshotAPIServed(); err == nil || served {
+		t.Errorf("SnapshotAPIServed = %v, %v; want the discovery failure", served, err)
 	}
 }
